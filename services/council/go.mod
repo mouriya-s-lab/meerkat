@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/cli/go-gh/v2 v2.17.0
 	github.com/goccy/go-yaml v1.19.2
+	github.com/mouriya-s-lab/meerkat/packages/agentrpc v0.0.0
 	github.com/mouriya-s-lab/meerkat/packages/omprpc v0.0.0
 )
 
@@ -24,5 +25,7 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace github.com/mouriya-s-lab/meerkat/packages/agentrpc => ../../packages/agentrpc
 
 replace github.com/mouriya-s-lab/meerkat/packages/omprpc => ../../packages/omprpc
