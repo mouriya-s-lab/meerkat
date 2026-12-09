@@ -12,14 +12,14 @@ import (
 	"os"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/api"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/asks"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/checkout"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/github"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/proxy"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/api"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
 
 func main() {

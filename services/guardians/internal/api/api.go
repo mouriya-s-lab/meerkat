@@ -13,11 +13,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/asks"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/proxy"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
 
 type Server struct {

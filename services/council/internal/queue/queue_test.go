@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
 const repo = "o/agenda"

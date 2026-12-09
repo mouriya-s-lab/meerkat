@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
 // Ref is an issue reference, "owner/repo#n".

@@ -16,12 +16,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/checkout"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/github"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/markers"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
 
 // Request is the body of POST /v1/asks.

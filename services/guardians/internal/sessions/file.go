@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 )
 
 // Kind is the kind of a guardian session.

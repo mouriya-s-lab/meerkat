@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 )
 
 const done = `{"type":"title","v":1,"title":""}

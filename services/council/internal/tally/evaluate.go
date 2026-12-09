@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
 // Outcome is what a draft version's votes lead to: Arbitrate, Revise or Decide.

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/github"
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat-council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
 // errCrash is the fake's kill -9: the mutation that hits the budget is not applied and every
@@ -260,7 +260,7 @@ const (
 
 func loadConfig(t *testing.T) *config.Config {
 	t.Helper()
-	cfg, err := config.Load(filepath.Join("..", "..", "config.example"))
+	cfg, err := config.Load(filepath.Join("..", "..", "..", "..", "config.example"))
 	if err != nil {
 		t.Fatal(err)
 	}

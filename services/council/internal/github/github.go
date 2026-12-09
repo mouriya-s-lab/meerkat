@@ -18,8 +18,8 @@ import (
 
 	"github.com/cli/go-gh/v2/pkg/api"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
 // Client talks to GitHub with one token.
