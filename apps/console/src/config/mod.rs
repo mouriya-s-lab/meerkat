@@ -226,7 +226,7 @@ mod tests {
 
     /// The example config directory, read whole.
     fn example() -> [Vec<u8>; 4] {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.example");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config.example");
         let read = |file: &str| {
             std::fs::read(dir.join(file))
                 .unwrap_or_else(|error| panic!("config.example/{file}: {error}"))

@@ -442,7 +442,7 @@ fn object<'a>(
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../../config.example/meerkat/theme.json");
+    const EXAMPLE: &str = include_str!("../../../../config.example/meerkat/theme.json");
 
     fn edited(edit: impl FnOnce(&mut Value)) -> String {
         let mut json: Value = serde_json::from_str(EXAMPLE).unwrap();
