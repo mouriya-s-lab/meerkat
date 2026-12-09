@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // copyExample copies config.example into a temp dir and returns its path.
@@ -177,6 +178,10 @@ func TestLoadErrors(t *testing.T) {
 		{"unknown reply field", "council/council.yaml", "{{.Text}}", "{{.Settle}}", "council/council.yaml: reply.body"},
 		{"archive outside the repository", "council/council.yaml", "archive: null", "archive: { decisions: ../d, votes: votes }", `council/council.yaml: archive.decisions: "../d" is not a clean relative directory`},
 		{"arbitrate goal tool", "council/goals.yaml", "goalTools: [meerkat_ruling]", "goalTools: [meerkat_vote]", `council/goals.yaml: arbitrate.goalTools[0]: "meerkat_vote" is not a arbitrate goal tool`},
+		{"agy seat without agy runtime", "council/seats.yaml", "model: futureppo-pool/minimax-m3.1-flash\n    rights: [vote, veto]", "model: agy/gemini-4-neon:high\n    rights: [vote, veto]", "council/runtime.yaml: agy: missing; seat Argon runs agy/gemini-4-neon:high"},
+		{"agy seat with a write tool", "council/seats.yaml", "tools: [read, grep, glob]\n    model: futureppo-pool/minimax-m3.1-flash\n    rights: [vote, veto]", "tools: [read, bash]\n    model: agy/gemini-4-neon\n    rights: [vote, veto]", `council/seats.yaml: seats[2].tools[1]: "bash" is not a read-only built-in an agy seat may use`},
+		{"bad agy model", "council/seats.yaml", "model: futureppo-pool/minimax-m3.1-flash\n    rights: [vote, veto]", "model: agy/gemini:a:b\n    rights: [vote, veto]", `council/seats.yaml: seats[2].model: model "agy/gemini:a:b" is not agy/<modelId>`},
+		{"agy runtime without dataDir", "council/runtime.yaml", "maxContinuePrompts: 50", "agy: { bin: agy, readyTimeoutSeconds: 60, exitGraceSeconds: 10 }\nmaxContinuePrompts: 50", "council/runtime.yaml: agy.dataDir: missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := copyExample(t)
@@ -196,6 +201,31 @@ func TestLoadErrors(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadAgySeat(t *testing.T) {
+	root := copyExample(t)
+	for file, change := range map[string][2]string{
+		"council/runtime.yaml": {"maxContinuePrompts: 50", "agy: { bin: agy, dataDir: agy-data, readyTimeoutSeconds: 60, exitGraceSeconds: 10 }\nmaxContinuePrompts: 50"},
+		"council/seats.yaml":   {"model: futureppo-pool/minimax-m3.1-flash\n    rights: [vote, veto]", "model: agy/gemini-4-neon:high\n    rights: [vote, veto]"},
+	} {
+		path := filepath.Join(root, file)
+		b, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(b), change[0]) {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(b), change[0], change[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Runtime.Agy
+	if a == nil || a.DataDir != filepath.Join(root, "council", "agy-data") || a.ReadyTimeout() != 60*time.Second || a.ExitGrace() != 10*time.Second || a.AllowSummaryFallback {
+		t.Fatalf("agy runtime = %+v", a)
 	}
 }
 

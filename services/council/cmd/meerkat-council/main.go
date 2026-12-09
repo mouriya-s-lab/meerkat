@@ -17,11 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/api"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/app"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/daemon"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/mcptools"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
@@ -99,7 +102,20 @@ func runDaemon(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	reg := sessions.NewRegistry()
+	runners := sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)}
+	if a := cfg.Runtime.Agy; a != nil {
+		agy, err := acprpc.NewRunner(acprpc.Config{Bin: a.Bin, DataDir: a.DataDir, ReadyTimeout: a.ReadyTimeout(), ExitGrace: a.ExitGrace(), AllowSummaryFallback: a.AllowSummaryFallback})
+		if err != nil {
+			return err
+		}
+		defer agy.Close()
+		deps := mcptools.Deps{Issues: gh, GuardiansURL: cfg.Runtime.GuardiansURL}
+		runners.Agy = agy
+		runners.Tools = func(kind config.SessionKind, contextFile string) (agentrpc.Toolset, error) {
+			return mcptools.FromContextFile(kind, contextFile, deps)
+		}
+	}
+	reg := sessions.NewRegistry(runners)
 	runner := panel.New(cfg, gh, project, reg, tally.New(cfg, gh, project))
 	d, err := daemon.New(ctx, cfg, gh, project, runner)
 	if err != nil {

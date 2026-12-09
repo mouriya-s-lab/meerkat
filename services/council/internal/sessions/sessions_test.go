@@ -53,7 +53,7 @@ func TestList(t *testing.T) {
 		t.Fatal(err)
 	}
 	goals := config.Goals{Draft: config.Goal{GoalTools: []string{"meerkat_draft"}}, Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
-	reg := NewRegistry()
+	reg := NewRegistry(Runners{})
 
 	list, err := reg.List(dir, goals, 10)
 	if err != nil {
@@ -122,7 +122,7 @@ func TestListDerivesState(t *testing.T) {
 		t.Fatalf("failure record = %s, %v", b, err)
 	}
 	goals := config.Goals{Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
-	list, err := NewRegistry().List(dir, goals, 10)
+	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestListOrphanFailureRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	goals := config.Goals{Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
-	list, err := NewRegistry().List(dir, goals, 10)
+	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestListFailureRecordWithSessionFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	goals := config.Goals{Draft: config.Goal{GoalTools: []string{"meerkat_draft"}}, Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
-	list, err := NewRegistry().List(dir, goals, 10)
+	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestListOldFormatFailureRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	goals := config.Goals{Draft: config.Goal{GoalTools: []string{"meerkat_draft"}}}
-	list, err := NewRegistry().List(dir, goals, 10)
+	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestListOldFormatFailureRecord(t *testing.T) {
 	if err := os.WriteFile(FailurePath(oldFile), []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	list, err = NewRegistry().List(oldDir, goals, 10)
+	list, err = NewRegistry(Runners{}).List(oldDir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

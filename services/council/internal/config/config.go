@@ -26,6 +26,7 @@ import (
 	"github.com/goccy/go-yaml/parser"
 	"github.com/goccy/go-yaml/token"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
@@ -77,9 +78,24 @@ type Runtime struct {
 	CheckoutDir           string `yaml:"checkoutDir"`
 	GuardiansURL          string `yaml:"guardiansURL"`
 	OMP                   OMP    `yaml:"omp"`
+	Agy                   *Agy   `yaml:"agy"`
 	MaxContinuePrompts    int    `yaml:"maxContinuePrompts"`
 	SessionTimeoutSeconds int    `yaml:"sessionTimeoutSeconds"`
 }
+
+type Agy struct {
+	Bin                  string `yaml:"bin"`
+	DataDir              string `yaml:"dataDir"`
+	ReadyTimeoutSeconds  int    `yaml:"readyTimeoutSeconds"`
+	ExitGraceSeconds     int    `yaml:"exitGraceSeconds"`
+	AllowSummaryFallback bool   `yaml:"allowSummaryFallback"`
+}
+
+func (a Agy) ReadyTimeout() time.Duration { return time.Duration(a.ReadyTimeoutSeconds) * time.Second }
+
+func (a Agy) ExitGrace() time.Duration { return time.Duration(a.ExitGraceSeconds) * time.Second }
+
+var agyBuiltins = []string{"read", "grep", "glob"}
 
 type App struct {
 	Listen            string `yaml:"listen"`
@@ -633,6 +649,13 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		r.CheckoutDir = resolve(r.CheckoutDir)
 		r.OMP.AgentDir = resolve(r.OMP.AgentDir)
 		r.OMP.Extension = resolve(r.OMP.Extension)
+		if a := r.Agy; a != nil {
+			f.str("agy.bin", a.Bin)
+			f.str("agy.dataDir", a.DataDir)
+			f.positive("agy.readyTimeoutSeconds", a.ReadyTimeoutSeconds)
+			f.positive("agy.exitGraceSeconds", a.ExitGraceSeconds)
+			a.DataDir = resolve(a.DataDir)
+		}
 	}
 
 	// council.yaml
@@ -691,7 +714,19 @@ func load(root string, fsys fs.FS) (*Config, error) {
 			for j, t := range s.Tools {
 				f.str(fmt.Sprintf("%s.tools[%d]", p, j), t)
 			}
-			f.str(p+".model", s.Model)
+			if f.str(p+".model", s.Model) && acprpc.IsAgyModel(s.Model) {
+				if _, _, err := acprpc.ParseModel(s.Model); err != nil {
+					f.errorf(p+".model", "%v", err)
+				}
+				for j, t := range s.Tools {
+					if !slices.Contains(agyBuiltins, t) {
+						f.errorf(fmt.Sprintf("%s.tools[%d]", p, j), "%q is not a read-only built-in an agy seat may use (read, grep, glob)", t)
+					}
+				}
+				if cfg.Runtime.Agy == nil {
+					v.file("council/runtime.yaml").errorf("agy", "missing; seat %s runs %s", s.ID, s.Model)
+				}
+			}
 			f.nonEmpty(p+".rights", len(s.Rights))
 			seen := map[Right]bool{}
 			for j, r := range s.Rights {
