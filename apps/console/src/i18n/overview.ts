@@ -1,6 +1,7 @@
 import type { NeedAction, NeedSubject, OverviewProgram, OverviewProgress, OverviewVerdict, OverviewView } from "meerkat-native";
+import { queue, telemetry } from "./auth";
 import { apiName, failure, parts, program, queueState, sessionKind, status } from "./common";
-import { plural, say, sentence, thousands } from "./index";
+import { names, plural, say, sentence, thousands } from "./index";
 import { agoOf, clock, hm, span } from "./time";
 
 export const overview = {
@@ -53,6 +54,9 @@ export function needTitle(s: NeedSubject): string {
     case "escalation": return say(`询问已提为议题 ${s.agenda}，等你确认`, `Ask escalated to ${s.agenda}, waiting for your confirmation`);
     case "baseFailed": return say(`基座 ${s.name} 预热失败`, `Base ${s.name} failed to warm`);
     case "baseStale": return say(`基座 ${s.name} 过期`, `Base ${s.name} is stale`);
+    case "forkDegraded": return say(`基座 ${s.name} 分叉降级`, `Base ${s.name}: fork degraded`);
+    case "signedOut": return say(`${s.name} 未登录`, `${s.name} is signed out`);
+    case "authBroken": return say(`${names(s.programs.map(program))}的凭据库无法读取`, `${names(s.programs.map(program))} credential store unreadable`);
     case "rate": return say(`GitHub ${apiName(s.api)} 余量低`, `GitHub ${apiName(s.api)} allowance low`);
   }
   return s satisfies never;
@@ -66,6 +70,9 @@ export function needMeta(s: NeedSubject): string {
     case "escalation": return say(`来自 ${s.issue} 的第 ${s.ask} 个询问`, `Ask ${s.ask} from ${s.issue}`);
     case "baseFailed": return s.line;
     case "baseStale": return s.reason;
+    case "forkDegraded": return telemetry.forkDegradedDetail();
+    case "signedOut": return say(`${names(s.programs.map(program))}调用 ${s.runtime} 时会失败，请重新登录`, `${names(s.programs.map(program))} cannot use ${s.runtime} until you sign in again`);
+    case "authBroken": return s.message;
     case "rate": return say(`剩 ${thousands(s.remaining)} / ${thousands(s.limit)} · ${hm(s.reset)} 重置`, `${thousands(s.remaining)} / ${thousands(s.limit)} left · resets ${hm(s.reset)}`);
   }
   return s satisfies never;
@@ -79,6 +86,8 @@ export function actionLabel(a: NeedAction, s: NeedSubject): string {
     case "sessionGroup": return say(`查看 ${a.count} 个会话`, `View ${a.count} sessions`);
     case "retry": return parts.retry();
     case "rewarm": return overview.rewarm();
+    case "retryPanel": return queue.retry();
+    case "signIn": return say("前往认证", "Open Authentication");
   }
   return a satisfies never;
 }

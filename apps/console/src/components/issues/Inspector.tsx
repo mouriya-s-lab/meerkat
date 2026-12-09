@@ -1,7 +1,8 @@
 import { openUrl, Scroll, Text, View } from "nsh";
 import type { IssueInspector, IssuesView } from "meerkat-native";
+import { noticeText, queue } from "../../i18n/auth";
 import { issues, stateName } from "../../i18n/issues";
-import { now } from "../../state/console";
+import { now, retryNotices, retryPanel } from "../../state/console";
 import { shell } from "../../i18n/common";
 import { names } from "../../i18n";
 import { openDetail, selectedIssue } from "../../state/nav";
@@ -32,6 +33,11 @@ export function Inspector(props: { view: IssuesView; info: IssueInspector }) {
     const status = n().status;
     return status.kind === "queue" && (status.state === "held" || status.state === "blocked");
   };
+  const failed = () => {
+    const status = n().status;
+    return status.kind === "queue" && status.state === "failed";
+  };
+  const notice = () => retryNotices().get(n().key);
   return (
     <Scroll class="flex-1 border-l border-border">
       <View class="gap-4 p-4" testID={`inspector-${n().key}`}>
@@ -50,7 +56,13 @@ export function Inspector(props: { view: IssuesView; info: IssueInspector }) {
         <View class="flex-row flex-wrap gap-2">
           <Action label={issues.detail()} active onPress={() => openDetail(n().key)} />
           <Action label={issues.github()} onPress={() => void openUrl(n().url)} />
+          <If when={failed()}>
+            <Action id={`retry-panel-${n().key}`} label={queue.retry()} onPress={() => void retryPanel(n().key)} />
+          </If>
         </View>
+        <If when={notice()}>
+          {(r) => <Small>{noticeText(r(), "retry")}</Small>}
+        </If>
         <If when={n().panel}>
           {(p) => (
             <View class="gap-1">

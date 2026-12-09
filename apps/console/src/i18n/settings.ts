@@ -26,7 +26,7 @@ const sections: Record<string, Pair> = {
   reply: ["回复", "Reply"], seats: ["席位", "Seats"], threshold: ["通过门槛", "Voting threshold"],
   categories: ["类别", "Categories"], veto: ["否决", "Veto"], arbitration: ["仲裁", "Arbitration"],
   proxyReaders: ["代理读取者", "Proxy readers"], app: ["应用", "Application"], daemon: ["守护进程", "Daemon"],
-  sessions: ["会话", "Sessions"], omp: ["OMP", "OMP"], goals: ["目标", "Goals"], guardians: categories.guardians,
+  sessions: ["会话", "Sessions"], omp: ["OMP", "OMP"], agy: ["Antigravity (agy)", "Antigravity (agy)"], goals: ["目标", "Goals"], guardians: categories.guardians,
   bases: ["预热基座", "Bases"], routing: ["路由", "Routing"], runtime: ["运行环境", "Runtime"],
   surface: ["界面底色", "Surfaces"], ink: ["文字与边框", "Text and borders"], status: ["状态", "Status"],
   diff: ["差异配色", "Diff colors"], dag: ["依赖图配色", "Graph colors"], fonts: ["字体", "Fonts"],
@@ -56,6 +56,8 @@ const fields: Record<string, Pair> = {
   maxConcurrentPanels: ["最大并发议事组数", "Maximum concurrent panels"], maxConcurrentWarmups: ["最大并发预热数", "Maximum concurrent warm-ups"],
   maxContinuePrompts: ["最多继续提示次数", "Maximum continuation prompts"], sessionTimeoutSeconds: ["会话超时（秒）", "Session timeout (seconds)"],
   readyTimeoutSeconds: ["就绪超时（秒）", "Ready timeout (seconds)"], exitGraceSeconds: ["退出宽限期（秒）", "Exit grace period (seconds)"],
+  dataDir: ["数据目录", "Data directory"], allowSummaryFallback: ["允许摘要降级", "Allow summary fallback"],
+  maxConcurrentProxies: ["最大并发代读数", "Maximum concurrent proxy reads"], maxConcurrentQueries: ["最大并发询问数", "Maximum concurrent queries"],
 };
 
 export function sectionTitle(id: string): string {

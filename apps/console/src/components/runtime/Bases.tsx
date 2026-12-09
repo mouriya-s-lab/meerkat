@@ -1,12 +1,13 @@
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import type { RuntimeBase, RuntimeView } from "meerkat-native";
+import { cacheDetail, cacheHit, telemetry } from "../../i18n/auth";
 import { baseState, sessionState, status } from "../../i18n/common";
 import { rt } from "../../i18n/runtime";
 import { ago, clock, seconds, took } from "../../i18n/time";
 import { now, sourceState } from "../../state/console";
 import { go, showSession } from "../../state/nav";
-import { Chip, Empty, Hairline, Heading, Num, Panel, Small, TextButton } from "../ui";
+import { CacheHit, Chip, Empty, Hairline, Heading, Num, Panel, Small, TextButton } from "../ui";
 import { Source, Summary } from "./Panels";
 
 export type RewarmActions = { busy: (b: RuntimeBase) => boolean; ask: (b: RuntimeBase) => void; answer: (id: string) => string };
@@ -26,11 +27,13 @@ export function Bases(props: { data: RuntimeView; selected?: string; choose: (id
       <View class={`flex-row flex-wrap items-center gap-2 px-3 py-2 ${props.selected === b().id ? "bg-selected" : ""}`}>
         <Button accessibilityLabel={`${b().repo} ${b().model}`} class="min-w-[120px] flex-1 items-start" onPress={() => props.choose(b().id)}>
           <Text class="font-mono">{short(b().model)}</Text><Small>{rt.stateOf(b())}</Small>
+          <If when={b().forkDegraded}><View testID={`fork-degraded-${b().id}`}><Chip role="warn">{telemetry.forkDegraded()}</Chip></View></If>
           <If when={b().error || b().staleReason}><Small>{b().error ?? b().staleReason}</Small></If>
           <If when={props.actions.answer(b().id)}>{answer => <Small>{answer()}</Small>}</If>
         </Button>
         <View class="gap-1"><Small>{rt.warmed()}</Small><Num>{b().warmedMs === null ? "—" : ago(b().warmedMs!, now())}</Num></View>
         <View class="gap-1"><Small>{rt.forksShort(props.data.hours)}</Small><Num>{b().forkCount}</Num></View>
+        <View class="items-start gap-1"><Small>{telemetry.cacheHit()}</Small><CacheHit testID={`cache-hit-${b().id}`} usage={b().usage} /></View>
         <RewarmButton base={b()} actions={props.actions} />
       </View><Hairline />
     </View>}</Each>
@@ -43,7 +46,10 @@ function Fact(props: { label: string; value: string }) {
 
 export function Inspector(props: { base: RuntimeBase; hours: number; actions: RewarmActions }) {
   return <View class="gap-3 p-4"><Small>{props.base.guardian}</Small><Heading>{`${short(props.base.repo)} · ${short(props.base.model)}`}</Heading>
-    <View class="flex-row"><Chip role={props.base.state === "failed" ? "fail" : props.base.stale ? "warn" : props.base.state === "warming" ? "run" : "ok"}>{rt.stateOf(props.base)}</Chip></View>
+    <View class="flex-row flex-wrap gap-2"><Chip role={props.base.state === "failed" ? "fail" : props.base.stale ? "warn" : props.base.state === "warming" ? "run" : "ok"}>{rt.stateOf(props.base)}</Chip>
+      <If when={props.base.forkDegraded}><Chip role="warn">{telemetry.forkDegraded()}</Chip></If></View>
+    <If when={props.base.forkDegraded}><Small>{telemetry.forkDegradedDetail()}</Small></If>
+    <If when={props.base.usage}>{usage => <Fact label={telemetry.cacheHit()} value={`${cacheHit(usage())} · ${cacheDetail(usage())}`} />}</If>
     <Fact label={rt.warmed()} value={(props.base.warmedAt ? seconds(props.base.warmedAt) : "—") + (props.base.warmedMs === null ? "" : ` · ${ago(props.base.warmedMs, now())}`)} />
     <If when={props.base.staleReason}><Fact label={status.stale()} value={props.base.staleReason} /></If>
     <If when={props.base.error}>{error => <Text class="select-text text-fail-text">{error()}</Text>}</If>

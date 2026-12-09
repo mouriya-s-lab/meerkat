@@ -1,11 +1,12 @@
 import { computed, signal, Text, View } from "nsh";
 import { Button, Dialog } from "nsh/base";
 import type { NeedAction, NeedSubject, OverviewNeed, RewarmView } from "meerkat-native";
+import { noticeText } from "../../i18n/auth";
 import { actionLabel, needMeta, needTitle, overview } from "../../i18n/overview";
 import { rt, rewarmResult } from "../../i18n/runtime";
 import { ago } from "../../i18n/time";
-import { fetchSource, now, rewarm } from "../../state/console";
-import { focusFailed, openDetail, openImplementation, showSession } from "../../state/nav";
+import { fetchSource, now, retryNotices, retryPanel, rewarm } from "../../state/console";
+import { focusFailed, go, openDetail, openImplementation, showSession } from "../../state/nav";
 import { Chip, Empty, Hairline, Heading, Num, Panel, Small, TextButton } from "../ui";
 
 function NeedRow(props: { need: OverviewNeed; act: (a: NeedAction) => void; busy: boolean; result: string }) {
@@ -21,7 +22,8 @@ function NeedRow(props: { need: OverviewNeed; act: (a: NeedAction) => void; busy
         <Button accessibilityLabel={overview.expand()} accessibilityState={{ expanded: expanded() }} onPress={() => expanded.set(!expanded())}><Small>{overview.expand()}</Small></Button>
       </View>}</If><If when={props.result}><Small>{props.result}</Small></If>
     </View><Small class="tabular-nums">{props.need.at === null ? "" : ago(props.need.at, now())}</Small>
-    <If when={props.need.action}>{a => <TextButton primary={a().kind === "agenda"} disabled={props.busy} label={actionLabel(a(), props.need.subject)} onPress={() => props.act(a())} />}</If>
+    <If when={props.need.secondary}>{a => <TextButton testID={secondaryId(a())} disabled={props.busy} label={actionLabel(a(), props.need.subject)} onPress={() => props.act(a())} />}</If>
+    <If when={props.need.action}>{a => <TextButton primary={a().kind === "agenda" || a().kind === "signIn"} disabled={props.busy} label={actionLabel(a(), props.need.subject)} onPress={() => props.act(a())} />}</If>
   </View><If when={expanded() ? group() : null}>{g => <View class="bg-muted px-4"><Each of={g().causes} key={c => c.line}>{c => <View><Hairline /><View class="flex-row items-center gap-2 py-1">
     <Text class="flex-1 font-mono text-(length:--text-small)">{c().line}</Text><Num>{`×${c().count}`}</Num><Small>{c().issues}</Small><Small>{c().last === null ? "" : ago(c().last!, now())}</Small>
   </View></View>}</Each></View>}</If></View>;
@@ -38,8 +40,15 @@ export function Needs(props: { rows: OverviewNeed[] }) {
       case "sessionGroup": return focusFailed(a.program, a.task);
       case "retry": return void fetchSource(a.source);
       case "rewarm": return void confirm.set(a);
+      case "retryPanel": return void retryPanel(a.issue);
+      case "signIn": return go("runtime");
     }
     return a satisfies never;
+  }
+  function retried(n: OverviewNeed): string {
+    const a = n.secondary;
+    const notice = a?.kind === "retryPanel" ? retryNotices().get(a.issue) : undefined;
+    return notice ? noticeText(notice, "retry") : "";
   }
   async function send() {
     const a = confirm(); confirm.set(null);
@@ -51,7 +60,7 @@ export function Needs(props: { rows: OverviewNeed[] }) {
   return <Panel title={overview.needs()} trailing={<Num>{props.rows.length}</Num>}>
     <Each of={props.rows} key={r => needKey(r.subject)}>{r => {
       const outcome = computed(() => { const a = r().action; return a?.kind === "rewarm" ? outcomes().get(a.id) : undefined; });
-      const message = computed(() => { const o = outcome(); return o === "sending" ? rt.sending() : o ? rewarmResult(o) : ""; });
+      const message = computed(() => { const o = outcome(); return o === "sending" ? rt.sending() : o ? rewarmResult(o) : retried(r()); });
       return <NeedRow need={r()} act={act} busy={outcome() === "sending"} result={message()} />;
     }}</Each><If when={!props.rows.length}><Empty>{overview.nothing()}</Empty></If>
     <Dialog open={!!confirm()} animation="none" onOpenChange={e => { if (!e.open) confirm.set(null); }} accessibilityLabel={rt.confirm()} class="m-4 max-w-[460px] self-center rounded-(--radius-panel) border border-border bg-popover p-4">
@@ -62,13 +71,19 @@ export function Needs(props: { rows: OverviewNeed[] }) {
   </Panel>;
 }
 
+function secondaryId(a: NeedAction): string | undefined {
+  return a.kind === "retryPanel" ? `need-retry-panel-${a.issue}` : undefined;
+}
+
 function needKey(s: NeedSubject): string {
   switch (s.kind) {
     case "agenda": return `agenda:${s.agenda}`;
     case "escalation": return `${s.issue}:${s.ask}`;
     case "sessions": return `${s.program}:${s.task}`;
     case "health": return s.program;
-    case "baseFailed": case "baseStale": return `${s.kind}:${s.name}`;
+    case "baseFailed": case "baseStale": case "forkDegraded": return `${s.kind}:${s.name}`;
+    case "signedOut": return `${s.kind}:${s.runtime}:${s.name}:${s.programs.join(",")}`;
+    case "authBroken": return `${s.kind}:${s.programs.join(",")}`;
     case "rate": return s.api;
   }
   return s satisfies never;
