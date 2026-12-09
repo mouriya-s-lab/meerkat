@@ -2,7 +2,7 @@
 
 # Meerkat
 
-Meerkat 是一套以 GitHub 仓库与 GitHub Project 为唯一状态源的多 Agent 软件项目管理与自动交付系统。本仓库按组件分层收纳 Meerkat 的全局控制台、议会、意图守护群以及它们共用的 `omp` RPC 客户端包，各组件在各自目录下独立构建。
+Meerkat 是一套以 GitHub 仓库与 GitHub Project 为唯一状态源的多 Agent 软件项目管理与自动交付系统。本仓库按组件分层收纳 Meerkat 的全局控制台、议会、意图守护群，以及它们共用的 Agent 运行时（`omp`、`agy acp`）客户端与远程认证包，各组件在各自目录下独立构建。
 
 ---
 
@@ -30,15 +30,15 @@ flowchart LR
   Guardians -->|"直接答复 / 替换工单 / 升级为新议题"| GH
   Council -->|"发布决议 / 拆解实现子 Issue"| GH
   Dashboard -->|"只读聚合状态 / 联合校验并提交配置"| GH
-  Dashboard <-->|"健康 / 队列 / 会话日志 / 重新预热"| Council
-  Dashboard <-->|"健康 / 基座 / 会话日志 / 重新预热"| Guardians
+  Dashboard <-->|"健康 / 队列 / 会话日志 / 重建队列 / 重试审议 / 远程登录"| Council
+  Dashboard <-->|"健康 / 基座 / 会话日志 / 重新预热 / 远程登录"| Guardians
 ```
 
 ### 1. GitHub 即唯一数据库，行动会话一次性运行
 
 系统不设私有业务数据库。议程议题（Agenda Issue）、多席位表决记录、守护者答复、实现工单（Implementation Issue）以及任务间的阻塞关系，全部以 GitHub Issue、结构化评论标记与 Project 字段的形式持久化。
 
-无论是议会审议还是守护者答复，外部守护进程每次只针对单个任务拉起全新的无头 `omp` 会话，并通过配套插件锁死该会话的完成条件（如提交决策表、投出选票、返回代码事实或答复工单）——未调用目标工具前不允许提前停止，调用成功后进程立即销毁。由于不存在跨任务的常驻对话，角色不会因上下文堆积而失真，也彻底省去了内部治理与巡检席位。
+无论是议会审议还是守护者答复，外部守护进程每次只针对单个任务拉起全新的无头会话：默认运行 `omp --mode rpc`，席位或基座的模型写作 `agy/<modelId>[:<effort>]` 时改由 Antigravity 的 `agy acp` 运行。会话通过配套插件或 MCP 工具锁死完成条件（如提交决策表、投出选票、返回代码事实或答复工单）——未调用目标工具前不允许提前停止，调用成功后进程立即销毁。由于不存在跨任务的常驻对话，角色不会因上下文堆积而失真，也彻底省去了内部治理与巡检席位。
 
 ### 2. 半有状态意图守护：预热基座与 `--fork` 缓存复用
 
@@ -46,6 +46,7 @@ flowchart LR
 
 - **预热基座（Base Session）**：守护进程按“守护者 × 仓库 × 模型”预先启动无头会话，通读目标仓库的结构、入口与设计规范后挂起就绪。
 - **代读分叉（Proxy Read）**：议会席位需要核对某处实现或设计事实时，守护进程从对应模型的就绪基座直接 `--fork` 出子会话。子会话天然继承基座已建立的仓库认知并命中大模型 Prompt Cache，交回带精确文件与行号出处的事实后即刻销毁。
+- **缓存命中遥测**：议会与意图守护群随会话列表上报 Token 用量与 Prompt Cache 命中率，控制台在会话表与基座卡片上展示命中率，并提示分叉降级的基座。
 - **分级决策询问（Decision Ask）**：编码工人发起询问时，守护进程按问题复杂度（简单或复杂档位）从对应基座分叉出查询会话。属于既有设计边界内的问题由守护者直接回复原工单，或新建工单替换旧工单；涉及跨模块或产品级取舍的问题，则由守护者自动提炼并升级为议会的新议题。
 
 ### 3. DAG 议题调度、多席位制衡与人类议题抢占
@@ -60,6 +61,12 @@ flowchart LR
 
 **工人群（`omp-dispatch`）** 仅面向目标代码仓中的实现子 Issue 工作，无需阅读冗长的议会辩论过程。当工人在实现途中遇到需求歧义或架构阻塞并发起询问时，交付协调器将问题转交意图守护群，并**当场终止该工人会话**——既避免工人在等待期间空转消耗额度，也防止其带着未经确认的假设继续写代码。待守护者答复或议会决议落回 Issue 后，再按策略唤醒或重建工人完成 PR 交付。
 
+### 5. 远程登录与人工控制
+
+议会与意图守护群通过 `/v1/auth` 提供 `omp` 供应商与 `agy` 账号的远程登录、登出与 API 密钥存储。控制台在运行状况页按凭据库展示登录状态并发起登录与登出；在议题页、概览与命令面板中可请求**重建队列**与**重试审议**。
+
+守护进程的操作员令牌由环境变量 `MEERKAT_AUTH_TOKEN` 配置：macOS 控制台从自身环境读取，Web 端由反向代理注入。
+
 ---
 
 ## 仓库布局
@@ -68,10 +75,13 @@ flowchart LR
 
 | 路径 | 语言 / 技术栈 | 在系统中的角色 |
 |---|---|---|
-| [`apps/console`](apps/console/README.md) | Rust（NSH） | **全局控制台**：聚合展示 GitHub 与各守护进程状态，提供待办告警、议题 DAG、表决矩阵、实现时间线、精简决策日志、基座预热与多端配置联合校验提交。 |
-| [`services/council`](services/council/README.md) | Go + TypeScript | **议会守护进程与 `omp` 插件**：接收 GitHub Webhook，维护议题 DAG 队列，按轮次召集无头 `omp` 席位执行起草、投票、仲裁、修订与实现子 Issue 发布。 |
-| [`services/guardians`](services/guardians/README.md) | Go + TypeScript | **意图守护进程与 `omp` 插件**：管理预热基座会话，通过会话分叉服务议会代读请求与工人决策询问。 |
-| [`packages/omprpc`](packages/omprpc/README.md) | Go | **共用 Go 模块**：无头 `omp --mode rpc` 客户端与目标守持会话循环（`omprpc`）、确定性假 omp（`fakeomp`）及其测试桩二进制 `fake-omp`，被议会与意图守护群引用。 |
+| [`apps/console`](apps/console/README.md) | TypeScript（TSX）+ Rust（NSH 0.9 `nshm` 模块） | **全局控制台**：TSX 界面配合随应用编译的 Rust 模块 `ext/meerkat-native`，打包为 macOS 原生风格应用与 Web 静态站点；聚合展示 GitHub 与各守护进程状态，提供待办告警、议题 DAG、表决矩阵、实现时间线、精简决策日志与缓存命中率、基座预热、队列重建与审议重试、`omp`/`agy` 远程登录，以及结构化表单形式的多端配置联合校验提交。 |
+| [`services/council`](services/council/README.md) | Go + TypeScript | **议会守护进程与 `omp` 插件**：接收 GitHub Webhook，维护议题 DAG 队列，按轮次召集无头 `omp` 或 `agy acp` 席位执行起草、投票、仲裁、修订与实现子 Issue 发布。 |
+| [`services/guardians`](services/guardians/README.md) | Go + TypeScript | **意图守护进程与 `omp` 插件**：管理 `omp` 或 `agy acp` 预热基座会话，通过会话分叉服务议会代读请求与工人决策询问。 |
+| `packages/agentrpc` | Go | **运行时抽象**：`omprpc` 与 `acprpc` 共同实现的会话运行接口与 MCP 工具集定义。 |
+| [`packages/omprpc`](packages/omprpc/README.md) | Go | **`omp` 运行时**：无头 `omp --mode rpc` 客户端与目标守持会话循环（`omprpc`）、确定性假 omp（`fakeomp`）及其测试桩二进制 `fake-omp`。 |
+| `packages/acprpc` | Go | **`agy acp` 运行时**：通过 ACP 驱动 Antigravity `agy` 会话，并以 MCP 提供 Meerkat 工具。 |
+| `packages/authbridge` | Go | **远程认证桥**：驱动 `omp` 与 `agy` 的登录、登出与 API 密钥存储，为议会与意图守护群提供 `/v1/auth` 路由。 |
 | `config.example/` | YAML | 各组件共用的本地运行示例配置：`shared/`、`meerkat/`、`council/`、`guardians/`，对接 `meerkat-e2e-*` 测试仓库。 |
 | `scripts/prepare-omp-dir.sh` | sh | 按议会或意图守护群的 `runtime.yaml` 建立本地 `omp` 运行目录：`scripts/prepare-omp-dir.sh <council\|guardians> <config-root>`。 |
 
@@ -90,7 +100,7 @@ flowchart LR
 在仓库根目录以工作区方式测试全部 Go 模块，或关闭工作区单独测试某个模块：
 
 ```sh
-go test ./packages/omprpc/... ./services/council/... ./services/guardians/...
+go test ./packages/agentrpc/... ./packages/omprpc/... ./packages/acprpc/... ./packages/authbridge/... ./services/council/... ./services/guardians/...
 (cd services/council && GOWORK=off go test ./...)
 ```
 
