@@ -7,12 +7,24 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout/origintest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config/configtest"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_OMP_PLAN") != "" {
+		os.Exit(fakeomp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
 
 const header = `{"type":"session","version":3,"id":"%s","timestamp":"2026-11-07T01:00:00.000Z","cwd":"/c"}`
 
@@ -62,8 +74,8 @@ func fixture(t *testing.T) *Runner {
 	writeSession(t, filepath.Join(dir, "query", ready, "q77.jsonl"), fmt.Sprintf(header, "q-77"), meta("77"), toolResult("meerkat_replace"))
 	writeSession(t, filepath.Join(dir, "query", ready, "q79.jsonl"), fmt.Sprintf(header, "q-79"), meta("79"), toolResult("read"))
 	reg := sessions.NewRegistry(cfg.LaunchLink)
-	co := checkout.New(filepath.Join(dir, "checkouts"))
-	r, err := New(cfg, reg, bases.New(cfg, reg, co), co, nil)
+	ctx := context.Background()
+	r, err := New(ctx, cfg, reg, bases.New(ctx, cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,5 +158,72 @@ func TestClaim(t *testing.T) {
 	}
 	if ok, err := r.claim(77); err != nil || ok {
 		t.Fatalf("claim(77) on a done session = %v, %v", ok, err)
+	}
+}
+
+type issueReader struct{ issue github.Issue }
+
+func (g issueReader) Issue(context.Context, string, int) (github.Issue, error) { return g.issue, nil }
+
+func (g issueReader) OpenIssues(context.Context, string) ([]github.Issue, error) {
+	return []github.Issue{g.issue}, nil
+}
+
+func (g issueReader) Comments(context.Context, string, int) ([]github.Comment, error) {
+	return nil, nil
+}
+
+func TestCancelEndsRunningAskSessions(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", "stall")
+	cfg := configtest.Example(t, exe)
+	route := cfg.Routes[0]
+	base, ok := cfg.Base(config.BaseID(route.Guardian, route.Repo, route.Tiers.Simple))
+	if !ok {
+		t.Fatalf("no simple-tier base for %s", route.Repo)
+	}
+	o := origintest.New(t, origintest.Redirect(t), base.Repo)
+	commit := o.Commit(t, base.Branch, "README.md", "v1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reg := sessions.NewRegistry(cfg.LaunchLink)
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	writeSession(t, filepath.Join(bm.Dir(base.ID), "b.jsonl"),
+		fmt.Sprintf(header, "base-1"),
+		`{"type":"custom","customType":"meerkat-meta","data":{"kind":"base","base":"`+base.ID+`","model":"`+base.Model+`","fingerprint":{"commit":"`+commit+`"}},"id":"x","timestamp":"2026-11-07T01:00:01.000Z"}`,
+		toolResult("meerkat_base_ready"))
+	r, err := New(ctx, cfg, reg, bm, issueReader{github.Issue{Number: 3, Title: "t", Body: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Submit(context.Background(), Request{Issue: fmt.Sprintf("%s#3", route.Repo), Comment: 501, Question: "Q?", Tier: "simple"})
+	if err != nil || out != Started {
+		t.Fatalf("Submit = %d, %v; want started", out, err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		files, _ := filepath.Glob(filepath.Join(r.Dir(), base.ID, "*.jsonl"))
+		if len(files) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the ask session never started")
+		}
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		r.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ask session still running 10s after cancel")
+	}
+	if ok, err := r.claim(502); ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("claim after cancel = %v, %v; want context.Canceled", ok, err)
 	}
 }

@@ -8,8 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/api"
@@ -20,6 +23,11 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
+)
+
+const (
+	readHeaderTimeout = 10 * time.Second
+	shutdownTimeout   = 30 * time.Second
 )
 
 func main() {
@@ -48,21 +56,82 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	startedAt := time.Now().UTC()
-	reg := sessions.NewRegistry(cfg.LaunchLink)
-	co := checkout.New(cfg.Runtime.CheckoutsDir)
-	bm := bases.New(cfg, reg, co)
-	pr := proxy.New(cfg, reg, bm, co)
-	ar, err := asks.New(cfg, reg, bm, co, gh)
+	s, err := newServices(ctx, cfg, gh)
 	if err != nil {
 		return err
 	}
-	srv := api.New(cfg, reg, bm, pr, ar, startedAt)
-
-	if err := bm.WarmMissing(); err != nil {
+	srv := &http.Server{
+		Handler:           api.New(cfg, s.reg, s.bases, s.proxy, s.asks, startedAt).Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	ln, err := net.Listen("tcp", cfg.Runtime.Listen)
+	if err != nil {
 		return err
 	}
-	go ar.Recover(context.Background())
-	slog.Info("listening", "addr", cfg.Runtime.Listen)
-	return http.ListenAndServe(cfg.Runtime.Listen, srv.Handler())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	slog.Info("listening", "addr", ln.Addr().String())
+
+	err = s.start(ctx)
+	if err == nil {
+		select {
+		case err = <-served:
+		case <-ctx.Done():
+			slog.Info("shutting down")
+		}
+	}
+	return errors.Join(err, shutdown(stop, srv, s))
+}
+
+type services struct {
+	reg   *sessions.Registry
+	bases *bases.Manager
+	proxy *proxy.Runner
+	asks  *asks.Runner
+}
+
+func newServices(ctx context.Context, cfg *config.Config, gh asks.GitHub) (*services, error) {
+	reg := sessions.NewRegistry(cfg.LaunchLink)
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	ar, err := asks.New(ctx, cfg, reg, bm, gh)
+	if err != nil {
+		return nil, err
+	}
+	bm.OnReady(func(b config.Base) { ar.RecoverRepo(ctx, b.Repo) })
+	return &services{reg: reg, bases: bm, proxy: proxy.New(cfg, reg, bm), asks: ar}, nil
+}
+
+func (s *services) start(ctx context.Context) error {
+	if err := s.bases.WarmMissing(); err != nil {
+		return err
+	}
+	go s.asks.Recover(ctx)
+	return nil
+}
+
+func (s *services) wait() {
+	s.bases.Wait()
+	s.asks.Wait()
+}
+
+func shutdown(stop context.CancelFunc, srv *http.Server, s *services) error {
+	stop()
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	err := srv.Shutdown(sctx)
+	done := make(chan struct{})
+	go func() {
+		s.wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return err
+	case <-sctx.Done():
+		return errors.Join(err, fmt.Errorf("sessions still running %s after shutdown began", shutdownTimeout))
+	}
 }

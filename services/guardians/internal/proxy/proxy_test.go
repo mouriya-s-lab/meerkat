@@ -23,8 +23,7 @@ func TestReadResolvesTheConfiguredRepoName(t *testing.T) {
 		Repos:     config.Repos{Code: []config.CodeRepo{{Repo: "o/code", Cwd: "/w"}}},
 	}
 	reg := sessions.NewRegistry(cfg.LaunchLink)
-	co := checkout.New(filepath.Join(dir, "checkouts"))
-	r := New(cfg, reg, bases.New(cfg, reg, co), co)
+	r := New(cfg, reg, bases.New(context.Background(), cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))))
 	_, err := r.Read(context.Background(), Request{Seat: "s", Model: "m1", Repo: " O/Code ", Question: "q", Agenda: "o/a#1"})
 	var rejected *RejectedError
 	if !errors.As(err, &rejected) || rejected.Reason != BaseNotReady {

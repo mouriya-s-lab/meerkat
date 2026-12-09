@@ -11,10 +11,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout/origintest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config/configtest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_OMP_PLAN") != "" {
+		os.Exit(fakeomp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
 
 func TestCompare(t *testing.T) {
 	rec := &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", OMPSettingsSha256: "s1", Commit: "1a2b3c4d5e"}
@@ -155,14 +165,31 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+func TestFailedRewarmBeforeOMPShowsInLastWarm(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	writeSession(t, m, "ready-1", readyStarted, readyAt)
+	before := time.Now().UTC()
+	if err := m.Rewarm(testBase); err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	v := listOne(t, m)
+	if v.State != "ready" || v.Session == nil || *v.Session != "ready-1" {
+		t.Fatalf("view = %+v, want the old session still serving", v)
+	}
+	if v.LastWarm == nil || v.LastWarm.Outcome != WarmFailed || v.LastWarm.At.Before(before) ||
+		v.LastWarm.Error == nil || !strings.Contains(*v.LastWarm.Error, "git clone") {
+		t.Fatalf("lastWarm = %s, want the rewarm that failed in git clone", lastWarmJSON(t, v))
+	}
+}
+
 const testBase = "g.o__r.m"
 
 // newTestManager is a Manager over one base whose session directory is under a temp root.
-// The checkout directory does not exist, so the remote head check fails without touching the
-// network, which alone never makes a base stale.
 // The omp agent dir holds the config.yml that the fingerprint hashes, so List can read it.
 func newTestManager(t *testing.T, root string) *Manager {
 	t.Helper()
+	origintest.Redirect(t)
 	prompt := filepath.Join(root, "prompt.md")
 	if err := os.WriteFile(prompt, []byte("prompt"), 0o644); err != nil {
 		t.Fatal(err)
@@ -175,7 +202,158 @@ func newTestManager(t *testing.T, root string) *Manager {
 		Bases:     []config.Base{{ID: testBase, Guardian: "g", Repo: "o/r", Branch: "main", Model: "m"}},
 		Goals:     config.Goals{Base: config.Goal{Tools: []string{"meerkat_base_ready"}}},
 	}
-	return New(cfg, sessions.NewRegistry(config.LaunchLink{}), checkout.New(filepath.Join(root, "checkouts")))
+	return New(context.Background(), cfg, sessions.NewRegistry(config.LaunchLink{}), checkout.New(filepath.Join(root, "checkouts")))
+}
+
+type warmRig struct {
+	m     *Manager
+	cfg   *config.Config
+	code  *origintest.Repo
+	ready chan string
+}
+
+func newWarmRig(t *testing.T, ctx context.Context, plan string) warmRig {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", plan)
+	cfg := configtest.Example(t, exe)
+	git := origintest.Redirect(t)
+	rig := warmRig{cfg: cfg, ready: make(chan string, 8)}
+	for _, b := range cfg.Bases {
+		o := origintest.New(t, git, b.Repo)
+		o.Commit(t, b.Branch, "README.md", b.Repo+" v1")
+		if b.ID == cfg.Bases[0].ID {
+			rig.code = o
+		}
+	}
+	rig.m = New(ctx, cfg, sessions.NewRegistry(cfg.LaunchLink), checkout.New(cfg.Runtime.CheckoutsDir))
+	rig.m.OnReady(func(b config.Base) { rig.ready <- b.ID })
+	return rig
+}
+
+func (r warmRig) awaitReady(t *testing.T, id string) {
+	t.Helper()
+	select {
+	case got := <-r.ready:
+		if got != id {
+			t.Fatalf("ready %s, want %s", got, id)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("base %s not ready", id)
+	}
+}
+
+func (r warmRig) forkDir(t *testing.T, b config.Base) (string, string) {
+	t.Helper()
+	src, err := r.m.ForkSource(b.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource(%s) = %v, %v", b.ID, src, err)
+	}
+	dir, release, err := r.m.ForkDir(context.Background(), b, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	readme, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, string(readme)
+}
+
+func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if len(rig.cfg.Bases) != 2 {
+		t.Fatalf("example bases = %+v", rig.cfg.Bases)
+	}
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for range rig.cfg.Bases {
+		select {
+		case id := <-rig.ready:
+			seen[id] = true
+		case <-time.After(30 * time.Second):
+			t.Fatalf("ready = %v, want every base", seen)
+		}
+	}
+	code := rig.cfg.Bases[0]
+	oldDir, readme := rig.forkDir(t, code)
+	if readme != code.Repo+" v1" {
+		t.Fatalf("fork tree README = %q", readme)
+	}
+
+	c2 := rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
+	if err := rig.m.Rewarm(code.ID); err != nil {
+		t.Fatal(err)
+	}
+	rig.awaitReady(t, code.ID)
+	src, err := rig.m.ForkSource(code.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fp := recorded(src); fp == nil || fp.Commit != c2 {
+		t.Fatalf("rewarmed fingerprint = %+v, want commit %s", fp, c2)
+	}
+	newDir, readme := rig.forkDir(t, code)
+	if newDir == oldDir || readme != code.Repo+" v2" {
+		t.Fatalf("fork after rewarm runs in %s reading %q, want a new tree reading v2", newDir, readme)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("tree of the replaced base commit still exists (%v)", err)
+	}
+}
+
+func TestCancelEndsRunningWarms(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rig := newWarmRig(t, ctx, "text,stall")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range rig.cfg.Bases {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			files, _ := filepath.Glob(filepath.Join(rig.m.Dir(b.ID), "*.jsonl"))
+			if len(files) > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("base %s never started its session", b.ID)
+			}
+		}
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		rig.m.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("warm runs still running 10s after cancel")
+	}
+	for _, v := range listAll(t, rig.m) {
+		if v.State != "failed" || v.LastWarm == nil || v.LastWarm.Outcome != WarmFailed {
+			t.Fatalf("view after cancel = %+v", v)
+		}
+	}
+	if err := rig.m.Rewarm(rig.cfg.Bases[0].ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Rewarm after cancel = %v, want context.Canceled", err)
+	}
+}
+
+func listAll(t *testing.T, m *Manager) []View {
+	t.Helper()
+	views, err := m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return views
 }
 
 // writeSession writes a base session file started at started; readyAt, when non-zero, is the

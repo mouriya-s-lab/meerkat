@@ -1,6 +1,7 @@
 package asks
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -32,8 +33,8 @@ func BenchmarkClaim(b *testing.B) {
 				Goals:   config.Goals{Query: config.Goal{Tools: []string{"meerkat_reply", "meerkat_replace", "meerkat_escalate"}}},
 			}
 			reg := sessions.NewRegistry(config.LaunchLink{})
-			co := checkout.New(filepath.Join(dir, "checkouts"))
-			r, err := New(cfg, reg, bases.New(cfg, reg, co), co, nil)
+			ctx := context.Background()
+			r, err := New(ctx, cfg, reg, bases.New(ctx, cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))), nil)
 			if err != nil {
 				b.Fatal(err)
 			}
