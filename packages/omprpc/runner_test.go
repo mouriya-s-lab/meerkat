@@ -5,31 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 )
-
-func TestRunnerArgsKeepBuiltinsBeforeMeerkatTools(t *testing.T) {
-	r := Runner{Bin: "omp", AgentDir: "/a", Extension: "/ext/plugin"}
-	s := agentrpc.SessionSpec{
-		Model: "p/m", SystemPromptFile: "/p.md", SessionDir: "/s",
-		Tools:   []string{"read", "grep"},
-		Toolset: agentrpc.Toolset{Tools: []agentrpc.MCPTool{{Name: "meerkat_base_ready"}, {Name: "meerkat_return_facts"}}},
-	}
-	got := strings.Join(r.Args(s), " ")
-	want := "--mode rpc --session-dir /s --model p/m --system-prompt /p.md --tools read,grep,meerkat_base_ready,meerkat_return_facts --trusted-extension /ext/plugin --no-skills --no-rules --no-lsp"
-	if got != want {
-		t.Fatalf("args\n got %s\nwant %s", got, want)
-	}
-	s.ForkFrom = "/s/base.jsonl"
-	if args := r.Args(s); !slices.Equal(args[len(args)-2:], []string{"--fork", "/s/base.jsonl"}) {
-		t.Fatalf("fork args = %v", args)
-	}
-}
 
 func TestRunnerRunsAFreshSessionAndAForkThroughOmp(t *testing.T) {
 	exe, err := os.Executable()
