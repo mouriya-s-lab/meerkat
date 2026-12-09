@@ -79,7 +79,14 @@ type Runtime struct {
 	MaxContinuePrompts    int    `yaml:"maxContinuePrompts"`
 	SessionTimeoutSeconds int    `yaml:"sessionTimeoutSeconds"`
 	MaxConcurrentWarmups  int    `yaml:"maxConcurrentWarmups"`
+	MaxConcurrentProxies  int    `yaml:"maxConcurrentProxies"`
+	MaxConcurrentQueries  int    `yaml:"maxConcurrentQueries"`
 }
+
+const (
+	defaultMaxConcurrentProxies = 8
+	defaultMaxConcurrentQueries = 4
+)
 
 // SessionTimeout bounds every omp session (base, proxy, query) from start to its goal tool.
 func (r Runtime) SessionTimeout() time.Duration {
@@ -142,9 +149,16 @@ func BaseID(guardian, repo, model string) string {
 }
 
 type Route struct {
-	Repo     string `yaml:"repo"`
-	Guardian string `yaml:"guardian"`
-	Tiers    Tiers  `yaml:"tiers"`
+	Repo     string
+	Guardian string
+	Tiers    Tiers
+}
+
+type routeEntry struct {
+	Repo      string   `yaml:"repo"`
+	Guardian  string   `yaml:"guardian"`
+	Guardians []string `yaml:"guardians"`
+	Tiers     Tiers    `yaml:"tiers"`
 }
 
 type Tiers struct {
@@ -339,14 +353,39 @@ func (c *Config) Base(id string) (Base, bool) {
 	return Base{}, false
 }
 
-// Route returns the route for repo.
-func (c *Config) Route(repo string) (Route, bool) {
+func (c *Config) RoutesFor(repo string) []Route {
+	var out []Route
 	for _, r := range c.Routes {
 		if sameRepo(r.Repo, repo) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (c *Config) RouteOf(repo, guardian string) (Route, bool) {
+	for _, r := range c.Routes {
+		if sameRepo(r.Repo, repo) && r.Guardian == guardian {
 			return r, true
 		}
 	}
 	return Route{}, false
+}
+
+func (c *Config) ResolveRoute(repo, guardian string, model func(Route) string) (Route, bool) {
+	if guardian != "" {
+		return c.RouteOf(repo, guardian)
+	}
+	routes := c.RoutesFor(repo)
+	for _, r := range routes {
+		if _, ok := c.Base(BaseID(r.Guardian, r.Repo, model(r))); ok {
+			return r, true
+		}
+	}
+	if len(routes) == 0 {
+		return Route{}, false
+	}
+	return routes[0], true
 }
 
 type guardiansFile struct {
@@ -367,7 +406,7 @@ type baseEntry struct {
 }
 
 type routingFile struct {
-	Routes []Route `yaml:"routes"`
+	Routes []routeEntry `yaml:"routes"`
 }
 
 var (
@@ -432,7 +471,7 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 		v.files[f.rel] = file
 	}
 
-	cfg := &Config{Root: root, Runtime: rt, Guardians: gf.Guardians, LaunchLink: gf.LaunchLink, Routes: rf.Routes, Goals: gl, Repos: rep, Project: prj}
+	cfg := &Config{Root: root, Runtime: rt, Guardians: gf.Guardians, LaunchLink: gf.LaunchLink, Goals: gl, Repos: rep, Project: prj}
 	resolve := func(p string) string {
 		if p == "" || filepath.IsAbs(p) {
 			return p
@@ -455,6 +494,8 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 		f.positive("maxContinuePrompts", r.MaxContinuePrompts)
 		f.positive("sessionTimeoutSeconds", r.SessionTimeoutSeconds)
 		f.positive("maxConcurrentWarmups", r.MaxConcurrentWarmups)
+		f.optionalPositive("maxConcurrentProxies", &r.MaxConcurrentProxies, defaultMaxConcurrentProxies)
+		f.optionalPositive("maxConcurrentQueries", &r.MaxConcurrentQueries, defaultMaxConcurrentQueries)
 		r.SessionsDir = resolve(r.SessionsDir)
 		r.CheckoutsDir = resolve(r.CheckoutsDir)
 		r.OMP.AgentDir = resolve(r.OMP.AgentDir)
@@ -589,28 +630,41 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 	// routing.yaml
 	{
 		f := v.file("guardians/routing.yaml")
-		f.nonEmpty("routes", len(cfg.Routes))
+		f.nonEmpty("routes", len(rf.Routes))
 		routed := map[string]bool{}
-		for i, r := range cfg.Routes {
+		for i, e := range rf.Routes {
 			p := fmt.Sprintf("routes[%d]", i)
-			if canonical, ok := rep.Canonical(r.Repo); ok {
-				r.Repo = canonical
-				cfg.Routes[i].Repo = canonical
+			repo := e.Repo
+			if canonical, ok := rep.Canonical(repo); ok {
+				repo = canonical
 			}
-			if f.repo(p+".repo", r.Repo) {
-				if routed[r.Repo] {
-					f.errorf(p+".repo", "repo %s is routed more than once", r.Repo)
+			repoOK := f.repo(p+".repo", repo)
+			tierOK := map[string]bool{}
+			for _, t := range []struct{ key, model string }{{"simple", e.Tiers.Simple}, {"complex", e.Tiers.Complex}} {
+				tierOK[t.key] = f.str(p+".tiers."+t.key, t.model)
+			}
+			for _, g := range f.routeGuardians(p, e) {
+				if !f.str(g.key, g.id) {
+					continue
 				}
-				routed[r.Repo] = true
-			}
-			if f.str(p+".guardian", r.Guardian) && !guardianIDs[r.Guardian] {
-				f.errorf(p+".guardian", "unknown guardian %q", r.Guardian)
-			}
-			for _, t := range []struct{ key, model string }{{"simple", r.Tiers.Simple}, {"complex", r.Tiers.Complex}} {
-				tp := p + ".tiers." + t.key
-				if f.str(tp, t.model) && !baseKeys[r.Guardian+"|"+r.Repo+"|"+t.model] {
-					f.errorf(tp, "no base in guardians/bases.yaml for guardian %s, repo %s, model %s", r.Guardian, r.Repo, t.model)
+				if !guardianIDs[g.id] {
+					f.errorf(g.key, "unknown guardian %q", g.id)
+					continue
 				}
+				if repoOK {
+					pair := repo + "|" + g.id
+					if routed[pair] {
+						f.errorf(g.key, "repo %s is routed to guardian %s more than once", repo, g.id)
+						continue
+					}
+					routed[pair] = true
+				}
+				for _, t := range []struct{ key, model string }{{"simple", e.Tiers.Simple}, {"complex", e.Tiers.Complex}} {
+					if tierOK[t.key] && !baseKeys[g.id+"|"+repo+"|"+t.model] {
+						f.errorf(p+".tiers."+t.key, "no base in guardians/bases.yaml for guardian %s, repo %s, model %s", g.id, repo, t.model)
+					}
+				}
+				cfg.Routes = append(cfg.Routes, Route{Repo: repo, Guardian: g.id, Tiers: e.Tiers})
 			}
 		}
 	}
@@ -692,6 +746,37 @@ func (f fileValidator) positive(path string, n int) {
 	default:
 		f.missing(path)
 	}
+}
+
+func (f fileValidator) optionalPositive(path string, n *int, def int) {
+	switch {
+	case !f.has(path):
+		*n = def
+	case *n < 1:
+		f.errorf(path, "must be a positive integer, got %d", *n)
+	}
+}
+
+type routeGuardian struct{ key, id string }
+
+func (f fileValidator) routeGuardians(p string, e routeEntry) []routeGuardian {
+	one, many := f.has(p+".guardian"), f.has(p+".guardians")
+	switch {
+	case one && many:
+		f.errorf(p+".guardians", "set either guardian or guardians, not both")
+	case many:
+		f.nonEmpty(p+".guardians", len(e.Guardians))
+		out := make([]routeGuardian, len(e.Guardians))
+		for j, id := range e.Guardians {
+			out[j] = routeGuardian{fmt.Sprintf("%s.guardians[%d]", p, j), id}
+		}
+		return out
+	case one:
+		return []routeGuardian{{p + ".guardian", e.Guardian}}
+	default:
+		f.errorf(p+".guardian", "missing: set guardian or guardians")
+	}
+	return nil
 }
 
 func (f fileValidator) repo(path, s string) bool {

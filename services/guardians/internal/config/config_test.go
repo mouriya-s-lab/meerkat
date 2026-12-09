@@ -79,10 +79,11 @@ func TestRepoLookupsIgnoreCaseAndSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	const canonical = "mouriya-s-lab/meerkat-e2e-code"
-	r, ok := cfg.Route(" MOURIYA-S-LAB/Meerkat-E2E-Code\t")
-	if !ok || r.Repo != canonical {
-		t.Fatalf("Route = %+v %v, want the route of %s under its repos.yaml name", r, ok, canonical)
+	routes := cfg.RoutesFor(" MOURIYA-S-LAB/Meerkat-E2E-Code\t")
+	if len(routes) != 1 || routes[0].Repo != canonical {
+		t.Fatalf("RoutesFor = %+v, want the route of %s under its repos.yaml name", routes, canonical)
 	}
+	r := routes[0]
 	if c, ok := cfg.Repos.CodeRepo(" Mouriya-S-Lab/MEERKAT-E2E-CODE "); !ok || c.Repo != canonical {
 		t.Fatalf("CodeRepo = %+v %v", c, ok)
 	}
@@ -184,6 +185,21 @@ func TestLoadErrorsNameKeyPath(t *testing.T) {
 			"guardians/runtime.yaml: omp.exitGraceSeconds: must be a positive integer, got 0",
 		},
 		{
+			"zero proxy concurrency",
+			map[string][2]string{"guardians/runtime.yaml": {"maxConcurrentWarmups: 2", "maxConcurrentWarmups: 2\nmaxConcurrentProxies: 0"}},
+			"guardians/runtime.yaml: maxConcurrentProxies: must be a positive integer, got 0",
+		},
+		{
+			"negative query concurrency",
+			map[string][2]string{"guardians/runtime.yaml": {"maxConcurrentWarmups: 2", "maxConcurrentWarmups: 2\nmaxConcurrentQueries: -3"}},
+			"guardians/runtime.yaml: maxConcurrentQueries: must be a positive integer, got -3",
+		},
+		{
+			"null query concurrency",
+			map[string][2]string{"guardians/runtime.yaml": {"maxConcurrentWarmups: 2", "maxConcurrentWarmups: 2\nmaxConcurrentQueries:"}},
+			"guardians/runtime.yaml: maxConcurrentQueries: must be a positive integer, got 0",
+		},
+		{
 			"missing shared key",
 			map[string][2]string{"shared/repos.yaml": {"omp: []\n", ""}},
 			"shared/repos.yaml: omp: missing",
@@ -274,6 +290,211 @@ func TestLoadErrorsNameKeyPath(t *testing.T) {
 			_, err := Load(exampleRoot(t, c.edits))
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("want error containing %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestLoadResolvesConcurrencyLimits(t *testing.T) {
+	cases := []struct {
+		name                     string
+		suffix                   string
+		wantProxies, wantQueries int
+	}{
+		{"omitted keys take the defaults", "", 8, 4},
+		{"both keys set", "\nmaxConcurrentProxies: 2\nmaxConcurrentQueries: 1", 2, 1},
+		{"one key set", "\nmaxConcurrentQueries: 16", 8, 16},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := exampleRoot(t, map[string][2]string{"guardians/runtime.yaml": {"maxConcurrentWarmups: 2", "maxConcurrentWarmups: 2" + c.suffix}})
+			cfg, err := Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rt := cfg.Runtime; rt.MaxConcurrentProxies != c.wantProxies || rt.MaxConcurrentQueries != c.wantQueries {
+				t.Fatalf("limits = proxies %d, queries %d; want %d, %d", rt.MaxConcurrentProxies, rt.MaxConcurrentQueries, c.wantProxies, c.wantQueries)
+			}
+		})
+	}
+}
+
+const (
+	secondGuardian = "  - id: product-gpt\n    description: d\n    prompt: omp/prompts/product-opus.md\n    tools: [read]\nlaunchLink:\n"
+	secondBase     = "  - guardian: product-gpt\n    repo: mouriya-s-lab/meerkat-e2e-code\n    branch: main\n    models: [futureppo-pool/minimax-m3.1-flash]\n"
+	designBase     = "  - guardian: product-opus\n    repo: mouriya-s-lab/meerkat-e2e-design\n"
+	codeGuardian   = "    guardian: product-opus\n"
+	designRoute    = "  - repo: mouriya-s-lab/meerkat-e2e-design\n"
+	tiersLine      = "    tiers: { simple: futureppo-pool/minimax-m3.1-flash, complex: futureppo-pool/minimax-m3.1-flash }\n"
+)
+
+func routingEdits(withSecondGuardian, withSecondBase bool, routing [2]string) map[string][2]string {
+	edits := map[string][2]string{"guardians/routing.yaml": routing}
+	if withSecondGuardian {
+		edits["guardians/guardians.yaml"] = [2]string{"launchLink:\n", secondGuardian}
+	}
+	if withSecondBase {
+		edits["guardians/bases.yaml"] = [2]string{designBase, secondBase + designBase}
+	}
+	return edits
+}
+
+func TestLoadMultiGuardianRouting(t *testing.T) {
+	const repo = "mouriya-s-lab/meerkat-e2e-code"
+	cases := []struct {
+		name    string
+		edits   map[string][2]string
+		wantIDs []string
+	}{
+		{"guardians list", routingEdits(true, true, [2]string{codeGuardian, "    guardians: [product-opus, product-gpt]\n"}), []string{"product-opus", "product-gpt"}},
+		{"guardians list in reverse order", routingEdits(true, true, [2]string{codeGuardian, "    guardians: [product-gpt, product-opus]\n"}), []string{"product-gpt", "product-opus"}},
+		{"single element list", routingEdits(false, false, [2]string{codeGuardian, "    guardians: [product-opus]\n"}), []string{"product-opus"}},
+		{"guardian form", routingEdits(false, false, [2]string{codeGuardian, codeGuardian}), []string{"product-opus"}},
+		{
+			"the same repo in two routes with different guardians",
+			routingEdits(true, true, [2]string{designRoute, "  - repo: " + repo + "\n    guardian: product-gpt\n" + tiersLine + designRoute}),
+			[]string{"product-opus", "product-gpt"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := Load(exampleRoot(t, c.edits))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range cfg.RoutesFor(repo) {
+				if r.Repo != repo || r.Tiers.Simple != "futureppo-pool/minimax-m3.1-flash" || r.Tiers.Complex != "futureppo-pool/minimax-m3.1-flash" {
+					t.Fatalf("route = %+v", r)
+				}
+				got = append(got, r.Guardian)
+			}
+			if strings.Join(got, ",") != strings.Join(c.wantIDs, ",") {
+				t.Fatalf("guardians routing %s = %v, want %v", repo, got, c.wantIDs)
+			}
+			if d := cfg.RoutesFor("mouriya-s-lab/meerkat-e2e-design"); len(d) != 1 || d[0].Guardian != "product-opus" {
+				t.Fatalf("design routes = %+v", d)
+			}
+		})
+	}
+}
+
+func TestLoadMultiGuardianRoutingErrors(t *testing.T) {
+	const repo = "mouriya-s-lab/meerkat-e2e-code"
+	cases := []struct {
+		name  string
+		edits map[string][2]string
+		want  string
+	}{
+		{
+			"both guardian and guardians",
+			routingEdits(false, false, [2]string{codeGuardian, codeGuardian + "    guardians: [product-opus]\n"}),
+			"guardians/routing.yaml: routes[0].guardians: set either guardian or guardians, not both",
+		},
+		{
+			"neither guardian nor guardians",
+			routingEdits(false, false, [2]string{codeGuardian, ""}),
+			"guardians/routing.yaml: routes[0].guardian: missing: set guardian or guardians",
+		},
+		{
+			"empty guardians list",
+			routingEdits(false, false, [2]string{codeGuardian, "    guardians: []\n"}),
+			"guardians/routing.yaml: routes[0].guardians: missing",
+		},
+		{
+			"empty guardian entry",
+			routingEdits(false, false, [2]string{codeGuardian, "    guardians: [\"\"]\n"}),
+			"guardians/routing.yaml: routes[0].guardians[0]: missing",
+		},
+		{
+			"unknown guardian in the list",
+			routingEdits(true, true, [2]string{codeGuardian, "    guardians: [product-opus, ghost]\n"}),
+			`guardians/routing.yaml: routes[0].guardians[1]: unknown guardian "ghost"`,
+		},
+		{
+			"unknown guardian in the single form",
+			routingEdits(false, false, [2]string{codeGuardian, "    guardian: ghost\n"}),
+			`guardians/routing.yaml: routes[0].guardian: unknown guardian "ghost"`,
+		},
+		{
+			"a guardian repeated in the list",
+			routingEdits(false, false, [2]string{codeGuardian, "    guardians: [product-opus, product-opus]\n"}),
+			"guardians/routing.yaml: routes[0].guardians[1]: repo " + repo + " is routed to guardian product-opus more than once",
+		},
+		{
+			"a repo and guardian pair repeated across routes",
+			routingEdits(false, false, [2]string{designRoute, "  - repo: " + repo + "\n" + codeGuardian + tiersLine + designRoute}),
+			"guardians/routing.yaml: routes[1].guardian: repo " + repo + " is routed to guardian product-opus more than once",
+		},
+		{
+			"a pair repeated across a list and a route",
+			routingEdits(true, true, [2]string{designRoute, "  - repo: " + repo + "\n    guardians: [product-opus, product-gpt]\n" + tiersLine + designRoute}),
+			"guardians/routing.yaml: routes[1].guardians[0]: repo " + repo + " is routed to guardian product-opus more than once",
+		},
+		{
+			"a listed guardian without a base for the simple tier",
+			routingEdits(true, false, [2]string{codeGuardian, "    guardians: [product-opus, product-gpt]\n"}),
+			"guardians/routing.yaml: routes[0].tiers.simple: no base in guardians/bases.yaml for guardian product-gpt, repo " + repo + ", model futureppo-pool/minimax-m3.1-flash",
+		},
+		{
+			"a listed guardian without a base for the complex tier",
+			routingEdits(true, false, [2]string{codeGuardian, "    guardians: [product-opus, product-gpt]\n"}),
+			"guardians/routing.yaml: routes[0].tiers.complex: no base in guardians/bases.yaml for guardian product-gpt, repo " + repo + ", model futureppo-pool/minimax-m3.1-flash",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Load(exampleRoot(t, c.edits))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want error containing %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestResolveRoute(t *testing.T) {
+	tiers := func(simple, hard string) Tiers { return Tiers{Simple: simple, Complex: hard} }
+	cfg := &Config{
+		Bases: []Base{
+			{ID: BaseID("a", "o/r", "m1")},
+			{ID: BaseID("b", "o/r", "m1")},
+			{ID: BaseID("b", "o/r", "m2")},
+			{ID: BaseID("b", "o/other", "m1")},
+		},
+		Routes: []Route{
+			{Repo: "o/r", Guardian: "a", Tiers: tiers("m1", "m3")},
+			{Repo: "o/r", Guardian: "b", Tiers: tiers("m1", "m2")},
+			{Repo: "o/other", Guardian: "b", Tiers: tiers("m1", "m1")},
+		},
+	}
+	fixed := func(model string) func(Route) string { return func(Route) string { return model } }
+	complexTier := func(r Route) string { return r.Tiers.Model(TierComplex) }
+	cases := []struct {
+		name      string
+		repo      string
+		guardian  string
+		model     func(Route) string
+		want      string
+		wantFound bool
+	}{
+		{"explicit guardian routing the repo", "o/r", "b", fixed("m1"), "b", true},
+		{"explicit guardian ignores the first match", "o/r", "b", fixed("m9"), "b", true},
+		{"explicit guardian not routing the repo", "o/other", "a", fixed("m1"), "", false},
+		{"explicit unknown guardian", "o/r", "ghost", fixed("m1"), "", false},
+		{"repo case and space are ignored", " O/R ", "b", fixed("m1"), "b", true},
+		{"unrouted repo", "o/none", "", fixed("m1"), "", false},
+		{"unrouted repo with an explicit guardian", "o/none", "a", fixed("m1"), "", false},
+		{"first guardian with a base for the model", "o/r", "", fixed("m1"), "a", true},
+		{"a later guardian is the only one with a base for the model", "o/r", "", fixed("m2"), "b", true},
+		{"no guardian has a base for the model: the first routing the repo", "o/r", "", fixed("m9"), "a", true},
+		{"the tier model decides per route", "o/r", "", complexTier, "b", true},
+		{"a single routed guardian", "o/other", "", fixed("m1"), "b", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, ok := cfg.ResolveRoute(c.repo, c.guardian, c.model)
+			if ok != c.wantFound || r.Guardian != c.want {
+				t.Fatalf("ResolveRoute(%q, %q) = %+v, %v; want guardian %q found %v", c.repo, c.guardian, r, ok, c.want, c.wantFound)
 			}
 		})
 	}

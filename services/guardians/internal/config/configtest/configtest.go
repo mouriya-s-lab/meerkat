@@ -10,7 +10,36 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 )
 
+const (
+	FirstGuardian  = "product-opus"
+	SecondGuardian = "product-gpt"
+)
+
 func Example(t testing.TB, ompBin string) *config.Config {
+	t.Helper()
+	return load(t, ompBin, nil)
+}
+
+func TwoGuardians(t testing.TB, ompBin string) *config.Config {
+	t.Helper()
+	return load(t, ompBin, map[string][2]string{
+		"guardians/guardians.yaml": {
+			"launchLink:\n",
+			"  - id: " + SecondGuardian + "\n    description: second guardian\n    prompt: omp/prompts/product-opus.md\n    tools: [read, grep, glob]\nlaunchLink:\n",
+		},
+		"guardians/bases.yaml": {
+			"  - guardian: " + FirstGuardian + "\n    repo: mouriya-s-lab/meerkat-e2e-design\n",
+			"  - guardian: " + SecondGuardian + "\n    repo: mouriya-s-lab/meerkat-e2e-code\n    branch: main\n    models: [futureppo-pool/minimax-m3.1-flash]\n" +
+				"  - guardian: " + FirstGuardian + "\n    repo: mouriya-s-lab/meerkat-e2e-design\n",
+		},
+		"guardians/routing.yaml": {
+			"    guardian: " + FirstGuardian + "\n",
+			"    guardians: [" + FirstGuardian + ", " + SecondGuardian + "]\n",
+		},
+	})
+}
+
+func load(t testing.TB, ompBin string, edits map[string][2]string) *config.Config {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -34,6 +63,19 @@ func Example(t testing.TB, ompBin string) *config.Config {
 	}
 	if err := os.WriteFile(runtimeFile, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for rel, e := range edits {
+		p := filepath.Join(root, rel)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), e[0]) {
+			t.Fatalf("configtest: %s does not contain %q", rel, e[0])
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(string(b), e[0], e[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg, err := config.Load(root)
 	if err != nil {

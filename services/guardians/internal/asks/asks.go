@@ -29,6 +29,7 @@ type Request struct {
 	Comment  int64  `json:"comment"`
 	Question string `json:"question"`
 	Tier     string `json:"tier"`
+	Guardian string `json:"guardian"`
 }
 
 // Rejection is why an ask was refused before any session started.
@@ -104,6 +105,7 @@ type Runner struct {
 	gh        GitHub
 	githubEnv string // MEERKAT_GITHUB=<json>
 	wg        sync.WaitGroup
+	sem       chan struct{}
 
 	mu     sync.Mutex
 	active map[int64]bool
@@ -133,8 +135,22 @@ func New(ctx context.Context, cfg *config.Config, reg *sessions.Registry, b *bas
 	return &Runner{
 		ctx: ctx, cfg: cfg, reg: reg, bases: b, gh: gh,
 		githubEnv: "MEERKAT_GITHUB=" + string(env),
+		sem:       make(chan struct{}, cfg.Runtime.MaxConcurrentQueries),
 		active:    map[int64]bool{},
 	}, nil
+}
+
+func (r *Runner) acquire() (func(), error) {
+	select {
+	case r.sem <- struct{}{}:
+	case <-r.ctx.Done():
+		return nil, r.ctx.Err()
+	}
+	if err := r.ctx.Err(); err != nil {
+		<-r.sem
+		return nil, err
+	}
+	return func() { <-r.sem }, nil
 }
 
 func (r *Runner) Wait() {
@@ -155,9 +171,9 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 	if a, err = r.canonical(a); err != nil {
 		return 0, err
 	}
-	route, ok := r.cfg.Route(a.Repo)
-	if !ok {
-		return 0, reject(UnknownRepo, "routing.yaml has no guardian for %s", a.Repo)
+	route, err := r.route(a, req.Guardian)
+	if err != nil {
+		return 0, err
 	}
 	model := route.Tiers.Model(a.Tier)
 	baseID := config.BaseID(route.Guardian, a.Repo, model)
@@ -190,6 +206,12 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 	go func() {
 		defer r.release(a.Comment)
 		defer releaseCwd()
+		releaseSlot, err := r.acquire()
+		if err != nil {
+			slog.Warn("query session not started", "ask", a.Comment, "issue", a.Ref, "err", err)
+			return
+		}
+		defer releaseSlot()
 		res, err := r.reg.Run(r.ctx, spec)
 		if err != nil {
 			slog.Error("query session failed", "ask", a.Comment, "issue", a.Ref, "err", err)
@@ -198,6 +220,54 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 		slog.Info("query session done", "ask", a.Comment, "issue", a.Ref, "session", res.SessionID)
 	}()
 	return Started, nil
+}
+
+func (r *Runner) route(a ask, explicit string) (config.Route, error) {
+	model := func(rt config.Route) string { return rt.Tiers.Model(a.Tier) }
+	if explicit != "" {
+		route, ok := r.cfg.ResolveRoute(a.Repo, explicit, model)
+		if !ok {
+			return config.Route{}, reject(UnknownRepo, "routing.yaml does not route %s to guardian %s", a.Repo, explicit)
+		}
+		return route, nil
+	}
+	if len(r.cfg.RoutesFor(a.Repo)) > 1 {
+		guardian, err := r.submittedGuardian(a.Comment)
+		if err != nil {
+			return config.Route{}, err
+		}
+		if route, ok := r.cfg.RouteOf(a.Repo, guardian); ok {
+			return route, nil
+		}
+	}
+	route, ok := r.cfg.ResolveRoute(a.Repo, "", model)
+	if !ok {
+		return config.Route{}, reject(UnknownRepo, "routing.yaml has no guardian for %s", a.Repo)
+	}
+	return route, nil
+}
+
+func (r *Runner) submittedGuardian(comment int64) (string, error) {
+	files, err := sessions.Matching(r.Dir(), func(m *sessions.Meta) bool {
+		return m.Kind == sessions.KindQuery && m.Ask == comment
+	})
+	if err != nil {
+		return "", err
+	}
+	var newest *sessions.File
+	for _, f := range files {
+		if newest == nil || f.StartedAt.After(newest.StartedAt) {
+			newest = f
+		}
+	}
+	if newest == nil {
+		return "", nil
+	}
+	base, ok := r.cfg.Base(newest.Meta.Base)
+	if !ok {
+		return "", nil
+	}
+	return base.Guardian, nil
 }
 
 func (r *Runner) canonical(a ask) (ask, error) {
