@@ -5,7 +5,8 @@
 # requests passing the mutation check, and config-repo YAML, JSON and Markdown
 # file PUTs.
 # /config serves only the four files the web build reads at startup.
-# The program proxies allow only the console's reads, config checks and guardian rewarm.
+# The program proxies allow only the console's reads, config checks, queue
+# rebuild and panel retry, guardian rewarm and sign-in routes.
 #
 # Environment:
 #   LISTEN         address to listen on, e.g. :8088
@@ -19,6 +20,8 @@
 #   GUARDIANS_URL  the guardians program, e.g. http://127.0.0.1:7410
 #   DISPATCH_URL   the omp-dispatch launcher's Meerkat config check listener,
 #                  e.g. http://127.0.0.1:47593
+#   MEERKAT_AUTH_TOKEN  the council and guardians operator token; unset: none
+#                  is sent
 {
 	admin off
 	auto_https off
@@ -27,6 +30,14 @@
 (noUpstreamCORS) {
 	header_down -Access-Control-Allow-Origin
 	header_down -Access-Control-Allow-Credentials
+}
+
+(operatorToken) {
+	route {
+		request_header -Authorization
+		@operatorToken expression `"{$MEERKAT_AUTH_TOKEN}" != ""`
+		request_header @operatorToken Authorization "Bearer {$MEERKAT_AUTH_TOKEN}"
+	}
 }
 
 http://{$LISTEN} {
@@ -105,14 +116,19 @@ http://{$LISTEN} {
 			@councilDenied {
 				not {
 					method GET HEAD
-					path_regexp ^/v1/(?:health|sessions|queue|config|sessions/[^/]+/log)$
+					path_regexp ^/v1/(?:health|sessions|queue|config|sessions/[^/]+/log|auth/status|auth/flows/[^/]+)$
 				}
 				not {
 					method POST
-					path_regexp ^/v1/config/check$
+					path_regexp ^/v1/(?:config/check|queue/rebuild|queue/[0-9]+/retry|auth/flows|auth/flows/[^/]+/(?:callback|input)|auth/omp/(?:api-key|logout)|auth/agy/logout)$
+				}
+				not {
+					method DELETE
+					path_regexp ^/v1/auth/flows/[^/]+$
 				}
 			}
 			respond @councilDenied 403
+			import operatorToken
 			reverse_proxy {$COUNCIL_URL} {
 				import noUpstreamCORS
 			}
@@ -122,14 +138,19 @@ http://{$LISTEN} {
 			@guardiansDenied {
 				not {
 					method GET HEAD
-					path_regexp ^/v1/(?:health|sessions|bases|config|sessions/[^/]+/log)$
+					path_regexp ^/v1/(?:health|sessions|bases|config|sessions/[^/]+/log|auth/status|auth/flows/[^/]+)$
 				}
 				not {
 					method POST
-					path_regexp ^/v1/(?:config/check|bases/[^/]+/rewarm)$
+					path_regexp ^/v1/(?:config/check|bases/[^/]+/rewarm|auth/flows|auth/flows/[^/]+/(?:callback|input)|auth/omp/(?:api-key|logout)|auth/agy/logout)$
+				}
+				not {
+					method DELETE
+					path_regexp ^/v1/auth/flows/[^/]+$
 				}
 			}
 			respond @guardiansDenied 403
+			import operatorToken
 			reverse_proxy {$GUARDIANS_URL} {
 				import noUpstreamCORS
 			}
