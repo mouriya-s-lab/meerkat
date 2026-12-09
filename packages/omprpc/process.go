@@ -17,11 +17,13 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
-	maxFrameBytes   = 64 << 20
-	stderrTailBytes = 64 << 10
+	maxFrameBytes      = 64 << 20
+	stderrTailBytes    = 64 << 10
+	stderrDrainTimeout = 2 * time.Second
 )
 
 // Options describes the child process. Env is appended to os.Environ().
@@ -48,6 +50,7 @@ type Process struct {
 	quit   chan struct{} // closed by Wait: undelivered events are dropped
 
 	stdoutDone chan struct{} // closed when stdout reaches EOF
+	stderrDone chan struct{}
 	exited     chan struct{} // closed when the process has exited
 	waitErr    error
 	waitOnce   sync.Once
@@ -60,10 +63,6 @@ func Start(ctx context.Context, o Options) (*Process, error) {
 	cmd.Dir = o.Dir
 	cmd.Env = append(os.Environ(), o.Env...)
 
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
 	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -74,13 +73,22 @@ func Start(ctx context.Context, o Options) (*Process, error) {
 		stdoutW.Close()
 		return nil, err
 	}
-	cmd.Stdout = stdoutW
-	cmd.Stderr = stderrW
-	if err := cmd.Start(); err != nil {
+	closePipes := func() {
 		stdoutR.Close()
 		stdoutW.Close()
 		stderrR.Close()
 		stderrW.Close()
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		closePipes()
+		return nil, err
+	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+	if err := cmd.Start(); err != nil {
+		stdin.Close()
+		closePipes()
 		return nil, fmt.Errorf("start %s: %w", o.Bin, err)
 	}
 	stdoutW.Close()
@@ -94,6 +102,7 @@ func Start(ctx context.Context, o Options) (*Process, error) {
 		events:     make(chan Event),
 		quit:       make(chan struct{}),
 		stdoutDone: make(chan struct{}),
+		stderrDone: make(chan struct{}),
 		exited:     make(chan struct{}),
 	}
 	pid := cmd.Process.Pid
@@ -113,11 +122,14 @@ func Start(ctx context.Context, o Options) (*Process, error) {
 		return p, nil
 	case <-p.stdoutDone:
 		<-p.exited
+		close(p.quit)
+		p.awaitStderr()
 		return nil, fmt.Errorf("omp exited before ready (%v): %s", p.waitErr, p.StderrTail())
 	case <-ctx.Done():
 		_ = p.Kill()
 		<-p.exited
 		close(p.quit)
+		p.awaitStderr()
 		return nil, fmt.Errorf("omp not ready: %w: %s", ctx.Err(), p.StderrTail())
 	}
 }
@@ -173,6 +185,7 @@ func (p *Process) Call(ctx context.Context, cmd map[string]any) (json.RawMessage
 		}
 		return r.Data, nil
 	case <-p.stdoutDone:
+		p.awaitStderr()
 		return nil, fmt.Errorf("omp exited before responding to %v: %s", cmd["type"], p.StderrTail())
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -193,7 +206,20 @@ func (p *Process) CloseStdin() error { return p.stdin.Close() }
 func (p *Process) Wait() error {
 	<-p.exited
 	p.waitOnce.Do(func() { close(p.quit) })
+	p.awaitStderr()
 	return p.waitErr
+}
+
+func (p *Process) awaitStderr() {
+	t := time.NewTimer(stderrDrainTimeout)
+	defer t.Stop()
+	for _, done := range []<-chan struct{}{p.exited, p.stderrDone} {
+		select {
+		case <-done:
+		case <-t.C:
+			return
+		}
+	}
 }
 
 // Kill kills the process.
@@ -251,6 +277,7 @@ func (p *Process) readStdout(r *os.File, ready chan<- struct{}, out chan<- Event
 }
 
 func (p *Process) copyStderr(r *os.File, pid int) {
+	defer close(p.stderrDone)
 	defer r.Close()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxFrameBytes)
@@ -286,7 +313,9 @@ func pump(in <-chan Event, out chan<- Event, quit <-chan struct{}) {
 			queue = queue[1:]
 		case <-quit:
 			// Keep draining the reader so it never blocks; drop what nobody will read.
-			for range in {
+			if in != nil {
+				for range in {
+				}
 			}
 			return
 		}

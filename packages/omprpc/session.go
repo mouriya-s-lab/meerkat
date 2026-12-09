@@ -104,6 +104,7 @@ func hold(ctx context.Context, proc *Process, s SessionSpec) (SessionResult, err
 			return fail(ctx.Err().Error())
 		case e, ok := <-proc.Events():
 			if !ok {
+				proc.awaitStderr()
 				return fail(fmt.Sprintf("omp exited before a goal tool %v succeeded: %s", s.GoalTools, proc.StderrTail()))
 			}
 			if v, ok := DecodeToolStart(e); ok && goal[v.ToolName] {

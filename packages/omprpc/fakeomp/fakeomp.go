@@ -102,6 +102,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, plan []step) 
 	_ = enc.Encode(map[string]any{"type": "ready"})
 
 	sc := bufio.NewScanner(stdin)
+	sc.Buffer(make([]byte, 64<<10), 64<<20)
 	prompts := 0
 	for sc.Scan() {
 		var cmd command
