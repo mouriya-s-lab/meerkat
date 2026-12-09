@@ -77,6 +77,14 @@ type agent struct {
 }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "--version" {
+		v := os.Getenv("FAKE_ACP_VERSION")
+		if v == "" {
+			v = Version
+		}
+		fmt.Fprintln(stdout, v)
+		return 0
+	}
 	a := &agent{out: stdout, errOut: stderr, pending: map[string]chan json.RawMessage{}}
 	if code := a.checkLaunch(args); code != 0 {
 		return code

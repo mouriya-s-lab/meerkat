@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -220,6 +221,15 @@ func (sess *mcpSession) dispatch(req mcpRequest) (any, *RPCError) {
 	default:
 		return nil, &RPCError{Code: codeMethodNotFound, Message: "method not found: " + req.Method}
 	}
+}
+
+func ToolSchemaDigest(tools []agentrpc.MCPTool) (string, error) {
+	b, err := json.Marshal(toolInfos(tools))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func toolInfos(tools []agentrpc.MCPTool) []mcpToolInfo {

@@ -28,16 +28,14 @@ func normalizeTool(name string) (normalized string, meerkat bool) {
 	return name, false
 }
 
-func enabledTools(spec agentrpc.SessionSpec) []string {
+func EnabledTools(builtins []string, tools []agentrpc.MCPTool) []string {
 	var out []string
 	for native, name := range nativeReadOnly {
-		for _, t := range spec.Tools {
-			if t == name {
-				out = append(out, native)
-			}
+		if slices.Contains(builtins, name) {
+			out = append(out, native)
 		}
 	}
-	for _, t := range spec.Toolset.Tools {
+	for _, t := range tools {
 		out = append(out, mcpToolPrefix+t.Name)
 	}
 	return sortedUnique(out)
