@@ -439,6 +439,38 @@ func TestPublishHumanReplace(t *testing.T) {
 	}
 }
 
+func TestPublishCanonicalizesTheDeliverRepo(t *testing.T) {
+	cfg := loadConfig(t)
+	gh, pub := humanScenario(t, cfg)
+	for i := range pub.Draft.Rows {
+		d := *pub.Draft.Rows[i].Deliver
+		d.Repo = "  " + strings.ToUpper(codeRepo) + "\t"
+		pub.Draft.Rows[i].Deliver = &d
+	}
+	if err := New(cfg, gh, gh.project).Publish(context.Background(), pub); err != nil {
+		t.Fatalf("publish with a padded, upper-case deliver.repo: %v", err)
+	}
+	var dec markers.Decision
+	for _, m := range markersOf(t, gh.issues[key(agendaRepo, 20)].comments) {
+		if d, ok := m.(markers.Decision); ok {
+			dec = d
+		}
+	}
+	if !slices.Equal(dec.Impl, []string{codeRepo + "#4"}) {
+		t.Fatalf("decision impl = %v, want the configured repo name %s#4", dec.Impl, codeRepo)
+	}
+	if ni := gh.issues[key(codeRepo, 4)]; ni == nil || ni.repo != codeRepo {
+		t.Fatalf("implementation issue = %+v, want it created in %s", ni, codeRepo)
+	}
+	ms := markersOf(t, gh.issues[key(codeRepo, 3)].comments)
+	if len(ms) != 1 {
+		t.Fatalf("escalated issue markers = %#v", ms)
+	}
+	if r, ok := ms[0].(markers.Replaced); !ok || r.By != codeRepo+"#4" {
+		t.Fatalf("escalated issue marker = %#v, want replaced by %s#4", ms[0], codeRepo)
+	}
+}
+
 // TestPublishCrashReplay kills the publish at every mutation and finishes it with a second run;
 // the end state must equal an uninterrupted publish.
 func TestPublishCrashReplay(t *testing.T) {
