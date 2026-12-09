@@ -351,11 +351,88 @@ func TestCandidates(t *testing.T) {
 		}, nil, start, []Candidate{c{ref(19), StartConvene}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Candidates(Build(Snapshot{AgendaPrefix: "D", Issues: tc.issues}), tc.live, tc.resumeBefore)
+			got := Candidates(Build(Snapshot{AgendaPrefix: "D", Issues: tc.issues}), tc.live, tc.resumeBefore, nil)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Candidates = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCandidatesRetry(t *testing.T) {
+	start := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
+	before, after := start.Add(-time.Hour), start.Add(time.Minute)
+	at := func(is Issue, t time.Time) Issue { is.PanelAt = t; return is }
+	decision := markers.Decision{Version: 1, Rows: []markers.DecisionRow{}, Impl: []string{}, Superseded: []string{}}
+	closed := func(is Issue) Issue { is.Closed = true; return is }
+	issues := []Issue{
+		at(issue(1, KindAgenda, StatusInProgress, "D1", panelEv(markers.PanelFailed, 1)), after),
+		at(issue(2, KindAgenda, StatusInProgress, "D2", panelEv(markers.PanelResumed, 1)), after),
+		at(issue(3, KindAgenda, StatusInProgress, "D3", panelEv(markers.PanelFailed, 1)), after),
+		at(issue(4, KindAgenda, StatusInProgress, "D4", panelEv(markers.PanelFailed, 1)), before),
+		at(issue(5, KindAgenda, StatusDone, "D5", panelEv(markers.PanelStarted, 1), decision), after),
+		closed(at(issue(6, KindAgenda, StatusInProgress, "D6", panelEv(markers.PanelFailed, 1)), after)),
+		at(issue(7, KindAgenda, StatusSuperseded, "D7", panelEv(markers.PanelFailed, 1)), after),
+		issue(8, KindAgenda, StatusTodo, "D8"),
+	}
+	q := Build(Snapshot{AgendaPrefix: "D", Issues: issues})
+	set := func(ns ...int) map[Ref]bool {
+		m := map[Ref]bool{}
+		for _, n := range ns {
+			m[ref(n)] = true
+		}
+		return m
+	}
+	for _, tc := range []struct {
+		name         string
+		live         map[Ref]bool
+		resumeBefore time.Time
+		retry        map[Ref]bool
+		want         []Candidate
+	}{
+		{"a failed or deliberating panel of this process is resumed only when retried", nil, start, set(1, 2), []Candidate{
+			{ref(1), StartResume}, {ref(2), StartResume}, {ref(4), StartResume}, {ref(8), StartConvene},
+		}},
+		{"without the retry set neither is resumed", nil, start, nil, []Candidate{
+			{ref(4), StartResume}, {ref(8), StartConvene},
+		}},
+		{"a refresh resumes retried panels too", nil, time.Time{}, set(3), []Candidate{
+			{ref(3), StartResume}, {ref(8), StartConvene},
+		}},
+		{"a retried issue with a live panel is skipped", set(1), start, set(1, 3), []Candidate{
+			{ref(3), StartResume}, {ref(4), StartResume}, {ref(8), StartConvene},
+		}},
+		{"decided, closed and superseded issues are never retried", nil, time.Time{}, set(5, 6, 7), []Candidate{
+			{ref(8), StartConvene},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Candidates(q, tc.live, tc.resumeBefore, tc.retry); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Candidates = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetryableStates(t *testing.T) {
+	want := map[State]bool{
+		StateFailed: true, StateDeliberating: true, StateInterrupted: true,
+		StateDecided: false, StateSuperseded: false, StateClosed: false, StateBlocked: false, StateHeld: false, StateReady: false,
+	}
+	for s, retryable := range want {
+		if got := s.Retryable(); got != retryable {
+			t.Errorf("%s.Retryable() = %t, want %t", s, got, retryable)
+		}
+	}
+}
+
+func TestFind(t *testing.T) {
+	q := Build(Snapshot{AgendaPrefix: "D", Issues: []Issue{issue(1, KindAgenda, StatusTodo, "D1"), issue(2, KindHuman, StatusTodo, "D2")}})
+	if e, ok := q.Find(ref(2)); !ok || e.Ref != ref(2) || !e.Human() {
+		t.Errorf("Find(%s) = %+v, %t", ref(2), e, ok)
+	}
+	if _, ok := q.Find(ref(3)); ok {
+		t.Errorf("Find(%s) found an issue that is not on the queue", ref(3))
 	}
 }
 
@@ -390,14 +467,14 @@ func TestClosedIssues(t *testing.T) {
 		t.Errorf("states = %v, want %v", states, want)
 	}
 	// A full rebuild finishes the unfinished publish of the closed #8; a refresh resumes nothing closed.
-	if got := Candidates(q, nil, time.Now()); !reflect.DeepEqual(got, []Candidate{{ref(1), StartResume}, {ref(7), StartConvene}, {ref(8), StartResume}}) {
+	if got := Candidates(q, nil, time.Now(), nil); !reflect.DeepEqual(got, []Candidate{{ref(1), StartResume}, {ref(7), StartConvene}, {ref(8), StartResume}}) {
 		t.Errorf("Candidates on a full rebuild = %v", got)
 	}
-	if got := Candidates(q, nil, time.Time{}); !reflect.DeepEqual(got, []Candidate{{ref(1), StartResume}, {ref(7), StartConvene}}) {
+	if got := Candidates(q, nil, time.Time{}, nil); !reflect.DeepEqual(got, []Candidate{{ref(1), StartResume}, {ref(7), StartConvene}}) {
 		t.Errorf("Candidates on a refresh = %v", got)
 	}
 	for _, e := range q {
-		if e.Closed && e.State != StateDecided && Candidates(Queue{e}, nil, time.Now()) != nil {
+		if e.Closed && e.State != StateDecided && Candidates(Queue{e}, nil, time.Now(), nil) != nil {
 			t.Errorf("closed %s is a candidate", e.Ref)
 		}
 	}
