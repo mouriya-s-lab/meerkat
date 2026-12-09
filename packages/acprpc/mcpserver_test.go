@@ -134,7 +134,7 @@ func TestMCPServerAuthenticatesEachSessionAndServesItsTools(t *testing.T) {
 func TestLaunchEnvKeepsLoopbackOffTheProxy(t *testing.T) {
 	base := []string{"PATH=/bin", "NO_PROXY=example.com"}
 	env := LaunchEnv(base, []string{"X=1"})
-	for _, want := range []string{"SSH_TTY=meerkat-agy-file-auth", "AGY_ACP_FORCE_FILE_STORAGE=1", "AGY_CLI_DISABLE_AUTO_UPDATE=1", "X=1"} {
+	for _, want := range []string{"SSH_TTY=meerkat-agy-file-auth", "AGY_ACP_FORCE_FILE_STORAGE=1", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "AGY_CLI_DISABLE_AUTO_UPDATE=1", "X=1"} {
 		if !slices.Contains(env, want) {
 			t.Fatalf("env %v lacks %s", env, want)
 		}
