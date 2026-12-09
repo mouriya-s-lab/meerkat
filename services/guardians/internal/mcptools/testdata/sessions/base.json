@@ -1,0 +1,13 @@
+{
+  "goalTools": ["meerkat_base_ready"],
+  "continue": "Call meerkat_base_ready once you have finished reading the repository.",
+  "meta": {
+    "kind": "base",
+    "base": "main",
+    "model": "test/model"
+  },
+  "link": {
+    "base": "https://dispatch.example/launch/",
+    "frontend": { "kind": "terminal" }
+  }
+}

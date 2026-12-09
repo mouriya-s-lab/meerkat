@@ -1,0 +1,97 @@
+[
+  {
+    "name": "meerkat_base_ready",
+    "description": "Call once you have finished reading the repository as instructed; summary = what the repo is and where the main parts live.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "What the repository is and where its main parts live"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_return_facts",
+    "description": "Return the facts answering the question, each with repo-relative path and line numbers or design section; this ends your task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "facts": {
+          "type": "string",
+          "description": "Markdown facts, each citing a repo-relative path with line numbers or a design section"
+        }
+      },
+      "required": [
+        "facts"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_reply",
+    "description": "Settle the worker's decision ask by replying on the implementation issue; body = the answer the worker continues with. This ends your task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "The reply in markdown, citing repo paths with line numbers where relevant"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_replace",
+    "description": "Settle the worker's decision ask by replacing the implementation issue with a new one in the same repository; the old issue is closed as not planned. title = new issue title; body = first paragraph the reason for replacing, then what to build and how to accept it. This ends your task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title of the new implementation issue"
+        },
+        "body": {
+          "type": "string",
+          "description": "Markdown: first paragraph = why the old issue is replaced; then what to implement and the acceptance"
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_escalate",
+    "description": "Settle the worker's decision ask by raising it as an agenda issue in the agenda repository for the council to decide. title = agenda title; body = what the council must decide and its background. This ends your task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Title of the agenda issue"
+        },
+        "body": {
+          "type": "string",
+          "description": "Markdown: the decision the council must make and its background"
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
