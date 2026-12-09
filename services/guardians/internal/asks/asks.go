@@ -17,7 +17,6 @@ import (
 	"sync"
 
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/markers"
@@ -98,15 +97,22 @@ func parse(req Request) (ask, error) {
 // Runner starts query sessions. active holds, for this process lifetime, the asks whose session
 // this process is starting or running; everything else about a session comes from its file.
 type Runner struct {
+	ctx       context.Context
 	cfg       *config.Config
 	reg       *sessions.Registry
 	bases     *bases.Manager
-	co        *checkout.Manager
-	gh        *github.Client
+	gh        GitHub
 	githubEnv string // MEERKAT_GITHUB=<json>
+	wg        sync.WaitGroup
 
 	mu     sync.Mutex
 	active map[int64]bool
+}
+
+type GitHub interface {
+	Issue(ctx context.Context, repo string, n int) (github.Issue, error)
+	OpenIssues(ctx context.Context, repo string) ([]github.Issue, error)
+	Comments(ctx context.Context, repo string, n int) ([]github.Comment, error)
 }
 
 // githubEnv is the MEERKAT_GITHUB value the plugin's GitHub tools read.
@@ -117,7 +123,7 @@ type githubEnv struct {
 	Code       []config.CodeRepo    `json:"code"`
 }
 
-func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager, co *checkout.Manager, gh *github.Client) (*Runner, error) {
+func New(ctx context.Context, cfg *config.Config, reg *sessions.Registry, b *bases.Manager, gh GitHub) (*Runner, error) {
 	env, err := json.Marshal(githubEnv{
 		AgendaRepo: cfg.Repos.Agenda.Repo, Project: cfg.Repos.Agenda.Project, Fields: cfg.Project.Fields, Code: cfg.Repos.Code,
 	})
@@ -125,10 +131,16 @@ func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager, co *check
 		return nil, err
 	}
 	return &Runner{
-		cfg: cfg, reg: reg, bases: b, co: co, gh: gh,
+		ctx: ctx, cfg: cfg, reg: reg, bases: b, gh: gh,
 		githubEnv: "MEERKAT_GITHUB=" + string(env),
 		active:    map[int64]bool{},
 	}, nil
+}
+
+func (r *Runner) Wait() {
+	r.mu.Lock()
+	r.mu.Unlock()
+	r.wg.Wait()
 }
 
 // Dir is the root of the query session directories, <sessionsDir>/query.
@@ -164,14 +176,21 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 	if claimed, err := r.claim(a.Comment); err != nil || !claimed {
 		return Exists, err
 	}
-	spec, err := r.spec(ctx, a, base, source)
+	cwd, releaseCwd, err := r.bases.ForkDir(ctx, base, source)
 	if err != nil {
+		r.release(a.Comment)
+		return 0, err
+	}
+	spec, err := r.spec(ctx, a, base, source, cwd)
+	if err != nil {
+		releaseCwd()
 		r.release(a.Comment)
 		return 0, err
 	}
 	go func() {
 		defer r.release(a.Comment)
-		res, err := r.reg.Run(context.Background(), spec)
+		defer releaseCwd()
+		res, err := r.reg.Run(r.ctx, spec)
 		if err != nil {
 			slog.Error("query session failed", "ask", a.Comment, "issue", a.Ref, "err", err)
 			return
@@ -191,11 +210,12 @@ func (r *Runner) canonical(a ask) (ask, error) {
 	return a, nil
 }
 
-// claim marks ask comment active unless a query session for it is active in this process, or a
-// query session file for it is running or done.
 func (r *Runner) claim(comment int64) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.ctx.Err(); err != nil {
+		return false, err
+	}
 	if r.active[comment] {
 		return false, nil
 	}
@@ -211,6 +231,7 @@ func (r *Runner) claim(comment int64) (bool, error) {
 		}
 	}
 	r.active[comment] = true
+	r.wg.Add(1)
 	return true, nil
 }
 
@@ -218,9 +239,10 @@ func (r *Runner) release(comment int64) {
 	r.mu.Lock()
 	delete(r.active, comment)
 	r.mu.Unlock()
+	r.wg.Done()
 }
 
-func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sessions.File) (sessions.Spec, error) {
+func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sessions.File, cwd string) (sessions.Spec, error) {
 	issue, err := r.gh.Issue(ctx, a.Repo, a.Number)
 	if err != nil {
 		return sessions.Spec{}, fmt.Errorf("read %s: %w", a.Ref, err)
@@ -240,7 +262,7 @@ func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sess
 	return sessions.Spec{
 		OMP:   rt.OMP,
 		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.ToolsArg(),
-		SessionDir: filepath.Join(r.Dir(), base.ID), Cwd: r.co.Dir(base.Repo),
+		SessionDir: filepath.Join(r.Dir(), base.ID), Cwd: cwd,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Query.Tools, Opening: opening, Continue: cont,
 		Meta: sessions.Meta{
@@ -253,45 +275,49 @@ func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sess
 	}, nil
 }
 
-// Recover starts, as POST /v1/asks would, every ask on an open issue of a code repository that
-// no reply, replaced or escalated marker settles and that has no running or done query session.
-// Asks it cannot start now (no ready base, a GitHub error) are logged and left for the next start
-// or the next POST.
 func (r *Runner) Recover(ctx context.Context) {
 	for _, cr := range r.cfg.Repos.Code {
-		issues, err := r.gh.OpenIssues(ctx, cr.Repo)
+		r.RecoverRepo(ctx, cr.Repo)
+	}
+}
+
+func (r *Runner) RecoverRepo(ctx context.Context, repo string) {
+	cr, ok := r.cfg.Repos.CodeRepo(repo)
+	if !ok {
+		return
+	}
+	issues, err := r.gh.OpenIssues(ctx, cr.Repo)
+	if err != nil {
+		slog.Error("recover asks: list issues", "repo", cr.Repo, "err", err)
+		return
+	}
+	for _, is := range issues {
+		ref := fmt.Sprintf("%s#%d", cr.Repo, is.Number)
+		comments, err := r.gh.Comments(ctx, cr.Repo, is.Number)
 		if err != nil {
-			slog.Error("recover asks: list issues", "repo", cr.Repo, "err", err)
+			slog.Error("recover asks: list comments", "issue", ref, "err", err)
 			continue
 		}
-		for _, is := range issues {
-			ref := fmt.Sprintf("%s#%d", cr.Repo, is.Number)
-			comments, err := r.gh.Comments(ctx, cr.Repo, is.Number)
-			if err != nil {
-				slog.Error("recover asks: list comments", "issue", ref, "err", err)
-				continue
-			}
-			list := make([]markers.Comment, len(comments))
-			for i, c := range comments {
-				list[i] = markers.Comment{ID: c.ID, Body: c.Body}
-			}
-			pending, invalid := markers.Pending(list)
-			for _, inv := range invalid {
-				slog.Error("invalid marker ignored", "issue", ref, "comment", inv.Comment, "err", inv.Err)
-			}
-			for _, p := range pending {
-				out, err := r.Submit(ctx, Request{Issue: ref, Comment: p.Comment, Question: p.Question, Tier: string(p.Tier)})
-				var rejected *RejectedError
-				switch {
-				case errors.As(err, &rejected):
-					slog.Warn("recover asks: skipped", "issue", ref, "ask", p.Comment, "reason", rejected.Message)
-				case err != nil:
-					slog.Error("recover asks: start failed", "issue", ref, "ask", p.Comment, "err", err)
-				case out == Started:
-					slog.Info("recover asks: started", "issue", ref, "ask", p.Comment)
-				case out == Exists:
-					slog.Info("recover asks: session running or done", "issue", ref, "ask", p.Comment)
-				}
+		list := make([]markers.Comment, len(comments))
+		for i, c := range comments {
+			list[i] = markers.Comment{ID: c.ID, Body: c.Body}
+		}
+		pending, invalid := markers.Pending(list)
+		for _, inv := range invalid {
+			slog.Error("invalid marker ignored", "issue", ref, "comment", inv.Comment, "err", inv.Err)
+		}
+		for _, p := range pending {
+			out, err := r.Submit(ctx, Request{Issue: ref, Comment: p.Comment, Question: p.Question, Tier: string(p.Tier)})
+			var rejected *RejectedError
+			switch {
+			case errors.As(err, &rejected):
+				slog.Warn("recover asks: skipped", "issue", ref, "ask", p.Comment, "reason", rejected.Message)
+			case err != nil:
+				slog.Error("recover asks: start failed", "issue", ref, "ask", p.Comment, "err", err)
+			case out == Started:
+				slog.Info("recover asks: started", "issue", ref, "ask", p.Comment)
+			case out == Exists:
+				slog.Info("recover asks: session running or done", "issue", ref, "ask", p.Comment)
 			}
 		}
 	}

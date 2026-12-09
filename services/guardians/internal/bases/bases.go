@@ -27,23 +27,43 @@ var (
 // Manager owns warm runs. A base's state is derived from its session directory plus the
 // in-memory set of live warm runs and their last failure reasons.
 type Manager struct {
+	ctx context.Context
 	cfg *config.Config
 	reg *sessions.Registry
 	co  *checkout.Manager
 	sem chan struct{}
+	wg  sync.WaitGroup
 
 	mu      sync.Mutex
 	warming map[string]bool
-	failure map[string]string
+	failure map[string]warmFailure
+	onReady func(config.Base)
 }
 
-func New(cfg *config.Config, reg *sessions.Registry, co *checkout.Manager) *Manager {
+type warmFailure struct {
+	at  time.Time
+	err string
+}
+
+func New(ctx context.Context, cfg *config.Config, reg *sessions.Registry, co *checkout.Manager) *Manager {
 	return &Manager{
-		cfg: cfg, reg: reg, co: co,
+		ctx: ctx, cfg: cfg, reg: reg, co: co,
 		sem:     make(chan struct{}, cfg.Runtime.MaxConcurrentWarmups),
 		warming: map[string]bool{},
-		failure: map[string]string{},
+		failure: map[string]warmFailure{},
 	}
+}
+
+func (m *Manager) OnReady(fn func(config.Base)) {
+	m.mu.Lock()
+	m.onReady = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) Wait() {
+	m.mu.Lock()
+	m.mu.Unlock()
+	m.wg.Wait()
 }
 
 // Dir is the session directory of base id.
@@ -81,40 +101,57 @@ func (m *Manager) Rewarm(id string) error {
 
 func (m *Manager) warm(b config.Base) error {
 	m.mu.Lock()
+	if err := m.ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	if m.warming[b.ID] {
 		m.mu.Unlock()
 		return ErrWarming
 	}
 	m.warming[b.ID] = true
+	m.wg.Add(1)
 	m.mu.Unlock()
 	go func() {
-		m.sem <- struct{}{}
+		defer m.wg.Done()
 		err := m.run(b)
-		<-m.sem
 		m.mu.Lock()
 		delete(m.warming, b.ID)
 		if err != nil {
-			m.failure[b.ID] = err.Error()
+			m.failure[b.ID] = warmFailure{at: time.Now().UTC(), err: err.Error()}
 		} else {
 			delete(m.failure, b.ID)
 		}
+		onReady := m.onReady
 		m.mu.Unlock()
 		if err != nil {
 			slog.Error("warm failed", "base", b.ID, "err", err)
-		} else {
-			slog.Info("warm done", "base", b.ID)
+			return
+		}
+		slog.Info("warm done", "base", b.ID)
+		if err := m.prune(b.Repo); err != nil {
+			slog.Error("prune checkouts", "repo", b.Repo, "err", err)
+		}
+		if onReady != nil {
+			onReady(b)
 		}
 	}()
 	return nil
 }
 
 func (m *Manager) run(b config.Base) error {
-	ctx := context.Background()
+	select {
+	case m.sem <- struct{}{}:
+	case <-m.ctx.Done():
+		return m.ctx.Err()
+	}
+	defer func() { <-m.sem }()
 	g, _ := m.cfg.Guardian(b.Guardian)
-	dir, commit, err := m.co.Sync(ctx, b.Repo, b.Branch)
+	dir, commit, release, err := m.co.Sync(m.ctx, b.Repo, b.Branch)
 	if err != nil {
 		return err
 	}
+	defer release()
 	fp, err := m.currentFingerprint(b, g)
 	if err != nil {
 		return err
@@ -125,7 +162,7 @@ func (m *Manager) run(b config.Base) error {
 		return err
 	}
 	rt := m.cfg.Runtime
-	_, err = m.reg.Run(ctx, sessions.Spec{
+	_, err = m.reg.Run(m.ctx, sessions.Spec{
 		OMP:   rt.OMP,
 		Model: b.Model, SystemPrompt: g.Prompt, Tools: g.ToolsArg(),
 		SessionDir: m.Dir(b.ID), Cwd: dir,
@@ -135,6 +172,34 @@ func (m *Manager) run(b config.Base) error {
 		MaxDuration:        rt.SessionTimeout(),
 	})
 	return err
+}
+
+func (m *Manager) ForkDir(ctx context.Context, b config.Base, source *sessions.File) (string, func(), error) {
+	if fp := recorded(source); fp != nil && fp.Commit != "" {
+		return m.co.Checkout(ctx, b.Repo, fp.Commit)
+	}
+	dir, _, release, err := m.co.Sync(ctx, b.Repo, b.Branch)
+	return dir, release, err
+}
+
+func (m *Manager) prune(repo string) error {
+	var keep []string
+	for _, b := range m.cfg.Bases {
+		if b.Repo != repo {
+			continue
+		}
+		ready, err := m.ForkSource(b.ID)
+		if err != nil {
+			return err
+		}
+		if ready == nil {
+			continue
+		}
+		if fp := recorded(ready); fp != nil && fp.Commit != "" {
+			keep = append(keep, fp.Commit)
+		}
+	}
+	return m.co.Prune(m.ctx, repo, keep)
 }
 
 // currentFingerprint is the fingerprint the current configuration would warm base b with,
@@ -214,20 +279,13 @@ const (
 	WarmFailed WarmOutcome = "failed"
 )
 
-// LastWarm is the latest warm attempt of a base that left a trace in its session directory:
-// a ready session (At is its goal time, the base's warmedAt) or a failure record (At and Error
-// are the record's). Error is nil for a done attempt.
 type LastWarm struct {
 	At      time.Time   `json:"at"`
 	Outcome WarmOutcome `json:"outcome"`
 	Error   *string     `json:"error"`
 }
 
-// lastWarm returns the later of the ready session's goal time and the newest failure record
-// among files, nil when there is neither. A live warm run has neither yet, so the previous
-// attempt stands until it ends. Records written without "at" date from the session file's
-// last entry, as in /v1/sessions.
-func lastWarm(files []*sessions.File, ready *sessions.File, goalTools []string) *LastWarm {
+func lastWarm(files []*sessions.File, ready *sessions.File, goalTools []string, failed warmFailure) *LastWarm {
 	var lw *LastWarm
 	if ready != nil {
 		at, _ := ready.GoalAt(goalTools)
@@ -246,6 +304,10 @@ func lastWarm(files []*sessions.File, ready *sessions.File, goalTools []string) 
 			lw = &LastWarm{At: at, Outcome: WarmFailed, Error: &reason}
 		}
 	}
+	if failed.err != "" && (lw == nil || failed.at.After(lw.At)) {
+		reason := failed.err
+		lw = &LastWarm{At: failed.at, Outcome: WarmFailed, Error: &reason}
+	}
 	return lw
 }
 
@@ -261,7 +323,7 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 		m.mu.Lock()
 		warming, failure := m.warming[b.ID], m.failure[b.ID]
 		m.mu.Unlock()
-		v.LastWarm = lastWarm(files, ready, m.cfg.Goals.Base.Tools)
+		v.LastWarm = lastWarm(files, ready, m.cfg.Goals.Base.Tools, failure)
 
 		if ready != nil {
 			id := ready.ID
@@ -282,7 +344,7 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 			v.State = "ready"
 		default:
 			v.State = "failed"
-			reason := failure
+			reason := failure.err
 			if reason == "" && len(files) > 0 {
 				reason = files[0].Failure
 			}

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
@@ -61,11 +60,10 @@ type Runner struct {
 	cfg   *config.Config
 	reg   *sessions.Registry
 	bases *bases.Manager
-	co    *checkout.Manager
 }
 
-func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager, co *checkout.Manager) *Runner {
-	return &Runner{cfg: cfg, reg: reg, bases: b, co: co}
+func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager) *Runner {
+	return &Runner{cfg: cfg, reg: reg, bases: b}
 }
 
 // Read validates req, forks the ready base and waits for the facts.
@@ -98,11 +96,16 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	cwd, release, err := r.bases.ForkDir(ctx, base, source)
+	if err != nil {
+		return Result{}, err
+	}
+	defer release()
 	rt := r.cfg.Runtime
 	res, err := r.reg.Run(ctx, sessions.Spec{
 		OMP:   rt.OMP,
 		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.ToolsArg(),
-		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: r.co.Dir(base.Repo),
+		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: cwd,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Proxy.Tools, Opening: opening, Continue: cont,
 		Meta:               sessions.Meta{Kind: sessions.KindProxy, Ref: req.Agenda, Base: baseID, Model: base.Model, Seat: req.Seat},
