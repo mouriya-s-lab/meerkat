@@ -205,30 +205,28 @@ func (r *Registry) summaries(files []*File, goalTools map[Kind][]string) []Summa
 			}
 		}
 		s.Label = string(s.Kind) + " " + label
-		errText := f.LastError
-		if f.Failure != "" {
-			errText = f.Failure
-		}
 		switch _, done := f.GoalAt(goalTools[s.Kind]); {
 		case r.live[f.ID]:
 			s.State = "running"
 		case done:
 			s.State = "done"
+			ended := f.LastAt
+			s.EndedAt = &ended
 		default:
 			s.State = "failed"
+			errText := f.LastError
+			if f.Failure != "" {
+				errText = f.Failure
+			}
 			if errText == "" {
 				errText = "session ended without calling " + strings.Join(goalTools[s.Kind], " or ")
 			}
-		}
-		if s.State != "running" {
+			s.Error = &errText
 			ended := f.LastAt
 			if !f.FailedAt.IsZero() {
 				ended = f.FailedAt
 			}
 			s.EndedAt = &ended
-		}
-		if errText != "" {
-			s.Error = &errText
 		}
 		out = append(out, s)
 	}
