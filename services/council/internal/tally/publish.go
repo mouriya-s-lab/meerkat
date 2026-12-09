@@ -141,7 +141,7 @@ func checkDeliver(r markers.Row, repos []config.CodeRepo) error {
 			return fmt.Errorf("row %s: %s is blank; a delivered row needs a non-blank repo, title and body", r.ID, f.name)
 		}
 	}
-	if !slices.ContainsFunc(repos, func(c config.CodeRepo) bool { return strings.EqualFold(c.Repo, r.Deliver.Repo) }) {
+	if !slices.ContainsFunc(repos, func(c config.CodeRepo) bool { return sameRepo(c.Repo, r.Deliver.Repo) }) {
 		return fmt.Errorf("row %s: %s %s is not a code repository of shared/repos.yaml", r.ID, "deliver.repo", r.Deliver.Repo)
 	}
 	return nil
@@ -159,7 +159,11 @@ func (pb *publish) replacement(deliver []markers.Row) int {
 	if !ok {
 		return -1
 	}
-	return slices.IndexFunc(deliver, func(r markers.Row) bool { return strings.EqualFold(r.Deliver.Repo, escRepo) })
+	return slices.IndexFunc(deliver, func(r markers.Row) bool { return sameRepo(r.Deliver.Repo, escRepo) })
+}
+
+func sameRepo(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 // implIssues makes sure each row of deliver has its implementation issue: found
@@ -224,7 +228,7 @@ func (pb *publish) implIssues(ctx context.Context, deliver []markers.Row, replac
 }
 
 func (pb *publish) codeRepo(repo string) (config.CodeRepo, bool) {
-	i := slices.IndexFunc(pb.cfg.Repos.Code, func(c config.CodeRepo) bool { return strings.EqualFold(c.Repo, repo) })
+	i := slices.IndexFunc(pb.cfg.Repos.Code, func(c config.CodeRepo) bool { return sameRepo(c.Repo, repo) })
 	if i < 0 {
 		return config.CodeRepo{}, false
 	}
