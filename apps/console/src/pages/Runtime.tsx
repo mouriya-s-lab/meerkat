@@ -1,5 +1,53 @@
-import { Scroll } from "nsh";
+import { computed, platform, Scroll, signal, View, windowSize } from "nsh";
+import { AlertDialog, createNavStack, NavPage, NavStack, ResizablePanel, ResizablePanelGroup, SplitView } from "nsh/base";
+import { Runtime, type RewarmView } from "meerkat-native";
+import { Bases, Inspector, type RewarmActions } from "../components/runtime/Bases";
+import { Limits, Programs } from "../components/runtime/Panels";
+import { Empty, TextButton } from "../components/ui";
+import { shell } from "../i18n/common";
+import { rewarmResult, rt } from "../i18n/runtime";
+import { meerkat, now, revision, rewarm } from "../state/console";
+
+const outcomes = signal<ReadonlyMap<string, RewarmView | "sending">>(new Map());
 
 export function RuntimePage() {
-  return <Scroll testID="page-runtime" class="flex-1" />;
+  const selected = signal<string | null>(null);
+  const compact = computed(() => windowSize().width < 900);
+  const data = computed(() => { revision(); return Runtime.view(meerkat, now()); });
+  const current = computed(() => data()?.bases.find(b => b.id === selected()) ?? data()?.bases[0]);
+  const actions: RewarmActions = {
+    busy: b => b.state === "warming" || outcomes().get(b.id) === "sending",
+    answer: id => {
+      const result = outcomes().get(id);
+      return result === "sending" ? rt.sending() : result ? rewarmResult(result) : "";
+    },
+    ask: async base => {
+      const response = await AlertDialog.show({ title: rt.confirm(), description: rt.detail(base), closeOnEscape: true,
+        actions: [{ id: "cancel", label: rt.cancel(), role: "cancel" }, { id: "rewarm", label: rt.rewarm(), role: "destructive" }] });
+      const b = data()?.bases.find(b => b.id === base.id);
+      if (response.action !== "rewarm" || !b || actions.busy(b)) return;
+      outcomes.update(previous => new Map(previous).set(b.id, "sending"));
+      const result = await rewarm(b.id);
+      outcomes.update(previous => new Map(previous).set(b.id, result));
+    },
+  };
+  const List = () => <Scroll class="flex-1"><If when={data()}>{d => <View class="gap-4 p-3">
+    <Bases data={d()} actions={actions} selected={current()?.id} choose={id => selected.set(id)} /><Programs data={d()} /><Limits data={d()} />
+  </View>}</If></Scroll>;
+  const Detail = () => <Scroll class="flex-1">
+    <If when={compact()}><TextButton label={shell.back()} onPress={() => selected.set(null)} /></If>
+    <If when={current()} else={<Empty>{rt.select()}</Empty>}>{b => <Inspector base={b()} hours={data()!.hours} actions={actions} />}</If>
+  </Scroll>;
+  if (platform.os === "ios") {
+    const list = createNavStack(["bases"]);
+    const detail = createNavStack(["inspector"]);
+    return <SplitView testID="page-runtime" class="flex-1" columnVisibility={compact() && selected() ? "detailOnly" : "all"}
+      onColumnVisibilityChange={e => { if (e.columnVisibility !== "detailOnly" && compact()) selected.set(null); }}
+      sidebar={<NavStack state={list}>{() => <NavPage><List /></NavPage>}</NavStack>}
+      detail={<NavStack state={detail}>{() => <NavPage><Detail /></NavPage>}</NavStack>} />;
+  }
+  return <View testID="page-runtime" class="flex-1"><If when={compact()} else={
+    <ResizablePanelGroup class="flex-1" handleClass="bg-border"><ResizablePanel minSize={320}><List /></ResizablePanel>
+      <ResizablePanel size={352} minSize={220}><Detail /></ResizablePanel></ResizablePanelGroup>
+  }><If when={selected()} else={<List />}><Detail /></If></If></View>;
 }
