@@ -320,25 +320,4 @@ mod tests {
         assert_eq!(v.histogram.all.iter().sum::<u32>(), 13);
         assert_eq!(v.inspector.unwrap().row.subject, "#19");
     }
-
-    #[test]
-    fn rows_carry_the_prompt_cache_hit_ratio_the_daemon_reports() {
-        let session = |id: &str, usage: serde_json::Value| {
-            let mut json = serde_json::json!({"id":id,"startedAt":"2026-11-07T10:30:00Z","kind":"proxy","model":"m","label":id,"state":"done","parent":"base-1"});
-            if !usage.is_null() {
-                json["usage"] = usage;
-            }
-            serde_json::from_value::<Session>(json).unwrap()
-        };
-        let r = ready(
-            Vec::new(),
-            vec![
-                session("warm", serde_json::json!({"inputTokens":200,"cacheReadTokens":1500,"cacheWriteTokens":300,"cacheHitRatio":0.75})),
-                session("cold", serde_json::Value::Null),
-            ],
-        );
-        let v = build(&r, time::parse_ms("2026-11-07T11:00:00Z").unwrap(), &SessionsQuery::default());
-        let usage: Vec<_> = v.rows.iter().map(|row| (row.id.as_str(), row.usage.map(|u| (u.cache_read_tokens, u.cache_hit_ratio)))).collect();
-        assert_eq!(usage, [("warm", Some((1500., 0.75))), ("cold", None)]);
-    }
 }

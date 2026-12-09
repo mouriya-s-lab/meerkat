@@ -97,8 +97,11 @@ pub enum FlowState {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FlowStep {
     Starting,
+    #[serde(rename_all = "camelCase")]
     OauthLoopback { auth_url: String },
+    #[serde(rename_all = "camelCase")]
     DeviceCode { verification_uri: String, user_code: String, prompt: String },
+    #[serde(rename_all = "camelCase")]
     ManualCode { auth_url: String, prompt: String },
     RiskAck { prompt: String },
 }
@@ -328,41 +331,42 @@ pub mod requests {
     use nsh_core::prelude::HttpRequest;
 
     use super::*;
+    use crate::programs::Method;
 
     pub fn status(client: &ProgramClient) -> HttpRequest {
-        client.request("GET", "/v1/auth/status")
+        client.request(Method::Get, "/v1/auth/status")
     }
 
     pub fn start(client: &ProgramClient, runtime: AuthRuntime, provider: &str) -> HttpRequest {
-        client.json_request("POST", "/v1/auth/flows", &StartBody { runtime, provider })
+        client.json_request(Method::Post, "/v1/auth/flows", &StartBody { runtime, provider })
     }
 
     pub fn flow(client: &ProgramClient, id: &str) -> HttpRequest {
-        client.request("GET", &format!("/v1/auth/flows/{id}"))
+        client.request(Method::Get, &format!("/v1/auth/flows/{id}"))
     }
 
     pub fn callback(client: &ProgramClient, id: &str, callback_url: &str) -> HttpRequest {
-        client.json_request("POST", &format!("/v1/auth/flows/{id}/callback"), &CallbackBody { callback_url })
+        client.json_request(Method::Post, &format!("/v1/auth/flows/{id}/callback"), &CallbackBody { callback_url })
     }
 
     pub fn input(client: &ProgramClient, id: &str, value: &str) -> HttpRequest {
-        client.json_request("POST", &format!("/v1/auth/flows/{id}/input"), &InputBody { value })
+        client.json_request(Method::Post, &format!("/v1/auth/flows/{id}/input"), &InputBody { value })
     }
 
     pub fn cancel(client: &ProgramClient, id: &str) -> HttpRequest {
-        client.request("DELETE", &format!("/v1/auth/flows/{id}"))
+        client.request(Method::Delete, &format!("/v1/auth/flows/{id}"))
     }
 
     pub fn api_key(client: &ProgramClient, provider: &str, api_key: &str) -> HttpRequest {
-        client.json_request("POST", "/v1/auth/omp/api-key", &ApiKeyBody { provider, api_key })
+        client.json_request(Method::Post, "/v1/auth/omp/api-key", &ApiKeyBody { provider, api_key })
     }
 
     pub fn omp_logout(client: &ProgramClient, provider: &str, credential_id: i64) -> HttpRequest {
-        client.json_request("POST", "/v1/auth/omp/logout", &OmpLogoutBody { provider, credential_id })
+        client.json_request(Method::Post, "/v1/auth/omp/logout", &OmpLogoutBody { provider, credential_id })
     }
 
     pub fn agy_logout(client: &ProgramClient) -> HttpRequest {
-        client.request("POST", "/v1/auth/agy/logout")
+        client.request(Method::Post, "/v1/auth/agy/logout")
     }
 }
 

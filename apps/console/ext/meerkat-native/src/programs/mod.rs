@@ -270,40 +270,62 @@ pub fn queue_outcome(status: u16, body: &[u8]) -> QueueActionView {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Delete,
+}
+
+impl Method {
+    fn name(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Delete => "DELETE",
+        }
+    }
+
+    fn mutating(self) -> bool {
+        match self {
+            Method::Get => false,
+            Method::Post | Method::Delete => true,
+        }
+    }
+}
+
 impl ProgramClient {
     pub fn new(program: Program, base: BaseUrl, token: Option<String>) -> Self {
         Self { program, base, token }
     }
 
-    pub fn request(&self, method: &str, path: &str) -> HttpRequest {
-        let request = HttpRequest::new(method, self.base.join(path));
-        match (&self.token, method) {
-            (Some(token), "POST" | "PUT" | "PATCH" | "DELETE") => {
-                request.header("Authorization", format!("Bearer {token}"))
-            }
-            _ => request,
+    pub fn request(&self, method: Method, path: &str) -> HttpRequest {
+        let request = HttpRequest::new(method.name(), self.base.join(path));
+        match self.token.as_deref().filter(|_| method.mutating()) {
+            Some(token) => request.header("Authorization", format!("Bearer {token}")),
+            None => request,
         }
     }
 
-    pub fn json_request<B: Serialize>(&self, method: &str, path: &str, body: &B) -> HttpRequest {
+    pub fn json_request<B: Serialize>(&self, method: Method, path: &str, body: &B) -> HttpRequest {
         self.request(method, path)
             .header("Content-Type", "application/json")
             .body(serde_json::to_vec(body).expect("request bodies serialize"))
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, Failure> {
-        http::json(self.request("GET", path)).await
+        http::json(self.request(Method::Get, path)).await
     }
 
     pub async fn rebuild_queue(&self) -> QueueActionView {
-        match http::send(self.request("POST", "/v1/queue/rebuild")).await {
+        match http::send(self.request(Method::Post, "/v1/queue/rebuild")).await {
             Ok(response) => queue_outcome(response.status(), &response.body),
             Err(failure) => QueueActionView::Transport { error: FailureView::from(&failure) },
         }
     }
 
     pub async fn retry_panel(&self, number: u64) -> QueueActionView {
-        match http::send(self.request("POST", &format!("/v1/queue/{number}/retry"))).await {
+        match http::send(self.request(Method::Post, &format!("/v1/queue/{number}/retry"))).await {
             Ok(response) => queue_outcome(response.status(), &response.body),
             Err(failure) => QueueActionView::Transport { error: FailureView::from(&failure) },
         }
@@ -326,7 +348,7 @@ impl ProgramClient {
     }
 
     pub async fn rewarm(&self, base: &str) -> Result<RewarmOutcome, Failure> {
-        let request = self.request("POST", &format!("/v1/bases/{base}/rewarm")).body(Vec::new());
+        let request = self.request(Method::Post, &format!("/v1/bases/{base}/rewarm")).body(Vec::new());
         let url = request.url.clone();
         let response = http::send(request).await?;
         match response.status() {
