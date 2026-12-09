@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::config::Digest as Rules;
+use crate::{config::Digest as Rules, programs::Usage};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecisionLog {
     pub entries: Vec<Entry>,
     pub truncated: Option<Truncation>,
     pub unreadable: usize,
+    pub usage: Option<Usage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,15 +120,26 @@ pub fn parse(record: &[u8], rules: &Rules) -> DecisionLog {
         calls: HashMap::new(),
         opened: truncated.is_some(),
         unreadable: 0,
+        tokens: (0, 0, 0),
     };
     for line in tail.split(|&b| b == b'\n') {
         log.line(line);
     }
+    let (input, read, write) = log.tokens;
     DecisionLog {
         entries: log.entries,
+        usage: truncated.is_none().then(|| Usage::of(input, read, write)).flatten(),
         truncated,
         unreadable: log.unreadable,
     }
+}
+
+fn tokens(usage: &serde_json::Value) -> Option<(u64, u64, u64)> {
+    let field = |key: &str| match usage.get(key) {
+        None | Some(serde_json::Value::Null) => Some(0),
+        Some(value) => value.as_i64().map(|n| n.max(0).unsigned_abs()),
+    };
+    Some((field("input")?, field("cacheRead")?, field("cacheWrite")?))
 }
 
 fn header_time(record: &[u8]) -> Option<Timestamp> {
@@ -149,6 +161,7 @@ struct Reducer<'a> {
     calls: HashMap<String, usize>,
     opened: bool,
     unreadable: usize,
+    tokens: (u64, u64, u64),
 }
 
 impl Reducer<'_> {
@@ -214,7 +227,14 @@ impl Reducer<'_> {
                 stop_reason,
                 error_message,
                 retry_recovery,
+                usage,
             } => {
+                if let Some((input, read, write)) = usage.as_ref().and_then(tokens) {
+                    let (i, r, w) = &mut self.tokens;
+                    *i += input;
+                    *r += read;
+                    *w += write;
+                }
                 for part in content {
                     match part {
                         Part::Text { text } if self.rules.show_assistant_text => {
@@ -330,6 +350,7 @@ enum Message {
         stop_reason: Option<String>,
         error_message: Option<String>,
         retry_recovery: Option<RetryRecovery>,
+        usage: Option<serde_json::Value>,
     },
     #[serde(rename = "toolResult", rename_all = "camelCase")]
     ToolResult {
@@ -445,6 +466,23 @@ mod tests {
         assert!(!result.is_error);
         assert!(result.at >= log.entries[3].at, "{} < {}", result.at, log.entries[3].at);
         assert!(!items.iter().any(|i| matches!(i, DigestItem::Folded { .. })));
+    }
+
+    #[test]
+    fn usage_counts_own_assistant_turns_like_the_daemon_and_not_a_cut_log() {
+        let record = br#"{"type":"session","id":"s","timestamp":"2026-11-07T03:10:00.000Z"}
+{"type":"message","timestamp":"2026-11-07T03:09:59.999Z","message":{"role":"assistant","usage":{"input":1000,"output":1,"cacheRead":1000,"cacheWrite":1000}}}
+{"type":"message","timestamp":"2026-11-07T03:10:00.000Z","message":{"role":"assistant","usage":{"input":100,"output":9,"cacheRead":300,"cacheWrite":100,"totalTokens":509,"cost":{"input":0.1,"total":0.2}}}}
+{"type":"message","timestamp":"2026-11-07T03:10:01.000Z","message":{"role":"assistant","usage":{"input":10,"cacheRead":20,"cacheWrite":30}}}
+{"type":"message","timestamp":"2026-11-07T03:10:02.000Z","message":{"role":"user","content":"hi","usage":{"input":7}}}
+{"type":"message","timestamp":"2026-11-07T03:10:03.000Z","message":{"role":"assistant","usage":{"input":-5,"cacheRead":4,"cacheWrite":-1}}}
+{"type":"message","timestamp":"2026-11-07T03:10:04.000Z","message":{"role":"assistant","usage":{"input":"many","cacheRead":9999}}}
+"#;
+        let usage = parse(record, &rules(u32::MAX)).usage.unwrap();
+        assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (110, 324, 130));
+        assert_eq!(usage.cache_hit_ratio, 324.0 / 564.0);
+        assert_eq!(parse(record, &rules(300)).usage, None);
+        assert_eq!(parse(br#"{"type":"session","id":"s","timestamp":"2026-11-07T03:10:00.000Z"}"#, &rules(u32::MAX)).usage, None);
     }
 
     #[test]

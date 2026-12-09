@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 use crate::{
     attention::{self, Concern, Inputs, Need, ProgramView},
+    auth::view::{self as auth_view, StoreView},
     configrepo::{self, Version},
     console::{Console, Ready},
     dag::{self, Council, Graph},
@@ -58,9 +59,17 @@ pub fn escalations(ready: &Ready, now: f64) -> Option<Vec<OpenEscalation>> {
     )
 }
 
+pub fn auth_stores(ready: &Ready) -> Vec<StoreView> {
+    auth_view::stores(&[
+        (ProgramId::Council, ready.store.council.auth.data()),
+        (ProgramId::Guardians, ready.store.guardians.auth.data()),
+    ])
+}
+
 pub fn concerns(ready: &Ready, now: f64) -> Vec<Concern> {
     let store = &ready.store;
     let escalations = escalations(ready, now);
+    let auth = auth_view::problems(&auth_stores(ready));
     let view = |program: Program| {
         let slots = store.program(program);
         ProgramView {
@@ -77,6 +86,7 @@ pub fn concerns(ready: &Ready, now: f64) -> Vec<Concern> {
     attention::concerns(
         Inputs {
             bases: store.bases.data().map(Vec::as_slice),
+            auth: &auth,
             queue: store.queue.data().map(Vec::as_slice),
             escalations: escalations.as_deref(),
             rate: store.rate.data(),

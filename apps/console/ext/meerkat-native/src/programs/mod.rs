@@ -1,8 +1,9 @@
 
 use nsh_core::prelude::HttpRequest;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-use crate::{config::BaseUrl, failure::Failure, gh::IssueRef, http};
+use crate::{config::BaseUrl, failure::Failure, gh::IssueRef, http, views::FailureView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Program {
@@ -47,6 +48,8 @@ pub struct Base {
     pub stale_reason: String,
     #[serde(default)]
     pub last_warm: Option<LastWarm>,
+    #[serde(default)]
+    pub fork_degraded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -80,7 +83,55 @@ pub enum BaseState {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cache_hit_ratio: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageView {
+    pub input_tokens: f64,
+    pub cache_read_tokens: f64,
+    pub cache_write_tokens: f64,
+    pub cache_hit_ratio: f64,
+}
+
+impl From<Usage> for UsageView {
+    fn from(usage: Usage) -> Self {
+        UsageView {
+            input_tokens: usage.input_tokens as f64,
+            cache_read_tokens: usage.cache_read_tokens as f64,
+            cache_write_tokens: usage.cache_write_tokens as f64,
+            cache_hit_ratio: usage.cache_hit_ratio,
+        }
+    }
+}
+
+impl Usage {
+    pub fn of(input_tokens: u64, cache_read_tokens: u64, cache_write_tokens: u64) -> Option<Usage> {
+        let total = input_tokens + cache_read_tokens + cache_write_tokens;
+        (total > 0).then(|| Usage {
+            input_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cache_hit_ratio: cache_read_tokens as f64 / total as f64,
+        })
+    }
+
+    pub fn sum<'a>(usages: impl IntoIterator<Item = &'a Usage>) -> Option<Usage> {
+        let (input, read, write) = usages.into_iter().fold((0, 0, 0), |(i, r, w), u| {
+            (i + u.input_tokens, r + u.cache_read_tokens, w + u.cache_write_tokens)
+        });
+        Usage::of(input, read, write)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: String,
@@ -95,6 +146,8 @@ pub struct Session {
     pub reference: Option<IssueRef>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub parent: Option<String>,
+    #[serde(default)]
+    pub usage: Option<Usage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,19 +223,90 @@ pub struct PanelProgress {
 
 const SESSION_WINDOW: u32 = 200;
 
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QueueActionView {
+    Accepted,
+    Unauthorized,
+    Conflict { message: String },
+    UnknownIssue { message: String },
+    Rejected { status: u16, message: String },
+    Transport { error: FailureView },
+    NotAnIssue,
+    NotReady,
+}
+
+crate::js_out!(QueueActionView, UsageView);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramClient {
     pub program: Program,
     pub base: BaseUrl,
+    token: Option<String>,
+}
+
+pub fn error_body(body: &[u8]) -> (String, String) {
+    #[derive(Deserialize)]
+    struct ErrorBody {
+        #[serde(default)]
+        error: String,
+        #[serde(default)]
+        message: String,
+    }
+    match serde_json::from_slice::<ErrorBody>(body) {
+        Ok(ErrorBody { error, message }) => (error, message),
+        Err(_) => (String::new(), String::from_utf8_lossy(body).trim().chars().take(200).collect()),
+    }
+}
+
+pub fn queue_outcome(status: u16, body: &[u8]) -> QueueActionView {
+    let (_, message) = error_body(body);
+    match status {
+        202 => QueueActionView::Accepted,
+        401 => QueueActionView::Unauthorized,
+        404 => QueueActionView::UnknownIssue { message },
+        409 => QueueActionView::Conflict { message },
+        _ => QueueActionView::Rejected { status, message },
+    }
 }
 
 impl ProgramClient {
-    pub fn new(program: Program, base: BaseUrl) -> Self {
-        Self { program, base }
+    pub fn new(program: Program, base: BaseUrl, token: Option<String>) -> Self {
+        Self { program, base, token }
+    }
+
+    pub fn request(&self, method: &str, path: &str) -> HttpRequest {
+        let request = HttpRequest::new(method, self.base.join(path));
+        match (&self.token, method) {
+            (Some(token), "POST" | "PUT" | "PATCH" | "DELETE") => {
+                request.header("Authorization", format!("Bearer {token}"))
+            }
+            _ => request,
+        }
+    }
+
+    pub fn json_request<B: Serialize>(&self, method: &str, path: &str, body: &B) -> HttpRequest {
+        self.request(method, path)
+            .header("Content-Type", "application/json")
+            .body(serde_json::to_vec(body).expect("request bodies serialize"))
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, Failure> {
-        http::json(HttpRequest::get(self.base.join(path))).await
+        http::json(self.request("GET", path)).await
+    }
+
+    pub async fn rebuild_queue(&self) -> QueueActionView {
+        match http::send(self.request("POST", "/v1/queue/rebuild")).await {
+            Ok(response) => queue_outcome(response.status(), &response.body),
+            Err(failure) => QueueActionView::Transport { error: FailureView::from(&failure) },
+        }
+    }
+
+    pub async fn retry_panel(&self, number: u64) -> QueueActionView {
+        match http::send(self.request("POST", &format!("/v1/queue/{number}/retry"))).await {
+            Ok(response) => queue_outcome(response.status(), &response.body),
+            Err(failure) => QueueActionView::Transport { error: FailureView::from(&failure) },
+        }
     }
 
     pub async fn health(&self) -> Result<Health, Failure> {
@@ -202,8 +326,9 @@ impl ProgramClient {
     }
 
     pub async fn rewarm(&self, base: &str) -> Result<RewarmOutcome, Failure> {
-        let url = self.base.join(&format!("/v1/bases/{base}/rewarm"));
-        let response = http::send(HttpRequest::post(url.clone(), Vec::new())).await?;
+        let request = self.request("POST", &format!("/v1/bases/{base}/rewarm")).body(Vec::new());
+        let url = request.url.clone();
+        let response = http::send(request).await?;
         match response.status() {
             202 => Ok(RewarmOutcome::Started),
             409 => Ok(RewarmOutcome::Warming),

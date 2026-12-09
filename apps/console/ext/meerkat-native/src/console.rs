@@ -5,7 +5,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    auth::{
+        self, AuthFailure, AuthRuntime, Availability, Flow, FlowState,
+        loopback::{self, Catches, CatcherView},
+        view::{CatchOutcome, DoneOutcome, FlowOutcome, FlowView},
+    },
     config::{self, AppConfig, Appearance, ColorToken, ConfigError, FontToken, LengthToken, ThemeColor},
+    env::Lang,
     configrepo::{self, ConfigRepoClient, Listing, Running},
     failure::Failure,
     gh::{
@@ -16,10 +22,10 @@ use crate::{
         project::{self, ProjectItem},
         rate::{self, RateLimit},
     },
-    programs::{Base, Health, Program, ProgramClient, QueueEntry, RewarmOutcome, Session},
-    target::Target,
+    programs::{Base, Health, Program, ProgramClient, QueueActionView, QueueEntry, RewarmOutcome, Session},
+    target::{Platform, Target},
     time,
-    views::{ConfigErrorView, FailureView, SourceState},
+    views::{ConfigErrorView, FailureView, SourceState, shell::ProgramId},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -120,10 +126,12 @@ pub enum SourceId {
     Queue,
     Bases,
     Listing,
+    CouncilAuth,
+    GuardiansAuth,
 }
 
 impl SourceId {
-    pub const ALL: [SourceId; 12] = [
+    pub const ALL: [SourceId; 14] = [
         SourceId::Project,
         SourceId::Implementations,
         SourceId::Rate,
@@ -136,6 +144,8 @@ impl SourceId {
         SourceId::Queue,
         SourceId::Bases,
         SourceId::Listing,
+        SourceId::CouncilAuth,
+        SourceId::GuardiansAuth,
     ];
 }
 
@@ -216,6 +226,7 @@ pub struct ProgramSlots {
     pub health: Slot<Health>,
     pub sessions: Slot<Vec<Session>>,
     pub config: Slot<Running>,
+    pub auth: Slot<Availability>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -258,6 +269,8 @@ impl Store {
             SourceId::Queue => &mut self.queue.meta,
             SourceId::Bases => &mut self.bases.meta,
             SourceId::Listing => &mut self.listing.meta,
+            SourceId::CouncilAuth => &mut self.council.auth.meta,
+            SourceId::GuardiansAuth => &mut self.guardians.auth.meta,
         }
     }
 
@@ -275,6 +288,8 @@ impl Store {
             SourceId::Queue => self.queue.state(),
             SourceId::Bases => self.bases.state(),
             SourceId::Listing => self.listing.state(),
+            SourceId::CouncilAuth => self.council.auth.state(),
+            SourceId::GuardiansAuth => self.guardians.auth.state(),
         }
     }
 }
@@ -290,9 +305,10 @@ pub struct Clients {
 impl Clients {
     fn of(config: &AppConfig, target: &Target) -> Self {
         let github = Rc::new(GitHub::new(config.endpoints.github_api.clone(), target.credential));
+        let token = crate::env::operator_token();
         Self {
-            council: Rc::new(ProgramClient::new(Program::Council, config.endpoints.council.clone())),
-            guardians: Rc::new(ProgramClient::new(Program::Guardians, config.endpoints.guardians.clone())),
+            council: Rc::new(ProgramClient::new(Program::Council, config.endpoints.council.clone(), token.clone())),
+            guardians: Rc::new(ProgramClient::new(Program::Guardians, config.endpoints.guardians.clone(), token)),
             config_repo: Rc::new(ConfigRepoClient::new(
                 github.clone(),
                 config.config_repo.clone(),
@@ -329,6 +345,7 @@ pub enum Phase {
 pub struct Console {
     pub(crate) target: Target,
     pub(crate) phase: Phase,
+    pub(crate) catches: Catches,
 }
 
 impl Console {
@@ -360,6 +377,75 @@ impl Console {
                 f(&mut ready.store);
             }
         });
+    }
+
+    fn program_client(this: &Instance<Self>, program: ProgramId) -> Option<Rc<ProgramClient>> {
+        this.with(|console| console.ready().map(|ready| ready.clients.program(program.into())))
+    }
+
+    fn arm(&mut self, flow: &Flow) -> CatcherView {
+        if flow.state != FlowState::Pending {
+            self.catches.disarm(&flow.id);
+            return CatcherView::Manual;
+        }
+        match (self.target.platform, flow.catchable_url().and_then(loopback::redirect_of)) {
+            (Platform::Macos, Some(redirect)) => {
+                let ttl = auth::view::ttl_ms(&flow.expires_at, time::now_ms());
+                self.catches.arm(&flow.id, redirect, std::time::Duration::from_millis(ttl as u64))
+            }
+            (Platform::Macos, None) | (Platform::Web, _) => CatcherView::Manual,
+        }
+    }
+
+    fn observe(&mut self, flow: &Flow) -> CatcherView {
+        if flow.state == FlowState::Pending {
+            self.catches.view(&flow.id)
+        } else {
+            self.catches.disarm(&flow.id);
+            CatcherView::Manual
+        }
+    }
+
+    fn settle_flow(this: &Instance<Self>, program: ProgramId, result: Result<Flow, AuthFailure>) -> FlowOutcome {
+        match result {
+            Ok(flow) => {
+                let catcher = this.with_mut(|console| console.observe(&flow));
+                FlowOutcome::Flow { flow: FlowView::of(program, &flow), catcher }
+            }
+            Err(failure) => FlowOutcome::Failed { failure },
+        }
+    }
+
+    fn done(result: Result<(), AuthFailure>) -> DoneOutcome {
+        match result {
+            Ok(()) => DoneOutcome::Done,
+            Err(failure) => DoneOutcome::Failed { failure },
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn page_outcome(client: &ProgramClient, id: &str, forwarded: &Result<Flow, AuthFailure>) -> loopback::PageOutcome {
+        const SETTLE_POLLS: u32 = 30;
+        const SETTLE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+        let mut latest = match forwarded {
+            Ok(flow) => flow.clone(),
+            Err(failure) => return loopback::PageOutcome::Failed(failure.summary()),
+        };
+        for _ in 0..SETTLE_POLLS {
+            match latest.state {
+                FlowState::Succeeded => return loopback::PageOutcome::SignedIn,
+                FlowState::Failed | FlowState::Cancelled | FlowState::Expired => {
+                    return loopback::PageOutcome::Failed(latest.error.clone().unwrap_or_else(|| format!("{:?}", latest.state)));
+                }
+                FlowState::Pending => {}
+            }
+            nsh_core::prelude::timer(SETTLE_EVERY).await;
+            match auth::flow(client, id).await {
+                Ok(flow) => latest = flow,
+                Err(_) => break,
+            }
+        }
+        loopback::PageOutcome::Received
     }
 }
 
@@ -397,6 +483,7 @@ impl Console {
         Console {
             target,
             phase: Phase::Loading,
+            catches: Catches::default(),
         }
     }
 
@@ -467,6 +554,129 @@ impl Console {
                 error: FailureView::from(&failure),
             },
         }
+    }
+
+    pub async fn rebuild_queue(this: Instance<Self>) -> QueueActionView {
+        let Some(client) = Self::program_client(&this, ProgramId::Council) else {
+            return QueueActionView::NotReady;
+        };
+        client.rebuild_queue().await
+    }
+
+    pub async fn retry_panel(this: Instance<Self>, issue: String) -> QueueActionView {
+        let Ok(issue) = IssueRef::try_from(issue) else {
+            return QueueActionView::NotAnIssue;
+        };
+        let Some(client) = Self::program_client(&this, ProgramId::Council) else {
+            return QueueActionView::NotReady;
+        };
+        client.retry_panel(issue.number).await
+    }
+
+    pub async fn auth_start(this: Instance<Self>, program: ProgramId, runtime: AuthRuntime, provider: String) -> FlowOutcome {
+        let Some(client) = Self::program_client(&this, program) else {
+            return FlowOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        match auth::start(&client, runtime, &provider).await {
+            Ok(flow) => {
+                let catcher = this.with_mut(|console| console.arm(&flow));
+                FlowOutcome::Flow { flow: FlowView::of(program, &flow), catcher }
+            }
+            Err(failure) => FlowOutcome::Failed { failure },
+        }
+    }
+
+    pub async fn auth_flow(this: Instance<Self>, program: ProgramId, id: String) -> FlowOutcome {
+        let Some(client) = Self::program_client(&this, program) else {
+            return FlowOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        let result = auth::flow(&client, &id).await;
+        Self::settle_flow(&this, program, result)
+    }
+
+    pub async fn auth_callback(this: Instance<Self>, program: ProgramId, id: String, callback_url: String) -> FlowOutcome {
+        let Some(client) = Self::program_client(&this, program) else {
+            return FlowOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        let result = auth::callback(&client, &id, callback_url.trim()).await;
+        Self::settle_flow(&this, program, result)
+    }
+
+    pub async fn auth_input(this: Instance<Self>, program: ProgramId, id: String, value: String) -> FlowOutcome {
+        let Some(client) = Self::program_client(&this, program) else {
+            return FlowOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        let result = auth::input(&client, &id, &value).await;
+        Self::settle_flow(&this, program, result)
+    }
+
+    pub async fn auth_cancel(this: Instance<Self>, program: ProgramId, id: String) -> FlowOutcome {
+        this.with_mut(|console| console.catches.disarm(&id));
+        let Some(client) = Self::program_client(&this, program) else {
+            return FlowOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        let result = auth::cancel(&client, &id).await;
+        Self::settle_flow(&this, program, result)
+    }
+
+    pub async fn auth_catch(this: Instance<Self>, program: ProgramId, id: String, lang: Lang) -> CatchOutcome {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (this, program, id, lang);
+            CatchOutcome::NotListening
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(client) = Self::program_client(&this, program) else {
+                return CatchOutcome::NotListening;
+            };
+            let Some((listener, deadline)) = this.with_mut(|console| console.catches.take(&id)) else {
+                return CatchOutcome::NotListening;
+            };
+            let caught = nsh_core::prelude::blocking(move || listener.wait(deadline)).await;
+            let outcome = match caught {
+                Ok(loopback::Caught::Callback { url, reply }) => {
+                    let forwarded = auth::callback(&client, &id, &url).await;
+                    let page = loopback::page(lang, &Self::page_outcome(&client, &id, &forwarded).await);
+                    let _ = nsh_core::prelude::blocking(move || reply.send(&page)).await;
+                    match forwarded {
+                        Ok(flow) => CatchOutcome::Forwarded { flow: FlowView::of(program, &flow) },
+                        Err(failure) => CatchOutcome::Rejected { failure },
+                    }
+                }
+                Ok(loopback::Caught::Stopped) => CatchOutcome::Stopped,
+                Ok(loopback::Caught::TimedOut) => CatchOutcome::TimedOut,
+                Err(_) => CatchOutcome::NotListening,
+            };
+            this.with_mut(|console| console.catches.finished(&id));
+            outcome
+        }
+    }
+
+    pub async fn auth_api_key(this: Instance<Self>, program: ProgramId, provider: String, api_key: String) -> DoneOutcome {
+        let Some(client) = Self::program_client(&this, program) else {
+            return DoneOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        Self::done(auth::api_key(&client, provider.trim(), &api_key).await)
+    }
+
+    pub async fn auth_omp_logout(this: Instance<Self>, program: ProgramId, provider: String, credential_id: f64) -> DoneOutcome {
+        if !(credential_id.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&credential_id)) {
+            return DoneOutcome::Failed {
+                failure: AuthFailure::BadInput { message: format!("{credential_id} is not a credential id") },
+            };
+        }
+        let Some(client) = Self::program_client(&this, program) else {
+            return DoneOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        Self::done(auth::omp_logout(&client, &provider, credential_id as i64).await)
+    }
+
+    pub async fn auth_agy_logout(this: Instance<Self>, program: ProgramId) -> DoneOutcome {
+        let Some(client) = Self::program_client(&this, program) else {
+            return DoneOutcome::Failed { failure: AuthFailure::NotReady };
+        };
+        Self::done(auth::agy_logout(&client).await)
     }
 
     pub async fn fetch(this: Instance<Self>, source: SourceId) {
@@ -544,6 +754,14 @@ impl Console {
             SourceId::Listing => {
                 let result = clients.config_repo.listing().await;
                 Self::with_store(&this, |store| store.listing.settle(seq, result));
+            }
+            SourceId::CouncilAuth => {
+                let result = auth::status(&clients.council).await;
+                Self::with_store(&this, |store| store.council.auth.settle(seq, result));
+            }
+            SourceId::GuardiansAuth => {
+                let result = auth::status(&clients.guardians).await;
+                Self::with_store(&this, |store| store.guardians.auth.settle(seq, result));
             }
         }
     }

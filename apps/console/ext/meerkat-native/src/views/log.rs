@@ -7,7 +7,7 @@ use crate::{
     config::Digest,
     console::{Console, Ready, Slot},
     digest,
-    programs::Program,
+    programs::{Program, UsageView},
     time::parse_ms,
 };
 
@@ -140,6 +140,7 @@ pub struct DecisionLogView {
     pub entries: Vec<LogEntryView>,
     pub truncated: Option<TruncationView>,
     pub unreadable: usize,
+    pub usage: Option<UsageView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -305,6 +306,7 @@ impl From<&digest::DecisionLog> for DecisionLogView {
                 skipped: t.skipped,
             }),
             unreadable: log.unreadable,
+            usage: log.usage.map(UsageView::from),
         }
     }
 }

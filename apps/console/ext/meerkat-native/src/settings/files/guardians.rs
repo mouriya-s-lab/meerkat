@@ -1,6 +1,6 @@
 use crate::settings::{
     change::Node,
-    form::{FileSpec, cards, chips, flags, group, multiline, number, section, table, text},
+    form::{FileSpec, cards, chips, flags, group, multiline, number, section, table, text, toggle},
 };
 
 const MEERKAT_TOOLS: &[&str] = &[
@@ -74,7 +74,8 @@ pub fn spec(path: &str) -> Option<FileSpec> {
                 "routes",
                 vec![
                     text("repo", true),
-                    text("guardian", true),
+                    text("guardian", true).excludes("guardians"),
+                    chips("guardians").excludes("guardian"),
                     text("tiers.simple", true),
                     text("tiers.complex", true),
                 ],
@@ -104,9 +105,21 @@ pub fn spec(path: &str) -> Option<FileSpec> {
                         positive("exitGraceSeconds"),
                     ],
                 ),
+                group(
+                    "agy",
+                    vec![
+                        text("bin", true),
+                        text("dataDir", true),
+                        positive("readyTimeoutSeconds"),
+                        positive("exitGraceSeconds"),
+                        toggle("allowSummaryFallback"),
+                    ],
+                ),
                 positive("maxContinuePrompts"),
                 positive("sessionTimeoutSeconds"),
                 positive("maxConcurrentWarmups"),
+                positive("maxConcurrentProxies"),
+                positive("maxConcurrentQueries"),
             ],
         )],
         "guardians/goals.yaml" => vec![section(
@@ -171,6 +184,7 @@ mod tests {
         change::{Format, apply},
         form::{
             SettingsControl as C, SettingsEdit, SettingsField, SettingsScalar, build, change_of,
+            excluded_by,
         },
     };
     use serde_yaml_ng::Value;
@@ -191,6 +205,7 @@ mod tests {
                 .for_each(|f| collect(f, all)),
             C::Group { fields } => fields.iter().for_each(|f| collect(f, all)),
             C::Text { .. }
+            | C::Toggle { .. }
             | C::Key { .. }
             | C::Flags { .. }
             | C::Number { .. }
@@ -329,6 +344,76 @@ mod tests {
                 );
                 assert_eq!(f[p], f["routes[0].tiers.simple"]);
             },
+        );
+    }
+
+    fn routes_after(source: &str, edit: SettingsEdit) -> Value {
+        let file = "guardians/routing.yaml";
+        let spec = spec(file).unwrap();
+        let doc: Value = serde_yaml_ng::from_str(source).unwrap();
+        let change = change_of(Some(&spec), &doc, &edit).unwrap();
+        let mut text = apply(Format::Yaml, source, &change).unwrap().text;
+        if let Some(remove) = excluded_by(Some(&spec), &doc, &edit) {
+            text = apply(Format::Yaml, &text, &remove).unwrap().text;
+        }
+        serde_yaml_ng::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn a_route_names_one_guardian_or_a_list_never_both() {
+        let source = fixture("guardians/routing.yaml").unwrap();
+        let doc: Value = serde_yaml_ng::from_str(source).unwrap();
+        let mut all = Fields::new();
+        let sections = build(&spec("guardians/routing.yaml").unwrap(), &doc);
+        sections.iter().flat_map(|s| &s.fields).for_each(|f| collect(f, &mut all));
+        assert_eq!(all["routes[0].guardians"], &C::Chips { values: Vec::new() });
+        let listed = routes_after(
+            source,
+            SettingsEdit::SetList {
+                path: "routes[0].guardians".into(),
+                values: vec!["product-opus".into(), "design-sonnet".into()],
+            },
+        );
+        assert_eq!(listed["routes"][0].get("guardian"), None);
+        assert_eq!(listed["routes"][0]["guardians"][1], Value::from("design-sonnet"));
+        assert_eq!(listed["routes"][1]["guardian"], Value::from("product-opus"));
+        let back = routes_after(&serde_yaml_ng::to_string(&listed).unwrap(), set("routes[0].guardian", "solo"));
+        assert_eq!(back["routes"][0].get("guardians"), None);
+        assert_eq!(back["routes"][0]["guardian"], Value::from("solo"));
+        let cleared = routes_after(source, SettingsEdit::SetList { path: "routes[0].guardians".into(), values: Vec::new() });
+        assert_eq!(cleared["routes"][0]["guardian"], Value::from("product-opus"));
+    }
+
+    #[test]
+    fn runtime_agy_and_concurrency_limits_are_editable_when_absent() {
+        let p = "agy.dataDir";
+        exercise(
+            "guardians/runtime.yaml",
+            p,
+            set(p, "/var/lib/agy"),
+            plain("/var/lib/agy", true),
+            |f| {
+                assert_eq!(f["agy.bin"], &C::Text { value: None, mono: true });
+                assert_eq!(f["agy.allowSummaryFallback"], &C::Toggle { value: None });
+                assert_eq!(f["maxConcurrentProxies"], &C::Number { value: None, min: Some(1.0), max: None, step: 1.0, integer: true });
+                assert_eq!(f["maxConcurrentQueries"], &C::Number { value: None, min: Some(1.0), max: None, step: 1.0, integer: true });
+            },
+        );
+        let p = "agy.allowSummaryFallback";
+        exercise(
+            "guardians/runtime.yaml",
+            p,
+            SettingsEdit::Set { path: p.into(), value: SettingsScalar::Bool { value: true } },
+            C::Toggle { value: Some(true) },
+            |_| {},
+        );
+        let p = "maxConcurrentQueries";
+        exercise(
+            "guardians/runtime.yaml",
+            p,
+            SettingsEdit::Set { path: p.into(), value: SettingsScalar::Number { value: 6.0 } },
+            count(6.0),
+            |_| {},
         );
     }
 

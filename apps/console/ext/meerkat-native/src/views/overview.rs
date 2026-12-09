@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     attention::{Concern, Need, SessionGroup, error_line, first_line},
+    auth::{AuthRuntime, view::AuthProblem},
     config::Fields,
     console::{Console, Ready, SourceId},
     dag::{Fallback, Graph, Node, NodeKind, NodeState},
@@ -60,6 +61,7 @@ pub struct OverviewNeed {
     failure: bool,
     subject: NeedSubject,
     action: Option<NeedAction>,
+    secondary: Option<NeedAction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -98,6 +100,18 @@ pub enum NeedSubject {
     BaseStale {
         name: String,
         reason: String,
+    },
+    ForkDegraded {
+        name: String,
+    },
+    SignedOut {
+        runtime: AuthRuntime,
+        name: String,
+        programs: Vec<ProgramId>,
+    },
+    AuthBroken {
+        programs: Vec<ProgramId>,
+        message: String,
     },
     Rate {
         api: ApiId,
@@ -143,6 +157,10 @@ pub enum NeedAction {
         repo: String,
         model: String,
     },
+    RetryPanel {
+        issue: String,
+    },
+    SignIn,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -321,6 +339,12 @@ fn base_name(b: &Base) -> String {
 fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
     let at = need.at_ms();
     let failure = need.failure();
+    let secondary = match &need {
+        Need::One(Concern::AgendaFailed(e)) => Some(NeedAction::RetryPanel {
+            issue: e.reference.to_string(),
+        }),
+        _ => None,
+    };
     let (subject, action) = match need {
         Need::Sessions(group) => group_row(group, graph, now),
         Need::One(Concern::SessionFailed { program, session }) => (
@@ -410,6 +434,27 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
             },
             base_action(&b),
         ),
+        Need::One(Concern::ForkDegraded(b)) => (
+            NeedSubject::ForkDegraded { name: base_name(&b) },
+            base_action(&b),
+        ),
+        Need::One(Concern::Auth(AuthProblem::SignedOut {
+            runtime,
+            name,
+            programs,
+            ..
+        })) => (
+            NeedSubject::SignedOut {
+                runtime,
+                name,
+                programs,
+            },
+            Some(NeedAction::SignIn),
+        ),
+        Need::One(Concern::Auth(AuthProblem::Broken { programs, message })) => (
+            NeedSubject::AuthBroken { programs, message },
+            Some(NeedAction::SignIn),
+        ),
         Need::One(Concern::RateLow { api, bucket }) => (
             NeedSubject::Rate {
                 api: api.into(),
@@ -425,6 +470,7 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
         failure,
         subject,
         action,
+        secondary,
     }
 }
 
@@ -660,6 +706,7 @@ mod tests {
             error: Some(error.into()),
             reference: None,
             parent: None,
+            usage: None,
         };
         let sessions = [
             make(SessionState::Done, "aborted\ntrace"),

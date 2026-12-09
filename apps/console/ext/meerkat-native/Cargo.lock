@@ -909,6 +909,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha1",
  "ts-rs",
+ "url",
  "web-sys",
  "yaml-edit",
 ]

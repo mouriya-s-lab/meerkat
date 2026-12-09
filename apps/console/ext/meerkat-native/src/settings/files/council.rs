@@ -2,6 +2,7 @@ use crate::settings::{
     change::Node,
     form::{
         FieldSpec, FileSpec, cards, chips, flags, group, multiline, number, section, select, text,
+        toggle,
     },
 };
 
@@ -173,6 +174,16 @@ fn runtime() -> FileSpec {
                     positive("omp.exitGraceSeconds"),
                 ],
             ),
+            section(
+                "agy",
+                vec![
+                    text("agy.bin", true),
+                    text("agy.dataDir", true),
+                    positive("agy.readyTimeoutSeconds"),
+                    positive("agy.exitGraceSeconds"),
+                    toggle("agy.allowSummaryFallback"),
+                ],
+            ),
         ],
     }
 }
@@ -254,6 +265,7 @@ mod tests {
                 .cloned()
                 .for_each(|f| index(f, out)),
             C::Text { .. }
+            | C::Toggle { .. }
             | C::Multiline { .. }
             | C::Number { .. }
             | C::Select { .. }
@@ -443,6 +455,20 @@ mod tests {
             set("sessionTimeoutSeconds", S::Number { value: 600.0 }),
         );
         assert_eq!(changed["sessionTimeoutSeconds"].control, count(600.0));
+    }
+
+    #[test]
+    fn runtime_offers_the_optional_agy_section() {
+        let fields = render("runtime", None);
+        assert!(!fields["agy.bin"].present);
+        assert_eq!(fields["agy.dataDir"].control, C::Text { value: None, mono: true });
+        assert_eq!(fields["agy.allowSummaryFallback"].control, C::Toggle { value: None });
+        let changed = render("runtime", set("agy.readyTimeoutSeconds", S::Number { value: 90.0 }));
+        assert!(changed["agy.readyTimeoutSeconds"].present);
+        assert_eq!(changed["agy.readyTimeoutSeconds"].control, count(90.0));
+        let toggled = render("runtime", set("agy.allowSummaryFallback", S::Bool { value: true }));
+        assert_eq!(toggled["agy.allowSummaryFallback"].control, C::Toggle { value: Some(true) });
+        assert!(!toggled["agy.bin"].present);
     }
 
     #[test]

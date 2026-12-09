@@ -1,4 +1,5 @@
 pub mod attention;
+pub mod auth;
 pub mod config;
 pub mod configrepo;
 pub mod console;

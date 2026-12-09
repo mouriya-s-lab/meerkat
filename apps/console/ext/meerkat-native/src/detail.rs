@@ -1654,6 +1654,7 @@ mod tests {
             error: None,
             reference: issue.map(issue_ref),
             parent: None,
+            usage: None,
         }
     }
 
