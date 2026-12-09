@@ -596,10 +596,8 @@ func (p *run) postDraft(ctx context.Context, st Step, res sessions.Result) error
 }
 
 // vote runs the vote sessions of the pending seats concurrently and records each vote as it
-// arrives. The first failure kills the others.
+// arrives.
 func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.PanelSession) ([]markers.PanelSession, error) {
-	stepCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
 	type slot struct {
 		ps   *markers.PanelSession
 		done bool
@@ -613,7 +611,7 @@ func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.Panel
 	for i, id := range st.Pending {
 		seat, _ := p.cfg.Seat(id)
 		wg.Go(func() {
-			res, err := p.session(stepCtx, config.KindVote, seat, st, is, fork(forks, config.KindVote, id), nil, func(s markers.PanelSession) {
+			res, err := p.session(ctx, config.KindVote, seat, st, is, fork(forks, config.KindVote, id), nil, func(s markers.PanelSession) {
 				mu.Lock()
 				slots[i].ps = &s
 				mu.Unlock()
@@ -629,9 +627,8 @@ func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.Panel
 				slots[i].done = true
 				return
 			}
-			if first == nil && stepCtx.Err() == nil {
+			if first == nil {
 				first = err
-				cancel(err)
 			}
 		})
 	}
