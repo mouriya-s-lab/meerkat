@@ -736,21 +736,7 @@ func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.
 
 	dir := filepath.Join(p.cfg.Runtime.SessionsDir, strconv.Itoa(p.number))
 	contextFile := filepath.Join(dir, "context", fmt.Sprintf("%s-%s-r%d-v%d.json", kind, seat.ID, st.Round, st.Version))
-	proxy, _ := p.cfg.ProxyReader(seat.ID)
-	humans := p.job.HumanIssues
-	if humans == nil {
-		humans = []HumanIssue{}
-	}
-	sc := sessionContext{
-		Ref: p.job.Ref, Seat: seat.ID, Rights: seat.Rights, AgendaRepo: p.cfg.Repos.Agenda.Repo,
-		Repos: contextRepos{Code: []string{}, Design: p.cfg.Repos.Design, OMP: p.cfg.Repos.OMP},
-		Proxy: proxy, HumanIssues: humans, Draft: st.Draft, Escalation: is.escalation,
-		Categories: p.cfg.Tally.Categories, Disputed: disputed,
-	}
-	for _, c := range p.cfg.Repos.Code {
-		sc.Repos.Code = append(sc.Repos.Code, c.Repo)
-	}
-	b, err := json.Marshal(sc)
+	b, err := json.Marshal(p.contextOf(seat, st, is, disputed))
 	if err != nil {
 		return sessions.Result{}, err
 	}
@@ -785,6 +771,36 @@ func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.
 			onReady(markers.PanelSession{Seat: seat.ID, Kind: string(kind), Session: id, File: file})
 		},
 	})
+}
+
+func (p *run) contextOf(seat config.Seat, st Step, is issue, disputed []string) sessionContext {
+	proxy, _ := p.cfg.ProxyReader(seat.ID)
+	if proxy.Others == nil {
+		proxy.Others = []string{}
+	}
+	if proxy.Content == nil {
+		proxy.Content = []config.Content{}
+	}
+	humans := p.job.HumanIssues
+	if humans == nil {
+		humans = []HumanIssue{}
+	}
+	sc := sessionContext{
+		Ref: p.job.Ref, Seat: seat.ID, Rights: seat.Rights, AgendaRepo: p.cfg.Repos.Agenda.Repo,
+		Repos: contextRepos{Code: []string{}, Design: p.cfg.Repos.Design, OMP: p.cfg.Repos.OMP},
+		Proxy: proxy, HumanIssues: humans, Draft: st.Draft, Escalation: is.escalation,
+		Categories: p.cfg.Tally.Categories, Disputed: disputed,
+	}
+	if sc.Repos.Design == nil {
+		sc.Repos.Design = []string{}
+	}
+	if sc.Repos.OMP == nil {
+		sc.Repos.OMP = []string{}
+	}
+	for _, c := range p.cfg.Repos.Code {
+		sc.Repos.Code = append(sc.Repos.Code, c.Repo)
+	}
+	return sc
 }
 
 func (p *run) postPanel(ctx context.Context, end markers.Panel, text string) error {

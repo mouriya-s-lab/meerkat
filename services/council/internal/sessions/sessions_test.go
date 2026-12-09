@@ -171,6 +171,18 @@ func TestListOrphanFailureRecord(t *testing.T) {
 	}
 }
 
+func TestFindFileIgnoresOrphanFailureRecords(t *testing.T) {
+	dir := t.TempDir()
+	if err := RecordFailure(filepath.Join(dir, "3", "voted.jsonl"), failureRecord{
+		Reason: "context canceled", At: time.Now(), ID: "s-orphan", Kind: config.KindVote, StartedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok, err := FindFile(dir, "s-orphan"); err != nil || ok {
+		t.Fatalf("FindFile = %q %v %v, want not found for a session whose .jsonl omp never wrote", p, ok, err)
+	}
+}
+
 // A failure record beside its session file does not add a second row, and the .jsonl's own
 // meerkat-meta still wins over the record: the listing keeps the behavior it had before.
 func TestListFailureRecordWithSessionFile(t *testing.T) {

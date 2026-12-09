@@ -32,7 +32,7 @@ interface Context {
 	rights: string[];
 	agendaRepo: string;
 	repos: Record<Content, string[]>;
-	proxy: { seat: string; default: string; others: string[]; content: Content[]; note: string };
+	proxy: { seat: string; default: string; others: string[] | null; content: Content[] | null; note: string } | null;
 	humanIssues: { ref: string; decided: boolean }[];
 	draft: { version: number; rows: Row[] } | null;
 	escalation: { issue: string; ask: number } | null;
@@ -110,8 +110,9 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 		return { content: [{ type: "text" as const, text: "recorded" }] };
 	};
 
-	const proxyModels = [ctx.proxy.default, ...ctx.proxy.others];
-	const proxyRepos = ctx.proxy.content.flatMap(c => ctx.repos[c]);
+	const proxy = { default: ctx.proxy?.default ?? "", others: ctx.proxy?.others ?? [], content: ctx.proxy?.content ?? [] };
+	const proxyModels = [proxy.default, ...proxy.others].filter(m => m !== "");
+	const proxyRepos = proxy.content.flatMap(c => ctx.repos[c] ?? []);
 	const humanRefs = ctx.humanIssues.map(h => h.ref);
 
 	pi.on("session_start", () => {
@@ -132,7 +133,7 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 			if (!ref || !sameRef(ref.repo, ctx.agendaRepo)) {
 				throw new Error(`ref must be ${ctx.agendaRepo}#<number>; got ${params.ref}`);
 			}
-			return { content: [{ type: "text" as const, text: await readIssue(ref.repo, ref.number, signal) }] };
+			return { content: [{ type: "text" as const, text: await readIssue(ctx.agendaRepo, ref.number, signal) }] };
 		},
 	});
 
@@ -141,24 +142,25 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 		label: "Proxy read",
 		description:
 			`Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. ` +
-			`Repositories you may have read: ${proxyRepos.join(", ") || "none"}. Models: ${proxyModels.join(", ")} (default ${ctx.proxy.default}).`,
+			`Repositories you may have read: ${proxyRepos.join(", ") || "none"}. Models: ${proxyModels.join(", ") || "none"} (default ${proxy.default || "none"}).`,
 		parameters: z.object({
 			repo: z.string().describe(`Repository owner/name, one of: ${proxyRepos.join(", ") || "none"}`),
 			question: z.string().describe("What to find out in that repository"),
-			model: z.string().optional().describe(`Proxy model; default ${ctx.proxy.default}`),
+			model: z.string().optional().describe(`Proxy model; default ${proxy.default || "none"}`),
 		}),
 		loadMode: "essential",
 		approval: "read",
 		async execute(_id, params, signal) {
-			const model = params.model ?? ctx.proxy.default;
+			const model = params.model ?? proxy.default;
 			if (!proxyModels.includes(model)) {
 				throw new Error(
-					`model ${model} is not in the proxy-read mapping of seat ${ctx.seat} (proxy-readers.yaml: default ${ctx.proxy.default}, others [${ctx.proxy.others.join(", ")}])`,
+					`model ${model || "(none)"} is not in the proxy-read mapping of seat ${ctx.seat} (proxy-readers.yaml: default ${proxy.default || "none"}, others [${proxy.others.join(", ")}])`,
 				);
 			}
-			if (!proxyRepos.some(r => sameRef(r, params.repo))) {
+			const repo = proxyRepos.find(r => sameRef(r, params.repo));
+			if (repo === undefined) {
 				throw new Error(
-					`repo ${params.repo} is not readable by seat ${ctx.seat}: proxy-readers.yaml content [${ctx.proxy.content.join(", ")}] covers [${proxyRepos.join(", ")}]`,
+					`repo ${params.repo} is not readable by seat ${ctx.seat}: proxy-readers.yaml content [${proxy.content.join(", ")}] covers [${proxyRepos.join(", ")}]`,
 				);
 			}
 			// A proxy read is a whole guardian session and may outlast Bun's default fetch timeout;
@@ -166,7 +168,7 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 			const init: RequestInit & { timeout: false } = {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ seat: ctx.seat, model, repo: params.repo, question: params.question, agenda: ctx.ref }),
+				body: JSON.stringify({ seat: ctx.seat, model, repo, question: params.question, agenda: ctx.ref }),
 				signal,
 				timeout: false,
 			};

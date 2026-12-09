@@ -535,7 +535,13 @@ var (
 )
 
 // Load reads and validates the configuration under root.
-func Load(root string) (*Config, error) { return load(root, os.DirFS(root)) }
+func Load(root string) (*Config, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	return load(abs, os.DirFS(abs))
+}
 
 // Check validates candidate configuration files, given by path relative to the config root and by
 // content, with the loader Load uses. The candidates are the only files there are: nothing is read

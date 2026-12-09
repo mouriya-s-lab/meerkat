@@ -107,6 +107,37 @@ func TestLoadExample(t *testing.T) {
 	}
 }
 
+func TestLoadResolvesARelativeRoot(t *testing.T) {
+	root := copyExample(t)
+	runtimeFile := filepath.Join(root, "council", "runtime.yaml")
+	b, err := os.ReadFile(runtimeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "sessionsDir:") {
+			lines[i] = "sessionsDir: state/sessions"
+		}
+	}
+	if err := os.WriteFile(runtimeFile, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Dir(root))
+	cfg, err := Load(filepath.Base(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]struct{ got, suffix string }{
+		"sessionsDir": {cfg.Runtime.SessionsDir, filepath.Join(filepath.Base(root), "council", "state", "sessions")},
+		"seat prompt": {cfg.Seats[0].Prompt, filepath.Join(filepath.Base(root), "council", "omp", "prompts", "Coordination.md")},
+	} {
+		if !filepath.IsAbs(p.got) || !strings.HasSuffix(p.got, p.suffix) {
+			t.Errorf("%s = %q, want an absolute path ending in %s", name, p.got, p.suffix)
+		}
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, old, new, want string
