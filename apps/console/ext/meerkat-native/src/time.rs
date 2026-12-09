@@ -4,6 +4,10 @@ pub fn now_ms() -> f64 {
     nsh_core::time::unix_ms()
 }
 
+pub fn instant(ms: f64) -> Timestamp {
+    Timestamp::from_millisecond(ms as i64).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
 pub fn parse(text: &str) -> Option<Timestamp> {
     text.parse().ok()
 }

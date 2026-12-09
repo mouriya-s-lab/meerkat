@@ -14,11 +14,23 @@ use crate::{
         project::{self, ProjectItem},
         rate::{self, RateLimit},
     },
-    programs::{Base, Health, Program, ProgramClient, QueueEntry, Session},
+    programs::{Base, Health, Program, ProgramClient, QueueEntry, RewarmOutcome, Session},
     target::Target,
     time,
-    views::{ConfigErrorView, SourceState},
+    views::{ConfigErrorView, FailureView, SourceState},
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RewarmView {
+    Started,
+    Warming,
+    Unknown,
+    Failed { error: FailureView },
+    NotReady,
+}
+
+crate::js_out!(RewarmView);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -399,6 +411,20 @@ impl Console {
             },
             |ready| ready.store.state(source),
         )
+    }
+
+    pub async fn rewarm(this: Instance<Self>, base: String) -> RewarmView {
+        let Some(client) = this.with(|console| console.ready().map(|ready| ready.clients.guardians.clone())) else {
+            return RewarmView::NotReady;
+        };
+        match client.rewarm(&base).await {
+            Ok(RewarmOutcome::Started) => RewarmView::Started,
+            Ok(RewarmOutcome::Warming) => RewarmView::Warming,
+            Ok(RewarmOutcome::Unknown) => RewarmView::Unknown,
+            Err(failure) => RewarmView::Failed {
+                error: FailureView::from(&failure),
+            },
+        }
     }
 
     pub async fn fetch(this: Instance<Self>, source: SourceId) {

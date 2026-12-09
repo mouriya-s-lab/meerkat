@@ -1,5 +1,5 @@
 import { batch, computed, setColorScheme, setTheme, signal } from "nsh";
-import { Console, type ConfigErrorView, type ConsoleSettings, Env, type SourceId } from "meerkat-native";
+import { Console, type ConfigErrorView, type ConsoleSettings, Env, type RewarmView, Shell, type SourceId } from "meerkat-native";
 
 export const meerkat = new Console(Env.target());
 
@@ -34,12 +34,38 @@ export const settings = computed(() => {
   return current.kind === "ready" ? current.settings : null;
 });
 
+export const shellView = computed(() => {
+  revision();
+  return Shell.view(meerkat, now());
+});
+
+export const paletteData = computed(() => {
+  revision();
+  return Shell.palette(meerkat);
+});
+
+export function sourceState(source: SourceId) {
+  revision();
+  return meerkat.source(source);
+}
+
+export const lastRefresh = computed(() => {
+  revision();
+  return meerkat.lastRefresh;
+});
+
 export async function fetchSource(source: SourceId): Promise<void> {
   const pending = meerkat.fetch(source);
   bump();
   await pending;
   bump();
   if (source === "project") await fetchSource("implementations");
+}
+
+export async function rewarm(base: string): Promise<RewarmView> {
+  const outcome = await meerkat.rewarm(base);
+  await fetchSource("bases");
+  return outcome;
 }
 
 export function refresh(): void {
