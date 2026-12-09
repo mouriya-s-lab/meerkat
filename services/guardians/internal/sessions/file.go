@@ -372,6 +372,9 @@ func ParseFile(path string) (*File, error) {
 			return nil, fmt.Errorf("%s: %w", FailurePath(path), err)
 		}
 		f.Failure, f.FailedAt = rec.Reason, rec.At
+		if f.Meta == nil {
+			backfillMeta(f, rec)
+		}
 	}
 	return f, nil
 }
@@ -474,7 +477,7 @@ func Matching(dir string, keep func(*Meta) bool) ([]*File, error) {
 	lr := newLineReader(entryBuf)
 	err := walk(dir, func(path string) error {
 		m, err := readMeta(path, lr)
-		if skipped(err) || err == nil && (m == nil || !keep(m)) {
+		if skipped(err) || err == nil && m != nil && !keep(m) {
 			return nil
 		}
 		if err != nil {
@@ -486,6 +489,9 @@ func Matching(dir string, keep func(*Meta) bool) ([]*File, error) {
 		}
 		if err != nil {
 			return err
+		}
+		if m == nil && (f.Meta == nil || !keep(f.Meta)) {
+			return nil
 		}
 		out = append(out, f)
 		return nil

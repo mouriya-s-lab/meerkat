@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,7 +98,7 @@ func TestListDerivesState(t *testing.T) {
 		proxy.EndedAt == nil || !proxy.EndedAt.Equal(lastAt("proxy.jsonl")) {
 		t.Fatalf("proxy = %+v", proxy)
 	}
-	if base.Kind != KindBase || base.State != "done" || base.Ref != nil || base.Error == nil || *base.Error != "omp exited" ||
+	if base.Kind != KindBase || base.State != "done" || base.Ref != nil || base.Error != nil ||
 		base.EndedAt == nil || !base.EndedAt.Equal(lastAt("base.jsonl")) {
 		t.Fatalf("base = %+v", base)
 	}
@@ -226,6 +227,83 @@ func TestListOrphanSupersededByFile(t *testing.T) {
 	path, ok, err := FindFile(dir, "t-1")
 	if err != nil || !ok || path != sessionFile {
 		t.Fatalf("FindFile = %q %v %v", path, ok, err)
+	}
+}
+
+func TestParseFileBackfillsMetaFromTheRecord(t *testing.T) {
+	dir := t.TempDir()
+	sessionFile := filepath.Join(dir, "s.jsonl")
+	if err := os.WriteFile(sessionFile, []byte(
+		`{"type":"session","version":3,"id":"s-1","timestamp":"2026-11-07T14:00:00.000Z","cwd":"/c"}`+"\n"+
+			`{"type":"message","id":"a","timestamp":"2026-11-07T14:00:05.000Z","message":{"role":"assistant","errorMessage":"overloaded"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFailure(sessionFile, failureRecord{
+		Reason: "omp exited", At: time.Date(2026, 11, 7, 14, 0, 9, 0, time.UTC),
+		ID: "s-1", Kind: KindQuery, Base: "g/r", Ref: "o/c#4", Ask: 901, Tier: config.TierSimple, Model: "m",
+		StartedAt: time.Date(2026, 11, 7, 13, 59, 59, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := ParseFile(sessionFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := f.Meta; m == nil || m.Kind != KindQuery || m.Base != "g/r" || m.Ref != "o/c#4" || m.Ask != 901 || m.Model != "m" {
+		t.Fatalf("meta = %+v, want the record's", f.Meta)
+	}
+	if want := time.Date(2026, 11, 7, 14, 0, 0, 0, time.UTC); !f.StartedAt.Equal(want) {
+		t.Fatalf("startedAt = %v, want the header's %v", f.StartedAt, want)
+	}
+	files, err := Matching(dir, func(m *Meta) bool { return m.Kind == KindQuery && m.Ask == 901 })
+	if err != nil || len(files) != 1 {
+		t.Fatalf("Matching(ask 901) = %+v, %v", files, err)
+	}
+	list, err := NewRegistry(config.LaunchLink{}).List(dir, map[Kind][]string{KindQuery: {"meerkat_reply"}}, 10)
+	if err != nil || len(list) != 1 || list[0].Kind != KindQuery || list[0].Label != "query o/c#4" || list[0].State != "failed" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}
+
+func TestListReportsErrorsOnlyForFailedSessions(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, id string, goal bool) string {
+		body := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-11-07T14:00:00.000Z","cwd":"/c"}`, id) + "\n" +
+			`{"type":"custom","customType":"meerkat-meta","data":{"kind":"proxy","ref":"o/a#1","base":"b","model":"m"},"id":"x","timestamp":"2026-11-07T14:00:01.000Z"}` + "\n" +
+			`{"type":"message","id":"a","timestamp":"2026-11-07T14:00:05.000Z","message":{"role":"assistant","errorMessage":"rate limited, retrying"}}` + "\n"
+		if goal {
+			body += `{"type":"message","id":"g","timestamp":"2026-11-07T14:00:30.000Z","message":{"role":"toolResult","toolName":"meerkat_return_facts","isError":false}}` + "\n"
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	done := write("done.jsonl", "done-1", true)
+	if err := writeFailure(done, failureRecord{Reason: "omp exited after its goal", At: time.Date(2026, 11, 7, 15, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	write("running.jsonl", "running-1", false)
+	write("failed.jsonl", "failed-1", false)
+	reg := NewRegistry(config.LaunchLink{})
+	reg.live["running-1"] = true
+	list, err := reg.List(dir, map[Kind][]string{KindProxy: {"meerkat_return_facts"}}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]Summary{}
+	for _, s := range list {
+		rows[s.ID] = s
+	}
+	if s := rows["done-1"]; s.State != "done" || s.Error != nil || s.EndedAt == nil || !s.EndedAt.Equal(time.Date(2026, 11, 7, 14, 0, 30, 0, time.UTC)) {
+		t.Fatalf("done = %+v, want no error and its last entry as end", s)
+	}
+	if s := rows["running-1"]; s.State != "running" || s.Error != nil || s.EndedAt != nil {
+		t.Fatalf("running = %+v, want no error and no end", s)
+	}
+	if s := rows["failed-1"]; s.State != "failed" || s.Error == nil || *s.Error != "rate limited, retrying" {
+		t.Fatalf("failed = %+v, want its last assistant error", s)
 	}
 }
 
