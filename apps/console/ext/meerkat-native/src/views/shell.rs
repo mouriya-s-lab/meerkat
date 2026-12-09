@@ -162,13 +162,14 @@ pub struct NavCounts {
     pub settings: Option<Count>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ProgramId {
     Council,
     Guardians,
 }
 
+crate::js_serde!(ProgramId);
 impl From<Program> for ProgramId {
     fn from(program: Program) -> Self {
         match program {

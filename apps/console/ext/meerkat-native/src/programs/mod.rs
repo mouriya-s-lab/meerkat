@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::{config::BaseUrl, failure::Failure, gh::IssueRef, http};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Program {
     Council,
     Guardians,

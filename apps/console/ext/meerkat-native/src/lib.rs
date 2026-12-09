@@ -12,6 +12,7 @@ mod http;
 pub mod icon;
 pub mod js;
 pub mod programs;
+pub mod settings;
 pub mod target;
 pub mod time;
 pub mod views;
@@ -23,6 +24,14 @@ fn native(registry: &mut Registry) {
     registry
         .register::<icon::Icon>()
         .module::<env::Env>()
+        .module::<views::detail::Detail>()
+        .module::<views::implementations::Implementations>()
         .module::<views::shell::Shell>()
+        .module::<views::sessions::Sessions>()
+        .module::<views::overview::Overview>()
+        .module::<views::runtime::Runtime>()
+        .module::<views::issues::Issues>()
+        .module::<views::log::Log>()
+        .class::<settings::editor::SettingsEditor>()
         .class::<console::Console>();
 }

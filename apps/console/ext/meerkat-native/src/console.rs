@@ -10,6 +10,8 @@ use crate::{
     failure::Failure,
     gh::{
         GitHub,
+        IssueRef,
+        comments::{self, Comment},
         implementations::{self, Loaded as Implementations},
         project::{self, ProjectItem},
         rate::{self, RateLimit},
@@ -168,6 +170,12 @@ impl<T> Default for Slot<T> {
 }
 
 impl<T> Slot<T> {
+    fn begin(&mut self) -> u64 {
+        self.meta.seq += 1;
+        self.meta.loading = true;
+        self.meta.seq
+    }
+
     pub fn data(&self) -> Option<&T> {
         self.value.as_ref().map(|loaded| &loaded.data)
     }
@@ -220,6 +228,12 @@ pub struct Store {
     pub queue: Slot<Vec<QueueEntry>>,
     pub bases: Slot<Vec<Base>>,
     pub listing: Slot<Listing>,
+    pub logs: crate::views::log::LogStore,
+    pub comments: BTreeMap<IssueRef, Slot<Vec<Comment>>>,
+}
+
+pub fn comments<'a>(ready: &'a Ready, issue: &IssueRef) -> Option<&'a Slot<Vec<Comment>>> {
+    ready.store.comments.get(issue)
 }
 
 impl Store {
@@ -346,6 +360,34 @@ impl Console {
                 f(&mut ready.store);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod comments_tests {
+    use super::*;
+
+    #[test]
+    fn comments_reload_ignores_stale_settlements() {
+        let mut store = Store::default();
+        let issue = IssueRef::try_from("owner/repo#1".to_owned()).unwrap();
+        let slot = store.comments.entry(issue).or_default();
+        let first = slot.begin();
+        slot.settle(first, Ok(Vec::new()));
+        let previous = slot.value.clone();
+
+        let older = slot.begin();
+        let latest = slot.begin();
+        slot.settle(older, Err(Failure::Said("stale".into())));
+        assert_eq!(slot.value, previous);
+        assert!(slot.state().loading);
+        assert!(!slot.failed());
+
+        let comment = Comment { id: 7, body: "latest".into(), html_url: String::new(), created_at: String::new() };
+        slot.settle(latest, Ok(vec![comment.clone()]));
+        slot.settle(older, Ok(Vec::new()));
+        assert_eq!(slot.data().map(Vec::as_slice), Some([comment].as_slice()));
+        assert!(!slot.state().loading);
     }
 }
 
@@ -504,5 +546,47 @@ impl Console {
                 Self::with_store(&this, |store| store.listing.settle(seq, result));
             }
         }
+    }
+
+    pub async fn load_log(this: Instance<Self>, program: crate::views::shell::ProgramId, id: String) {
+        let program = program.into();
+        let Some((client, seq)) = this.with_mut(|console| {
+            let ready = console.ready_mut()?;
+            Some((ready.clients.program(program), ready.store.logs.begin(program, &id)))
+        }) else { return };
+        let result = client.log(&id).await;
+        this.with_mut(|console| {
+            if let Some(ready) = console.ready_mut()
+                && Rc::ptr_eq(&ready.clients.program(program), &client)
+                && let Some(slot) = ready.store.logs.pending(seq)
+            {
+                slot.settle(seq, result.map(|bytes| crate::views::log::SessionRecord::parse(&bytes, &ready.config.digest)));
+            }
+        });
+    }
+
+    pub async fn load_comments(this: Instance<Self>, issue: String) {
+        let Ok(issue) = IssueRef::try_from(issue) else { return };
+        let Some((github, seq)) = this.with_mut(|console| {
+            let ready = console.ready_mut()?;
+            let seq = ready.store.comments.entry(issue.clone()).or_default().begin();
+            Some((ready.clients.github.clone(), seq))
+        }) else { return };
+        let result = comments::comments(&github, &issue).await;
+        this.with_mut(|console| {
+            if let Some(ready) = console.ready_mut()
+                && Rc::ptr_eq(&ready.clients.github, &github)
+                && let Some(slot) = ready.store.comments.get_mut(&issue)
+            {
+                slot.settle(seq, result);
+            }
+        });
+    }
+
+    pub fn comments_state(&self, issue: String) -> SourceState {
+        IssueRef::try_from(issue)
+            .ok()
+            .and_then(|issue| comments(self.ready()?, &issue))
+            .map_or_else(|| Slot::<Vec<Comment>>::default().state(), Slot::state)
     }
 }
