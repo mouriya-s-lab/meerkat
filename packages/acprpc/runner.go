@@ -61,7 +61,7 @@ func (r *Runner) Close() error { return r.mcp.Close() }
 
 func (r *Runner) MCPURL() string { return r.mcp.URL() }
 
-func (r *Runner) Version(ctx context.Context) (string, error) { return agentVersion(ctx, r.cfg.Bin) }
+func (r *Runner) Version(ctx context.Context) (string, error) { return AgentVersion(ctx, r.cfg.Bin) }
 
 func (r *Runner) Run(ctx context.Context, spec agentrpc.SessionSpec) (agentrpc.SessionResult, error) {
 	var timeout *agentrpc.SessionFailure
@@ -225,7 +225,7 @@ func (s *session) run(ctx context.Context) (agentrpc.SessionResult, error) {
 		return s.setupFailure(ctx, "initialize", err)
 	}
 
-	antigravity := map[string]any{"eagerMcpServers": []string{mcpServerName}, "enabledTools": enabledTools(spec)}
+	antigravity := map[string]any{"eagerMcpServers": []string{mcpServerName}, "enabledTools": EnabledTools(spec.Tools, spec.Toolset.Tools)}
 	if systemPrompt != "" {
 		antigravity["systemPrompt"] = map[string]any{"append": systemPrompt}
 	}

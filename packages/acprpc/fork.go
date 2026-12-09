@@ -20,6 +20,11 @@ func conversationDB(dataDir, id string) string {
 	return filepath.Join(storeDir(dataDir), "conversations", id+".db")
 }
 
+func ConversationExists(dataDir, id string) bool {
+	_, err := os.Stat(conversationDB(dataDir, id))
+	return err == nil
+}
+
 func snapshotConversation(ctx context.Context, dataDir, parentID, forkID string) error {
 	src := conversationDB(dataDir, parentID)
 	if _, err := os.Stat(src); err != nil {
