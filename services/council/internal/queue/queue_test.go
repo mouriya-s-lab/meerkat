@@ -167,6 +167,16 @@ func TestStates(t *testing.T) {
 			want: map[Ref]State{ref(1): StateDecided, ref(2): StateSuperseded},
 		},
 		{
+			name: "an open superseded human issue neither holds nor blocks",
+			issues: []Issue{
+				issue(1, KindHuman, StatusSuperseded, "D1"),
+				issue(2, KindAgenda, StatusTodo, "D2"),
+				blocked(issue(3, KindAgenda, StatusTodo, "D3"), 1),
+				issue(4, KindHuman, StatusTodo, "D4", markers.Superseded{By: string(ref(9))}),
+			},
+			want: map[Ref]State{ref(1): StateSuperseded, ref(2): StateReady, ref(3): StateReady, ref(4): StateSuperseded},
+		},
+		{
 			name: "issues without human or agenda kind are not on the queue",
 			issues: []Issue{
 				issue(1, KindNone, StatusNone, ""),
@@ -182,6 +192,17 @@ func TestStates(t *testing.T) {
 				t.Fatalf("states = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestHumanPendingIgnoresSupersededHumanIssues(t *testing.T) {
+	q := Build(Snapshot{AgendaPrefix: "D", Issues: []Issue{
+		issue(1, KindHuman, StatusSuperseded, "D1"),
+		issue(2, KindHuman, StatusInProgress, "D2", markers.Superseded{By: string(ref(9))}),
+		issue(3, KindAgenda, StatusTodo, "D3"),
+	}})
+	if HumanPending(q) {
+		t.Fatalf("HumanPending = true for a queue whose only human issues are superseded: %v", states(q))
 	}
 }
 
@@ -323,6 +344,11 @@ func TestCandidates(t *testing.T) {
 		{"no publish on an event", []Issue{
 			issue(14, KindAgenda, StatusInProgress, "D14", panelEv(markers.PanelStarted, 1), decision),
 		}, nil, time.Time{}, nil},
+		{"an issue without an Agenda number is never convened", []Issue{
+			issue(17, KindAgenda, StatusTodo, ""),
+			at(issue(18, KindAgenda, StatusInProgress, "", panelEv(markers.PanelFailed, 1)), before),
+			issue(19, KindAgenda, StatusTodo, "D19"),
+		}, nil, start, []Candidate{c{ref(19), StartConvene}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Candidates(Build(Snapshot{AgendaPrefix: "D", Issues: tc.issues}), tc.live, tc.resumeBefore)

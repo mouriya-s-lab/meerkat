@@ -161,7 +161,7 @@ func Build(s Snapshot) Queue {
 	}
 	humanPending := false
 	for _, is := range s.Issues {
-		if is.Kind == KindHuman && !decided(is) && !is.Closed {
+		if is.Kind == KindHuman && !decided(is) && !superseded(is) && !is.Closed {
 			humanPending = true
 		}
 	}
@@ -199,7 +199,7 @@ func Build(s Snapshot) Queue {
 			}
 			e.BlockedBy = append(e.BlockedBy, p)
 			// A closed prerequisite counts as resolved, as GitHub treats a closed blocker.
-			if !pre.Closed && !decided(*pre) {
+			if !pre.Closed && !decided(*pre) && !superseded(*pre) {
 				waiting = true
 			}
 		}
@@ -322,7 +322,9 @@ func (e Entry) Human() bool { return e.human }
 
 // HumanPending reports whether some open human issue on the queue is not decided.
 func HumanPending(q Queue) bool {
-	return slices.ContainsFunc(q, func(e Entry) bool { return e.human && !e.Closed && e.State != StateDecided })
+	return slices.ContainsFunc(q, func(e Entry) bool {
+		return e.human && !e.Closed && e.State != StateDecided && e.State != StateSuperseded
+	})
 }
 
 // Start is how a panel is started for an issue.
@@ -361,7 +363,7 @@ type Candidate struct {
 func Candidates(q Queue, live map[Ref]bool, resumeBefore time.Time) []Candidate {
 	var out []Candidate
 	for _, e := range q {
-		if live[e.Ref] || (e.Closed && !(e.State == StateDecided && e.unpublished)) {
+		if live[e.Ref] || e.Agenda == nil || (e.Closed && !(e.State == StateDecided && e.unpublished)) {
 			continue
 		}
 		switch e.State {

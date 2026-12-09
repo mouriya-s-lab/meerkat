@@ -74,6 +74,7 @@ type Daemon struct {
 	// owned by the worker goroutine (Run) after New's initial rebuild
 	records map[int]record
 	live    map[int]*livePanel
+	dirty   map[int]bool
 }
 
 // New records the process start time, performs the startup full rebuild (with admission) and
@@ -82,7 +83,7 @@ func New(ctx context.Context, cfg *config.Config, gh GitHub, project github.Proj
 	d := &Daemon{
 		cfg: cfg, gh: gh, project: project, panels: panels, started: time.Now(),
 		events: make(chan int, 64), finished: make(chan *livePanel),
-		records: map[int]record{}, live: map[int]*livePanel{},
+		records: map[int]record{}, live: map[int]*livePanel{}, dirty: map[int]bool{},
 	}
 	if err := d.rebuild(ctx); err != nil {
 		return nil, fmt.Errorf("startup rebuild: %w", err)
@@ -133,7 +134,6 @@ func (d *Daemon) Run(ctx context.Context) {
 		case n := <-d.events:
 			if err := d.refresh(ctx, n); err != nil {
 				slog.Error("issue refresh failed", "issue", n, "err", err)
-				continue
 			}
 		case lp := <-d.finished:
 			if d.live[lp.number] == lp {
@@ -142,11 +142,19 @@ func (d *Daemon) Run(ctx context.Context) {
 			slog.Info("panel ended", "issue", lp.ref)
 			if err := d.refreshDecided(ctx, lp.number); err != nil {
 				slog.Error("issue refresh failed", "issue", lp.number, "err", err)
-				continue
 			}
 		}
+		d.retryDirty(ctx)
 		d.admitAndPublish(ctx)
 		d.schedule(ctx, resumeBefore)
+	}
+}
+
+func (d *Daemon) retryDirty(ctx context.Context) {
+	for n := range d.dirty {
+		if err := d.refresh(ctx, n); err != nil {
+			slog.Error("stale issue refresh failed; it is not scheduled until a refresh succeeds", "issue", n, "err", err)
+		}
 	}
 }
 
@@ -215,8 +223,14 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 	for n, lp := range d.live {
 		r, known := d.records[n]
 		switch {
-		case known && r.issue.LeftDeliberation():
+		case !known:
+			slog.Info("stopping panel: the issue left the Project", "issue", lp.ref)
+			lp.cancel(panel.ErrLeftDeliberation)
+		case r.issue.LeftDeliberation():
 			slog.Info("stopping panel: the issue left deliberation", "issue", lp.ref, "closed", r.issue.Closed, "status", r.issue.StatusName)
+			lp.cancel(panel.ErrLeftDeliberation)
+		case r.issue.Kind != queue.KindAgenda && r.issue.Kind != queue.KindHuman:
+			slog.Info("stopping panel: the issue's Kind is no longer human or agenda", "issue", lp.ref)
 			lp.cancel(panel.ErrLeftDeliberation)
 		case humanPending && !lp.human:
 			slog.Info("interrupting panel for a human issue", "issue", lp.ref)
@@ -227,12 +241,24 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 		stopped = append(stopped, lp)
 		delete(d.live, n)
 	}
-	for _, lp := range stopped {
-		<-lp.done
+	for i, lp := range stopped {
+		select {
+		case <-lp.done:
+		case <-ctx.Done():
+			for _, running := range stopped[i:] {
+				d.live[running.number] = running
+			}
+			return
+		}
 	}
-	live := map[queue.Ref]bool{}
+	skip := map[queue.Ref]bool{}
 	for _, lp := range d.live {
-		live[lp.ref] = true
+		skip[lp.ref] = true
+	}
+	for n := range d.dirty {
+		if r, ok := d.records[n]; ok {
+			skip[r.issue.Ref] = true
+		}
 	}
 	var humans []panel.HumanIssue
 	for _, e := range q {
@@ -241,7 +267,7 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 		}
 	}
 	slots := d.cfg.Council.MaxConcurrentPanels - len(d.live)
-	for _, c := range queue.Candidates(q, live, resumeBefore) {
+	for _, c := range queue.Candidates(q, skip, resumeBefore) {
 		if slots <= 0 {
 			return
 		}
@@ -304,6 +330,7 @@ func (d *Daemon) rebuild(ctx context.Context) error {
 		reread++
 	}
 	d.records = records
+	clear(d.dirty)
 	slog.Info("full rebuild", "issues", len(records), "reread", reread)
 	return nil
 }
@@ -312,7 +339,7 @@ func (d *Daemon) rebuild(ctx context.Context) error {
 // fit to keep as is (kind, status, agenda and close state patched from the fresh item).
 func (d *Daemon) reuse(it github.Item) (record, bool) {
 	prev, ok := d.records[it.Number]
-	if !ok || !it.UpdatedAt.Equal(prev.updatedAt) {
+	if !ok || d.dirty[it.Number] || !it.UpdatedAt.Equal(prev.updatedAt) {
 		return record{}, false
 	}
 	return d.patchedRecord(prev, it), true
@@ -335,6 +362,15 @@ func (d *Daemon) patchedRecord(prev record, it github.Item) record {
 
 // refresh re-reads one issue; an issue no longer in the Project leaves the copy.
 func (d *Daemon) refresh(ctx context.Context, number int) error {
+	if err := d.reread(ctx, number); err != nil {
+		d.dirty[number] = true
+		return err
+	}
+	delete(d.dirty, number)
+	return nil
+}
+
+func (d *Daemon) reread(ctx context.Context, number int) error {
 	it, ok, err := d.gh.IssueItem(ctx, d.cfg.Repos.Agenda.Repo, number, d.project.ID)
 	if err != nil {
 		return err
