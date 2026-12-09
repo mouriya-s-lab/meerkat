@@ -1,0 +1,55 @@
+package omprpc
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
+)
+
+type Runner struct {
+	Bin          string
+	AgentDir     string
+	Extension    string
+	ReadyTimeout time.Duration
+	ExitGrace    time.Duration
+}
+
+var _ agentrpc.Runner = Runner{}
+
+func (r Runner) Args(s agentrpc.SessionSpec) []string {
+	tools := slices.Concat(s.Tools, s.Toolset.Names())
+	args := []string{
+		"--mode", "rpc",
+		"--session-dir", s.SessionDir,
+		"--model", s.Model,
+		"--system-prompt", s.SystemPromptFile,
+		"--tools", strings.Join(tools, ","),
+		"--trusted-extension", r.Extension,
+		"--no-skills", "--no-rules", "--no-lsp",
+	}
+	if s.ForkFrom != "" {
+		args = append(args, "--fork", s.ForkFrom)
+	}
+	return args
+}
+
+func (r Runner) Run(ctx context.Context, s agentrpc.SessionSpec) (agentrpc.SessionResult, error) {
+	env := []string{"PI_CODING_AGENT_DIR=" + r.AgentDir}
+	if len(s.Meta) > 0 {
+		env = append(env, "MEERKAT_META="+string(s.Meta))
+	}
+	return RunSession(ctx, SessionSpec{
+		Options:            Options{Bin: r.Bin, Args: r.Args(s), Dir: s.Cwd, Env: append(env, s.Env...)},
+		Opening:            s.Opening,
+		Continue:           s.Continue,
+		GoalTools:          s.GoalTools,
+		MaxContinuePrompts: s.MaxContinuePrompts,
+		ReadyTimeout:       r.ReadyTimeout,
+		ExitGrace:          r.ExitGrace,
+		MaxDuration:        s.MaxDuration,
+		OnReady:            s.OnReady,
+	})
+}
