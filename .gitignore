@@ -1,2 +1,2 @@
-/target
-/.nsh
+/apps/console/target/
+/apps/console/.nsh/

@@ -522,9 +522,9 @@ impl TryFrom<String> for Name {
 mod tests {
     use super::*;
 
-    const MEERKAT: &str = include_str!("../../config.example/meerkat/meerkat.yaml");
-    const REPOS: &str = include_str!("../../config.example/shared/repos.yaml");
-    const PROJECT: &str = include_str!("../../config.example/shared/project.yaml");
+    const MEERKAT: &str = include_str!("../../../../config.example/meerkat/meerkat.yaml");
+    const REPOS: &str = include_str!("../../../../config.example/shared/repos.yaml");
+    const PROJECT: &str = include_str!("../../../../config.example/shared/project.yaml");
 
     /// The example config with its `appearance` line replaced by `line`.
     fn with_appearance(line: &str) -> Result<Config, ConfigError> {
