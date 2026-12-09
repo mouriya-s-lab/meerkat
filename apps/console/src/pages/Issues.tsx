@@ -14,9 +14,10 @@ import { IssueGraph } from "../components/issues/Graph";
 import { Inspector } from "../components/issues/Inspector";
 import { Action, IssueList } from "../components/issues/List";
 import { Empty, Skeleton, Small, SourceBar } from "../components/ui";
+import { noticeText, queue } from "../i18n/auth";
 import { shell } from "../i18n/common";
 import { groupName, issues, settledName } from "../i18n/issues";
-import { fetchSource, meerkat, now, revision, settings, sourceState } from "../state/console";
+import { fetchSource, meerkat, now, rebuildNotice, rebuildQueue, revision, settings, sourceState } from "../state/console";
 import { issueView, openedAgenda, paletteOpen, selectedIssue } from "../state/nav";
 
 const group = signal<IssueGroup | null>(null);
@@ -99,6 +100,15 @@ function IssuesBrowser() {
           active={human()}
           onPress={() => humanOverride.set(!human())}
         />
+        <Action
+          id="rebuild-queue"
+          icon="refresh"
+          label={queue.rebuild()}
+          onPress={() => void rebuildQueue()}
+        />
+        <If when={rebuildNotice()}>
+          {(n) => <Small>{noticeText(n(), "rebuild")}</Small>}
+        </If>
         <View class="flex-1" />
         <If when={data()}>
           {(v) => <Small class="tabular-nums">{issues.count(v().open, v().nodes.length)}</Small>}

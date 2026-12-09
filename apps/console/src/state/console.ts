@@ -1,5 +1,5 @@
 import { batch, computed, setColorScheme, setTheme, signal } from "nsh";
-import { Console, type ConfigErrorView, type ConsoleSettings, Env, type RewarmView, Shell, type SourceId } from "meerkat-native";
+import { Console, type ConfigErrorView, type ConsoleSettings, Env, type ProgramId, type QueueActionView, type RewarmView, Shell, type SourceId } from "meerkat-native";
 
 import type { OpenSession } from "./nav";
 
@@ -25,6 +25,8 @@ const DIRECT: readonly SourceId[] = [
   "guardiansConfig",
   "bases",
   "listing",
+  "councilAuth",
+  "guardiansAuth",
 ];
 
 export function bump(): void {
@@ -68,6 +70,32 @@ export async function rewarm(base: string): Promise<RewarmView> {
   const outcome = await meerkat.rewarm(base);
   await fetchSource("bases");
   return outcome;
+}
+
+export type QueueNotice = { kind: "sending" } | { kind: "settled"; outcome: QueueActionView };
+
+export const rebuildNotice = signal<QueueNotice | null>(null);
+
+export async function rebuildQueue(): Promise<QueueActionView> {
+  rebuildNotice.set({ kind: "sending" });
+  const outcome = await meerkat.rebuildQueue();
+  rebuildNotice.set({ kind: "settled", outcome });
+  if (outcome.kind === "accepted") await fetchSource("queue");
+  return outcome;
+}
+
+export const retryNotices = signal<ReadonlyMap<string, QueueNotice>>(new Map());
+
+export async function retryPanel(issue: string): Promise<QueueActionView> {
+  retryNotices.update(previous => new Map(previous).set(issue, { kind: "sending" }));
+  const outcome = await meerkat.retryPanel(issue);
+  retryNotices.update(previous => new Map(previous).set(issue, { kind: "settled", outcome }));
+  if (outcome.kind === "accepted") await fetchSource("queue");
+  return outcome;
+}
+
+export async function refreshAuth(programs: readonly ProgramId[]): Promise<void> {
+  await Promise.all(programs.map(p => fetchSource(p === "council" ? "councilAuth" : "guardiansAuth")));
 }
 
 export function refresh(): void {

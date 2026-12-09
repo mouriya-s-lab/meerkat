@@ -162,6 +162,55 @@ for (const lang of ["en", "zh"] as const) {
       expect(checks[1].body).toBe(checks[0].body);
     });
 
+    test("agy, concurrency and multi-guardian routing fields are edited in the form", async () => {
+      const { routes } = await fixtures("normal");
+      const app = await openConsole({ entry: "../App.tsx", lang, routes, height: 3200 });
+      const runtime = "guardians/runtime.yaml";
+      const routing = "guardians/routing.yaml";
+      const councilRuntime = "council/runtime.yaml";
+      const field = (path: string, name: string) => `id:settings-file-${path} >> id:field-${name}`;
+      await app.waitFor("id:nav-settings");
+      await app.press("id:nav-settings");
+      await app.waitFor("id:settings-category-guardians");
+      await app.press("id:settings-category-guardians");
+      await app.waitFor(field(runtime, "maxConcurrentProxies"));
+      for (const label of zh ? ["最大并发代读数", "最大并发询问数", "允许摘要降级", "数据目录", "Antigravity (agy)"]
+        : ["Maximum concurrent proxy reads", "Maximum concurrent queries", "Allow summary fallback", "Data directory", "Antigravity (agy)"]) {
+        expect(app.shows(`id:settings-file-${runtime} >> text:${label}`)).toBe(true);
+      }
+      await setNumber(app, field(runtime, "maxConcurrentProxies"), "4");
+      await setNumber(app, field(runtime, "maxConcurrentQueries"), "2");
+      await app.type(field(runtime, "agy.dataDir"), "/var/lib/agy");
+      await app.press(field(runtime, "agy.allowSummaryFallback"));
+
+      expect(app.value(field(routing, "routes[0].guardian"))).toBe("product-opus");
+      await app.type(field(routing, "routes[0].guardians"), "design-sonnet");
+      await app.submit(field(routing, "routes[0].guardians"));
+      await app.type(field(routing, "routes[0].guardians"), "product-opus");
+      await app.submit(field(routing, "routes[0].guardians"));
+      await app.waitUntil(() => app.value(field(routing, "routes[0].guardian")) === "");
+      expect(app.shows(`id:settings-file-${routing} >> text:design-sonnet`)).toBe(true);
+      await app.type(field(routing, "routes[1].guardian"), "-v2");
+      expect(app.value(field(routing, "routes[1].guardian"))).toBe("product-opus-v2");
+
+      await app.press("id:settings-category-council");
+      await app.waitFor(field(councilRuntime, "agy.bin"));
+      await app.type(field(councilRuntime, "agy.bin"), "agy");
+      await setNumber(app, field(councilRuntime, "agy.readyTimeoutSeconds"), "90");
+      await passes(app);
+      await committed(app, councilRuntime);
+      const put = (path: string) => app.requests().find(r => r.method === "PUT" && r.url === `${repo}/contents/${path}`);
+      await app.waitUntil(() => [runtime, routing, councilRuntime].every(path => put(path)));
+      const saved = (path: string) => atob(JSON.parse(put(path)!.body!).content);
+      for (const line of ["maxConcurrentProxies: 4", "maxConcurrentQueries: 2", "dataDir: /var/lib/agy", "allowSummaryFallback: true"]) expect(saved(runtime)).toContain(line);
+      const routed = saved(routing);
+      expect(routed).toContain("guardians:");
+      expect(routed).toContain("- design-sonnet");
+      expect(routed).toContain("guardian: product-opus-v2");
+      expect(routed.match(/guardian: /g)).toHaveLength(1);
+      for (const line of ["agy:", "bin: agy", "readyTimeoutSeconds: 90", "executable: omp"]) expect(saved(councilRuntime)).toContain(line);
+    });
+
     test("mod+r rechecks the same draft after a transient reader outage", async () => {
       const { app } = await settings("council", "unreachable");
       await setNumber(app, panels, "3");

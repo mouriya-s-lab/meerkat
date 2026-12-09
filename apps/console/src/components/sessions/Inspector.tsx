@@ -1,5 +1,6 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Log, type SessionFacts } from "meerkat-native";
+import { cacheDetail, cacheHit, telemetry } from "../../i18n/auth";
 import { program, sessionKind, sessionState, shell } from "../../i18n/common";
 import { sessions as t } from "../../i18n/sessions";
 import { seconds, took } from "../../i18n/time";
@@ -16,12 +17,14 @@ function Fact(props: { label: string; value: string }) {
 
 function Facts(props: { facts: SessionFacts }) {
   const f = () => props.facts, r = () => f().row;
+  const usage = computed(() => { revision(); return r().usage ?? Log.view(meerkat, r().program, r().id).log?.usage ?? null; });
   return <View class="gap-2"><Small>{`${sessionState(r().state)} · ${program(r().program)} · ${sessionKind(r().kind)}`}</Small>
     <Title>{title(r())}</Title>
     <If when={f().issue}>{issue => <TextButton label={issue()} onPress={() => (f().agenda ? openDetail : openImplementation)(issue())} />}</If>
     <Fact label={t.model()} value={r().model} /><Fact label={t.duration()} value={r().durationMs === null ? "" : took(r().durationMs!)} />
     <Fact label={t.started()} value={seconds(f().started)} /><Fact label={t.ended()} value={f().ended ? seconds(f().ended!) : ""} />
     <If when={f().parent}>{p => <Fact label={t.fork()} value={p()} />}</If><Fact label={t.session()} value={r().id} />
+    <If when={usage()}>{u => <Fact label={telemetry.cacheHit()} value={`${cacheHit(u())} · ${cacheDetail(u())}`} />}</If>
     <If when={r().state === "failed"}><View class="gap-1 rounded-(--radius-control) bg-fail-subtle p-2"><Text class="select-text text-fail-text">{r().error ?? ""}</Text><Small>{f().errorNote || t.sessionEnded()}</Small></View></If>
   </View>;
 }

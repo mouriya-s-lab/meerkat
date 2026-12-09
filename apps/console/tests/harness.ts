@@ -187,6 +187,7 @@ export type Options = {
   width?: number;
   height?: number;
   routes?: Routes;
+  target?: "macos" | "web";
 };
 
 export async function openConsole(options: Options = {}): Promise<App> {
@@ -202,7 +203,7 @@ export async function openConsole(options: Options = {}): Promise<App> {
     localeSettings: { languages: [lang === "zh" ? "zh-CN" : "en-US"] },
     modules: {
       "meerkat-native": {
-        "Env.target": { platform: "macos", source: { kind: "url", base: CONFIG }, credential: "none" },
+        "Env.target": { platform: options.target ?? "macos", source: { kind: "url", base: CONFIG }, credential: "none" },
         "Env.lang": lang,
       },
     },

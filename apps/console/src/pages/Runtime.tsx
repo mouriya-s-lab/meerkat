@@ -1,6 +1,7 @@
 import { computed, platform, Scroll, signal, View, windowSize } from "nsh";
 import { AlertDialog, createNavStack, NavPage, NavStack, ResizablePanel, ResizablePanelGroup, SplitView } from "nsh/base";
 import { Runtime, type RewarmView } from "meerkat-native";
+import { AuthPanel } from "../components/runtime/Auth";
 import { Bases, Inspector, type RewarmActions } from "../components/runtime/Bases";
 import { Limits, Programs } from "../components/runtime/Panels";
 import { Empty, TextButton } from "../components/ui";
@@ -32,6 +33,7 @@ export function RuntimePage() {
     },
   };
   const List = () => <Scroll class="flex-1"><If when={data()}>{d => <View class="gap-4 p-3">
+    <AuthPanel stores={d().auth} />
     <Bases data={d()} actions={actions} selected={current()?.id} choose={id => selected.set(id)} /><Programs data={d()} /><Limits data={d()} />
   </View>}</If></Scroll>;
   const Detail = () => <Scroll class="flex-1">

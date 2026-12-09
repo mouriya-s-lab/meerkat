@@ -2,8 +2,9 @@ import { computed, keymap, signal, Text, View } from "nsh";
 import { Command, Dialog, type CommandItem } from "nsh/base";
 import { Icon } from "meerkat-native";
 import { chooseLang, lang } from "../i18n";
+import { queue } from "../i18n/auth";
 import { PAGES, palette, sessionKind, type Page } from "../i18n/common";
-import { paletteData, rewarm } from "../state/console";
+import { paletteData, rebuildQueue, rewarm } from "../state/console";
 import { PAGE_KEYS, REFRESH_KEY, refreshAll } from "../state/commands";
 import { go, openDetail, paletteOpen, showIssues, showSession, type ProgramId } from "../state/nav";
 
@@ -16,6 +17,7 @@ type Action =
   | { kind: "refresh" }
   | { kind: "show"; view: "list" | "graph" }
   | { kind: "rewarm"; base: string }
+  | { kind: "rebuildQueue" }
   | { kind: "lang"; lang: "zh" | "en" };
 
 const query = signal("");
@@ -41,6 +43,10 @@ function run(action: Action): void {
       return;
     case "rewarm":
       void rewarm(action.base);
+      return;
+    case "rebuildQueue":
+      showIssues("list");
+      void rebuildQueue();
       return;
     case "lang":
       chooseLang(action.lang);
@@ -87,6 +93,7 @@ const entries = computed<Entry[]>(() => {
     { item: { id: "show:list", label: palette.showList() }, action: { kind: "show", view: "list" } },
     { item: { id: "show:graph", label: palette.showGraph() }, action: { kind: "show", view: "graph" } },
     { item: { id: "refresh", label: palette.refreshNow(), shortcut: REFRESH_KEY }, action: { kind: "refresh" } },
+    { item: { id: "rebuild-queue", label: queue.rebuild() }, action: { kind: "rebuildQueue" } },
     ...(data?.bases ?? []).map<Entry>((base) => ({
       item: { id: `rewarm:${base}`, label: palette.rewarm(base) },
       action: { kind: "rewarm", base },

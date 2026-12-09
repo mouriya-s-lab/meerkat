@@ -1,6 +1,7 @@
 import { type JSX, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Icon, type IconName, type SourceState, type Tone } from "meerkat-native";
+import { Icon, type IconName, type SourceState, type Tone, type UsageView } from "meerkat-native";
+import { cacheDetail, cacheHit, telemetry } from "../i18n/auth";
 import { failure, parts } from "../i18n/common";
 import { clock } from "../i18n/time";
 
@@ -186,6 +187,20 @@ export function SourceBar(props: { state: SourceState; rows?: number; onRetry: (
           <Button class="rounded-(--radius-control) px-2 py-0.5 hover:bg-accent" onPress={props.onRetry}>
             <Text class="text-(length:--text-small) font-medium text-foreground">{parts.retry()}</Text>
           </Button>
+        </View>
+      )}
+    </If>
+  );
+}
+
+export function CacheHit(props: { usage: UsageView | null; testID?: string }) {
+  return (
+    <If when={props.usage} else={<Text class="text-(length:--text-small) tabular-nums text-ink-3">—</Text>}>
+      {(usage) => (
+        <View testID={props.testID} accessibilityLabel={`${telemetry.cacheHit()} ${cacheHit(usage())}`}
+          tooltip={<Text class="text-(length:--text-small) tabular-nums">{cacheDetail(usage())}</Text>}
+          class="rounded-(--radius-chip) bg-secondary px-1.5 py-0.5">
+          <Text class="text-(length:--text-small) font-medium tabular-nums text-foreground">{cacheHit(usage())}</Text>
         </View>
       )}
     </If>

@@ -1,13 +1,14 @@
 import { Scroll, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Icon, type SessionsRow, type SessionsView, type SessionStateId } from "meerkat-native";
+import { telemetry } from "../../i18n/auth";
 import { program, sessionKind, sessionState } from "../../i18n/common";
 import { sessions as t } from "../../i18n/sessions";
 import { clock, took } from "../../i18n/time";
 import { fetchSource, sourceState } from "../../state/console";
 import { openSession, sessionFilter, type OpenSession } from "../../state/nav";
 import { Histogram } from "../Histogram";
-import { Empty, Small, SourceBar } from "../ui";
+import { CacheHit, Empty, Small, SourceBar } from "../ui";
 
 export function Toggle(props: { id: string; label: string; active: boolean; press: () => void }) {
   return <Button testID={props.id} selected={props.active} accessibilityLabel={props.label} onPress={props.press}
@@ -49,6 +50,7 @@ function Row(props: { row: SessionsRow }) {
       <If when={r().error}>{e => <Text class="line-clamp-1 text-(length:--text-small) text-fail-text">{e()}</Text>}</If></View>
     <Small class="w-24 line-clamp-1">{r().model.split("/").pop() ?? ""}</Small>
     <Small class="w-14 text-right tabular-nums">{r().durationMs === null ? "" : took(r().durationMs!)}</Small>
+    <View class="w-16 items-end"><CacheHit testID={`cache-hit-${r().program}-${r().id}`} usage={r().usage} /></View>
   </Button>;
 }
 
@@ -67,7 +69,7 @@ export function SessionTable(props: { view: SessionsView; query: string; search:
   </View><View class="border-y border-border px-3 py-2"><Histogram data={props.view.histogram} height={44} /></View>
     <SourceBar state={sourceState("councilSessions")} rows={0} onRetry={() => void fetchSource("councilSessions")} />
     <SourceBar state={sourceState("guardiansSessions")} rows={0} onRetry={() => void fetchSource("guardiansSessions")} />
-    <View class="min-h-(--row) flex-row items-center gap-2 bg-secondary px-3"><View class="w-4" /><Small class="w-16">{t.started()}</Small><Small class="flex-1">{t.session()}</Small><Small class="w-24">{t.model()}</Small><Small class="w-14 text-right">{t.duration()}</Small></View>
+    <View class="min-h-(--row) flex-row items-center gap-2 bg-secondary px-3"><View class="w-4" /><Small class="w-16">{t.started()}</Small><Small class="flex-1">{t.session()}</Small><Small class="w-24">{t.model()}</Small><Small class="w-14 text-right">{t.duration()}</Small><Small class="w-16 text-right">{telemetry.cacheHit()}</Small></View>
     <Scroll class="flex-1"><If when={!props.view.rows.length}><Empty>{t.empty()}</Empty></If>
       <Each of={props.view.rows} key={r => `${r.program}:${r.id}`}>{r => <Row row={r()} />}</Each>
     </Scroll></View>;
