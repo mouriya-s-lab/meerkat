@@ -1,0 +1,53 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Architect",
+  "rights": [
+    "draft",
+    "vote"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code",
+      "Org/Tools"
+    ],
+    "design": [
+      "Org/Design"
+    ],
+    "omp": [
+      "Org/Omp"
+    ]
+  },
+  "proxy": {
+    "seat": "Architect",
+    "default": "opus",
+    "others": [
+      "sonnet",
+      "haiku"
+    ],
+    "content": [
+      "code",
+      "design",
+      "omp"
+    ],
+    "note": "reads code, design and omp"
+  },
+  "humanIssues": [
+    {
+      "ref": "Org/Agenda#3",
+      "decided": true
+    },
+    {
+      "ref": "Org/Agenda#4",
+      "decided": false
+    }
+  ],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "intent",
+    "design",
+    "code"
+  ],
+  "disputed": []
+}

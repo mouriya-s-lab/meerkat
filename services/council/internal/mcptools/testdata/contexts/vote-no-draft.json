@@ -1,0 +1,47 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Guardian",
+  "rights": [
+    "vote",
+    "veto"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [
+      "Org/Design"
+    ],
+    "omp": []
+  },
+  "proxy": {
+    "seat": "Guardian",
+    "default": "opus",
+    "others": [
+      "sonnet"
+    ],
+    "content": [
+      "code"
+    ],
+    "note": ""
+  },
+  "humanIssues": [
+    {
+      "ref": "Org/Agenda#3",
+      "decided": true
+    },
+    {
+      "ref": "Org/Agenda#4",
+      "decided": false
+    }
+  ],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "intent",
+    "design",
+    "code"
+  ],
+  "disputed": []
+}

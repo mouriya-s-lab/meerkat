@@ -1,0 +1,32 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Judge",
+  "rights": [
+    "arbitrate"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [],
+    "omp": []
+  },
+  "proxy": {
+    "seat": "Judge",
+    "default": "opus",
+    "others": [],
+    "content": [
+      "code"
+    ],
+    "note": ""
+  },
+  "humanIssues": [],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "intent",
+    "design"
+  ],
+  "disputed": []
+}

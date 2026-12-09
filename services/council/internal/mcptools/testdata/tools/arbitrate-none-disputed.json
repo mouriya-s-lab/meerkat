@@ -1,0 +1,79 @@
+[
+  {
+    "name": "meerkat_read_issue",
+    "description": "Read an issue of the agenda repository Org/Agenda: title, body and every comment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "Issue reference Org/Agenda#<number>"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_proxy_read",
+    "description": "Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. Repositories you may have read: Org/Code. Models: opus (default opus).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Repository owner/name, one of: Org/Code"
+        },
+        "question": {
+          "type": "string",
+          "description": "What to find out in that repository"
+        },
+        "model": {
+          "description": "Proxy model; default opus",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "question"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_ruling",
+    "description": "Rule the category of every disputed row (); a successful call ends your task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "row": {
+                "type": "string",
+                "description": "Disputed row id: "
+              },
+              "category": {
+                "type": "string",
+                "description": "One of: intent, design"
+              }
+            },
+            "required": [
+              "row",
+              "category"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

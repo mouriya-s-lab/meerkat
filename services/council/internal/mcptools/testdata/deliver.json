@@ -1,0 +1,28 @@
+{
+  "emptyDeliverFields": [
+    {"name":"all fields filled","repo":"Org/Code","title":"t","body":"b","expect":[]},
+    {"name":"blank repo","repo":"","title":"t","body":"b","expect":["repo"]},
+    {"name":"whitespace-only title","repo":"Org/Code","title":" \t\n ","body":"b","expect":["title"]},
+    {"name":"empty body","repo":"Org/Code","title":"t","body":"","expect":["body"]},
+    {"name":"repo and body","repo":" ","title":"t","body":"","expect":["repo","body"]},
+    {"name":"all three","repo":"","title":"","body":"","expect":["repo","title","body"]}
+  ],
+  "checkDeliver": [
+    {"name":"an absent deliver is no delivery","repos":["Org/Code","Org/Tools"],"id":"D7-01","expect":{"ok":true}},
+    {"name":"a null deliver is no delivery","repos":["Org/Code","Org/Tools"],"id":"D7-01","deliver":null,"expect":{"ok":true}},
+    {"name":"a deliver to a code repository","repos":["Org/Code","Org/Tools"],"id":"D7-01","deliver":{"repo":"Org/Code","title":"Implement the change","body":"Details"},"expect":{"ok":true}},
+    {"name":"the repo is matched ignoring case and surrounding space","repos":["Org/Code","Org/Tools"],"id":"D7-01","deliver":{"repo":" ORG/tools ","title":"Implement the change","body":"Details"},"expect":{"ok":true}},
+    {"name":"a blank repo","repos":["Org/Code","Org/Tools"],"id":"D7-01","deliver":{"repo":"","title":"Implement the change","body":"Details"},"expect":{"error":"rows (D7-01): deliver.repo is empty"}},
+    {"name":"a blank title and body","repos":["Org/Code","Org/Tools"],"id":"D7-02","deliver":{"repo":"Org/Code","title":" ","body":""},"expect":{"error":"rows (D7-02): deliver.title, deliver.body is empty"}},
+    {"name":"all three blank","repos":["Org/Code","Org/Tools"],"id":"D7-01","deliver":{"repo":"","title":"","body":""},"expect":{"error":"rows (D7-01): deliver.repo, deliver.title, deliver.body is empty"}},
+    {"name":"blank fields are reported before the repository check","repos":[],"id":"D7-01","deliver":{"repo":"","title":"Implement the change","body":"Details"},"expect":{"error":"rows (D7-01): deliver.repo is empty"}},
+    {"name":"a repository that is not a code repository","repos":["Org/Code","Org/Tools"],"id":"D7-01","deliver":{"repo":"Org/Design","title":"Implement the change","body":"Details"},"expect":{"error":"rows (D7-01): deliver.repo Org/Design is not a code repository: [Org/Code, Org/Tools]"}},
+    {"name":"no code repositories","repos":[],"id":"D7-01","deliver":{"repo":"Org/Code","title":"Implement the change","body":"Details"},"expect":{"error":"rows (D7-01): deliver.repo Org/Code is not a code repository: []"}}
+  ],
+  "isCodeRepo": [
+    {"name":"exact match","repos":["Org/Code","Org/Tools"],"repo":"Org/Tools","expect":true},
+    {"name":"case and space insensitive","repos":["Org/Code","Org/Tools"],"repo":"  org/CODE ","expect":true},
+    {"name":"other repository","repos":["Org/Code","Org/Tools"],"repo":"Org/Design","expect":false},
+    {"name":"no code repositories","repos":[],"repo":"Org/Code","expect":false}
+  ]
+}

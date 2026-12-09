@@ -1,0 +1,21 @@
+{
+  "ref": "Acme/Board#12",
+  "seat": "Planner",
+  "rights": [
+    "draft"
+  ],
+  "agendaRepo": "Acme/Board",
+  "repos": {
+    "code": [],
+    "design": [],
+    "omp": []
+  },
+  "proxy": null,
+  "humanIssues": [],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "intent"
+  ],
+  "disputed": []
+}

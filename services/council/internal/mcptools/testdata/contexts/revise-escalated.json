@@ -1,0 +1,64 @@
+{
+  "ref": "Org/Agenda#9",
+  "seat": "Architect",
+  "rights": [
+    "draft"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [
+      "Org/Design"
+    ],
+    "omp": []
+  },
+  "proxy": {
+    "seat": "Architect",
+    "default": "opus",
+    "others": null,
+    "content": [
+      "code"
+    ],
+    "note": ""
+  },
+  "humanIssues": [],
+  "draft": {
+    "version": 2,
+    "rows": [
+      {
+        "id": "D9-01",
+        "what": "Change D9-01",
+        "where": "pkg/d9/01.go",
+        "how": "Implement D9-01",
+        "tradeoff": "Cost of D9-01",
+        "category": "intent",
+        "missingDesign": false,
+        "deliver": null
+      },
+      {
+        "id": "D9-02",
+        "what": "Change D9-02",
+        "where": "pkg/d9/02.go",
+        "how": "Implement D9-02",
+        "tradeoff": "Cost of D9-02",
+        "category": "intent",
+        "missingDesign": false,
+        "deliver": null
+      }
+    ],
+    "supersedes": [],
+    "settle": null,
+    "withdrawn": null
+  },
+  "escalation": {
+    "issue": "Org/Code#42",
+    "ask": 2001
+  },
+  "categories": [
+    "intent",
+    "design"
+  ],
+  "disputed": []
+}

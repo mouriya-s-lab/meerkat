@@ -1,0 +1,170 @@
+[
+  {
+    "name": "meerkat_read_issue",
+    "description": "Read an issue of the agenda repository Org/Agenda: title, body and every comment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "Issue reference Org/Agenda#<number>"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_proxy_read",
+    "description": "Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. Repositories you may have read: Org/Code. Models: opus (default opus).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Repository owner/name, one of: Org/Code"
+        },
+        "question": {
+          "type": "string",
+          "description": "What to find out in that repository"
+        },
+        "model": {
+          "description": "Proxy model; default opus",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "question"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "meerkat_draft",
+    "description": "Submit this panel's decision table; a successful call ends your task. The program assigns the version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Row id <agenda>-<two-digit sequence>, e.g. D3-01"
+              },
+              "what": {
+                "type": "string"
+              },
+              "where": {
+                "type": "string"
+              },
+              "how": {
+                "type": "string"
+              },
+              "tradeoff": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "description": "One of: intent, design"
+              },
+              "missingDesign": {
+                "type": "boolean"
+              },
+              "deliver": {
+                "description": "Implementation issue to create in one of Org/Code; omit this field (do not pass a key at all) when the row has no implementation issue",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "repo": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "repo",
+                      "title",
+                      "body"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "what",
+              "where",
+              "how",
+              "tradeoff",
+              "category",
+              "missingDesign"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "supersedes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Old agenda issue refs a human issue changes; [] for agenda issues"
+        },
+        "settle": {
+          "description": "How the escalated ask is settled; null when the issue was not raised from an ask",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "reply",
+                    "replace"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "withdrawn": {
+          "description": "Reason the agenda is withdrawn, or null",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "rows",
+        "supersedes"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
