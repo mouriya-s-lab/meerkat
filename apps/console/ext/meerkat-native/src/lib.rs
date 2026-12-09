@@ -23,5 +23,6 @@ fn native(registry: &mut Registry) {
     registry
         .register::<icon::Icon>()
         .module::<env::Env>()
+        .module::<views::shell::Shell>()
         .class::<console::Console>();
 }

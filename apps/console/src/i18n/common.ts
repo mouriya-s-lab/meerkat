@@ -49,6 +49,47 @@ export const shell = {
   llm429: () => "LLM 429",
 };
 
+export const palette = {
+  hint: () => say("输入议程号、标题、会话 id 或命令", "Type an agenda number, a title, a session id or a command"),
+  groupIssues: () => say("议题", "Issues"),
+  groupSessions: () => say("会话", "Sessions"),
+  groupCommands: () => say("命令", "Commands"),
+  goTo: (page: Page) => say(`前往${pageTitle(page)}`, `Go to ${pageTitle(page)}`),
+  refreshNow: () => say("立即刷新", "Refresh now"),
+  showList: () => say("显示议题列表", "Show the issue list"),
+  showGraph: () => say("显示依赖图", "Show the dependency graph"),
+  rewarm: (base: string) => say(`重新预热 ${base}`, `Rewarm ${base}`),
+  language: (name: string) => say(`界面语言：${name}`, `Interface language: ${name}`),
+  noResults: () => say("没有匹配的结果", "No matching results"),
+  hintMove: () => say("选择", "select"),
+  hintOpen: () => say("打开", "open"),
+};
+
+export const menu = {
+  settings: () => say("设置…", "Settings…"),
+  go: () => say("前往", "Go"),
+  view: () => say("显示", "View"),
+  commandPalette: () => say("命令面板…", "Command Palette…"),
+  refresh: () => say("刷新", "Refresh"),
+  window: () => say("窗口", "Window"),
+  edit: () => say("编辑", "Edit"),
+  about: () => say("关于 Meerkat", "About Meerkat"),
+  hide: () => say("隐藏 Meerkat", "Hide Meerkat"),
+  hideOthers: () => say("隐藏其他", "Hide Others"),
+  showAll: () => say("全部显示", "Show All"),
+  quit: () => say("退出 Meerkat", "Quit Meerkat"),
+  undo: () => say("撤销", "Undo"),
+  redo: () => say("重做", "Redo"),
+  cut: () => say("剪切", "Cut"),
+  copy: () => say("拷贝", "Copy"),
+  paste: () => say("粘贴", "Paste"),
+  selectAll: () => say("全选", "Select All"),
+  minimize: () => say("最小化", "Minimize"),
+  zoom: () => say("缩放", "Zoom"),
+  close: () => say("关闭窗口", "Close Window"),
+  fullScreen: () => say("进入全屏幕", "Enter Full Screen"),
+};
+
 export function apiName(api: "rest" | "graphQl"): string {
   return api === "rest" ? "REST" : "GraphQL";
 }
