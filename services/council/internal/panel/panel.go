@@ -78,10 +78,17 @@ type Runner struct {
 	tally    Tally
 
 	checkoutMu sync.Mutex
+	cloneBase  string
 }
 
 func New(cfg *config.Config, gh GitHub, project github.Project, reg *sessions.Registry, t Tally) *Runner {
-	return &Runner{cfg: cfg, gh: gh, project: project, sessions: reg, tally: t}
+	return &Runner{cfg: cfg, gh: gh, project: project, sessions: reg, tally: t, cloneBase: "https://github.com/"}
+}
+
+var detachedWriteTimeout = 5 * time.Minute
+
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), detachedWriteTimeout)
 }
 
 // StepKind is the next thing a panel does.
@@ -157,6 +164,9 @@ func (r *Runner) Run(ctx context.Context, j Job) {
 	}
 	p := &run{Runner: r, job: j, repo: repo, number: n}
 	round, open, err := p.run(ctx)
+	if p.cwd != "" {
+		defer r.removeWorktree(n)
+	}
 	if err == nil {
 		return
 	}
@@ -177,13 +187,31 @@ func (r *Runner) Run(ctx context.Context, j Job) {
 		text = fmt.Sprintf("小组因人类议题被中止（第 %d 轮）；被中止的会话列在标记里，定案后按配置恢复。", round)
 	case markers.PanelFailed:
 		slog.Error("panel failed", "issue", j.Ref, "err", err, "running", open)
+		if p.decisionPosted(ctx) {
+			slog.Info("panel failure not posted: the issue already carries its meerkat:decision; a full rebuild finishes the publish", "issue", j.Ref)
+			return
+		}
 		text = fmt.Sprintf("小组失败（第 %d 轮）：\n\n```text\n%s\n```", round, *end.Error)
 	case markers.PanelStarted, markers.PanelResumed, markers.PanelBlocked:
 		panic(fmt.Sprintf("panel end marker %q", end.Event))
 	}
-	if err := p.postPanel(context.WithoutCancel(ctx), end, text); err != nil {
+	wctx, cancel := detached(ctx)
+	defer cancel()
+	if err := p.postPanel(wctx, end, text); err != nil {
 		slog.Error("panel: post failed", "issue", j.Ref, "event", end.Event, "err", err)
 	}
+}
+
+func (p *run) decisionPosted(ctx context.Context) bool {
+	rctx, cancel := detached(ctx)
+	defer cancel()
+	is, err := p.read(rctx)
+	if err != nil {
+		slog.Warn("panel: re-reading the issue for a decision failed", "issue", p.job.Ref, "err", err)
+		return false
+	}
+	_, ok := markers.LastDecision(is.markers)
+	return ok
 }
 
 // endMarker is the meerkat:panel a run that ended with err posts, given ctx's cancel cause: interrupted
@@ -209,6 +237,7 @@ type run struct {
 	job    Job
 	repo   string
 	number int
+	cwd    string
 }
 
 // issue is the issue as read before a step.
@@ -245,14 +274,15 @@ func (p *run) run(ctx context.Context) (int, []markers.PanelSession, error) {
 		}
 		// An issue whose sessions are all over and whose panel did not stop waits only for its
 		// tally; it is not resumed, or every rebuild would announce it again.
-		if st.Kind != StepDone || ok && last.Event != markers.PanelStarted && last.Event != markers.PanelResumed {
+		_, decided := markers.LastDecision(is.markers)
+		if !decided && (st.Kind != StepDone || ok && last.Event != markers.PanelStarted && last.Event != markers.PanelResumed) {
 			resumed := markers.Panel{Event: markers.PanelResumed, Round: st.Round, Sessions: []markers.PanelSession{}}
 			if err := p.postPanel(ctx, resumed, fmt.Sprintf("小组恢复审议（第 %d 轮）。", st.Round)); err != nil {
 				return st.Round, nil, err
 			}
 		}
 	}
-	if err := p.syncCheckout(ctx); err != nil {
+	if p.cwd, err = p.syncCheckout(ctx, p.number); err != nil {
 		return st.Round, nil, err
 	}
 	for {
@@ -333,7 +363,7 @@ func (p *run) publish(ctx context.Context, st Step, rows []markers.DecisionRow, 
 	if ctx.Err() != nil && (!posted || !errors.Is(context.Cause(ctx), ErrInterrupted)) {
 		return context.Cause(ctx)
 	}
-	pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	pctx, cancel := detached(ctx)
 	stop := context.AfterFunc(ctx, func() {
 		if !errors.Is(context.Cause(ctx), ErrInterrupted) {
 			cancel()
@@ -371,7 +401,9 @@ func (p *run) arbitrate(ctx context.Context, st Step, is issue, disputes []tally
 		return nil, fmt.Errorf("%s of session %s: %w", res.ToolName, res.SessionID, err)
 	}
 	// The result is recorded even when an interrupt arrives meanwhile: the session is over.
-	return nil, p.tally.RecordRuling(context.WithoutCancel(ctx), p.job.Ref, seat.ID, st.Version, a.Rows)
+	wctx, cancel := detached(ctx)
+	defer cancel()
+	return nil, p.tally.RecordRuling(wctx, p.job.Ref, seat.ID, st.Version, a.Rows)
 }
 
 // rulingCovers checks that rows rule each disputed row exactly once with one of categories (the
@@ -467,7 +499,9 @@ func (p *run) draft(ctx context.Context, st Step, is issue, forks []markers.Pane
 		return nil, fmt.Errorf("draft session %s ended with %s, not %s", res.SessionID, res.ToolName, config.ToolDraft)
 	}
 	// The result is recorded even when an interrupt arrives meanwhile: the session is over.
-	return nil, p.postDraft(context.WithoutCancel(ctx), st, res)
+	wctx, cancel := detached(ctx)
+	defer cancel()
+	return nil, p.postDraft(wctx, st, res)
 }
 
 type draftArgs struct {
@@ -585,7 +619,9 @@ func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.Panel
 				mu.Unlock()
 			})
 			if err == nil {
-				err = p.recordVote(context.WithoutCancel(ctx), st, seat.ID, res)
+				wctx, cancelWrite := detached(ctx)
+				err = p.recordVote(wctx, st, seat.ID, res)
+				cancelWrite()
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -754,7 +790,7 @@ func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.
 		SystemPrompt: seat.Prompt,
 		Tools:        strings.Join(slices.Concat(seat.Tools, kind.PluginTools()), ","),
 		SessionDir:   dir,
-		Cwd:          p.checkoutDir(),
+		Cwd:          p.cwd,
 		ForkFrom:     forkFile,
 		GoalTools:    goal.GoalTools,
 		Opening:      opening,
@@ -820,26 +856,55 @@ func (r *Runner) checkoutDir() string {
 	return filepath.Join(r.cfg.Runtime.CheckoutDir, filepath.FromSlash(r.cfg.Repos.Agenda.Repo))
 }
 
+func (r *Runner) worktreeDir(number int) string {
+	return filepath.Join(r.cfg.Runtime.CheckoutDir, filepath.FromSlash(r.cfg.Repos.Agenda.Repo)+".panels", strconv.Itoa(number))
+}
+
 // syncCheckout clones the agenda repository on first use, then fetches and resets it to the remote's
 // default branch. Git authenticates with the host's credential helper.
-func (r *Runner) syncCheckout(ctx context.Context) error {
+func (r *Runner) syncCheckout(ctx context.Context, number int) (string, error) {
 	r.checkoutMu.Lock()
 	defer r.checkoutMu.Unlock()
 	dir := r.checkoutDir()
 	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-			return err
+			return "", err
 		}
-		if err := git(ctx, "", "clone", "https://github.com/"+r.cfg.Repos.Agenda.Repo+".git", dir); err != nil {
-			return err
+		if err := git(ctx, "", "clone", r.cloneBase+r.cfg.Repos.Agenda.Repo+".git", dir); err != nil {
+			return "", err
 		}
 	} else if err != nil {
-		return err
+		return "", err
 	}
-	if err := git(ctx, dir, "fetch", "origin"); err != nil {
-		return err
+	if err := git(ctx, dir, "fetch", "--prune", "origin"); err != nil {
+		return "", err
 	}
-	return git(ctx, dir, "reset", "--hard", "origin/HEAD")
+	if err := git(ctx, dir, "remote", "set-head", "origin", "--auto"); err != nil {
+		return "", err
+	}
+	wt := r.worktreeDir(number)
+	if _, err := os.Stat(filepath.Join(wt, ".git")); errors.Is(err, os.ErrNotExist) {
+		if err := git(ctx, dir, "worktree", "prune"); err != nil {
+			return "", err
+		}
+		if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+			return "", err
+		}
+		return wt, git(ctx, dir, "worktree", "add", "--force", "--detach", wt, "origin/HEAD")
+	} else if err != nil {
+		return "", err
+	}
+	return wt, git(ctx, wt, "reset", "--hard", "origin/HEAD")
+}
+
+func (r *Runner) removeWorktree(number int) {
+	r.checkoutMu.Lock()
+	defer r.checkoutMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := git(ctx, r.checkoutDir(), "worktree", "remove", "--force", r.worktreeDir(number)); err != nil {
+		slog.Warn("panel: removing the panel's worktree failed", "issue", number, "err", err)
+	}
 }
 
 func git(ctx context.Context, dir string, args ...string) error {

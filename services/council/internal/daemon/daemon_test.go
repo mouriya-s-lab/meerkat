@@ -470,8 +470,6 @@ func TestRebuildReusesUnchangedIssues(t *testing.T) {
 	gh.commentsCalls = map[int]int{}
 	gh.blockedCalls = map[int]int{}
 
-	// case 1: no change since the last copy: comments are not read again; only the open
-	// undecided issue's Blocked by is, since a relation change does not move updatedAt.
 	gh.items[0].Fields["Status"] = "Done" // a Project field write does not move updatedAt
 	if err := d.rebuild(context.Background()); err != nil {
 		t.Fatal(err)

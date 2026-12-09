@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -26,11 +27,19 @@ import (
 type Client struct {
 	rest *api.RESTClient
 	gql  *api.GraphQLClient
+
+	branchesMu sync.Mutex
+	branches   map[string]*sync.Mutex
 }
+
+const (
+	requestTimeout = 60 * time.Second
+	commitAttempts = 3
+)
 
 // New builds REST and GraphQL clients authenticated with token.
 func New(token string) (*Client, error) {
-	opts := api.ClientOptions{AuthToken: token}
+	opts := api.ClientOptions{AuthToken: token, Host: "github.com", Timeout: requestTimeout}
 	rest, err := api.NewRESTClient(opts)
 	if err != nil {
 		return nil, fmt.Errorf("github REST client: %w", err)
@@ -602,6 +611,9 @@ func escapePath(p string) string {
 // CommitFiles writes files (path → content) to branch of repo as one commit on its head through
 // the Git Data API: blobs, a tree on the head's tree, a commit, then a non-forced ref update.
 func (c *Client) CommitFiles(ctx context.Context, repo, branch, message string, files map[string]string) (string, error) {
+	mu := c.branchLock(repo, branch)
+	mu.Lock()
+	defer mu.Unlock()
 	post := func(path string, in, out any) error {
 		b, err := json.Marshal(in)
 		if err != nil {
@@ -611,18 +623,6 @@ func (c *Client) CommitFiles(ctx context.Context, repo, branch, message string, 
 	}
 	type sha struct {
 		SHA string `json:"sha"`
-	}
-	var ref struct {
-		Object sha `json:"object"`
-	}
-	if err := c.rest.DoWithContext(ctx, http.MethodGet, fmt.Sprintf("repos/%s/git/ref/heads/%s", repo, escapePath(branch)), nil, &ref); err != nil {
-		return "", fmt.Errorf("head of %s %s: %w", repo, branch, err)
-	}
-	var head struct {
-		Tree sha `json:"tree"`
-	}
-	if err := c.rest.DoWithContext(ctx, http.MethodGet, fmt.Sprintf("repos/%s/git/commits/%s", repo, ref.Object.SHA), nil, &head); err != nil {
-		return "", fmt.Errorf("commit %s of %s: %w", ref.Object.SHA, repo, err)
 	}
 	type entry struct {
 		Path string `json:"path"`
@@ -643,23 +643,57 @@ func (c *Client) CommitFiles(ctx context.Context, repo, branch, message string, 
 		}
 		entries = append(entries, entry{Path: p, Mode: "100644", Type: "blob", SHA: blob.SHA})
 	}
-	var tree sha
-	if err := post("git/trees", map[string]any{"base_tree": head.Tree.SHA, "tree": entries}, &tree); err != nil {
-		return "", fmt.Errorf("tree in %s: %w", repo, err)
+	for attempt := 1; ; attempt++ {
+		var ref struct {
+			Object sha `json:"object"`
+		}
+		if err := c.rest.DoWithContext(ctx, http.MethodGet, fmt.Sprintf("repos/%s/git/ref/heads/%s", repo, escapePath(branch)), nil, &ref); err != nil {
+			return "", fmt.Errorf("head of %s %s: %w", repo, branch, err)
+		}
+		var head struct {
+			Tree sha `json:"tree"`
+		}
+		if err := c.rest.DoWithContext(ctx, http.MethodGet, fmt.Sprintf("repos/%s/git/commits/%s", repo, ref.Object.SHA), nil, &head); err != nil {
+			return "", fmt.Errorf("commit %s of %s: %w", ref.Object.SHA, repo, err)
+		}
+		var tree sha
+		if err := post("git/trees", map[string]any{"base_tree": head.Tree.SHA, "tree": entries}, &tree); err != nil {
+			return "", fmt.Errorf("tree in %s: %w", repo, err)
+		}
+		var commit sha
+		if err := post("git/commits", map[string]any{"message": message, "tree": tree.SHA, "parents": []string{ref.Object.SHA}}, &commit); err != nil {
+			return "", fmt.Errorf("commit in %s: %w", repo, err)
+		}
+		b, err := json.Marshal(map[string]any{"sha": commit.SHA, "force": false})
+		if err != nil {
+			return "", err
+		}
+		var res json.RawMessage
+		err = c.rest.DoWithContext(ctx, http.MethodPatch, fmt.Sprintf("repos/%s/git/refs/heads/%s", repo, escapePath(branch)), bytes.NewReader(b), &res)
+		var httpErr *api.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusUnprocessableEntity && attempt < commitAttempts {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("update %s %s to %s: %w", repo, branch, commit.SHA, err)
+		}
+		return commit.SHA, nil
 	}
-	var commit sha
-	if err := post("git/commits", map[string]any{"message": message, "tree": tree.SHA, "parents": []string{ref.Object.SHA}}, &commit); err != nil {
-		return "", fmt.Errorf("commit in %s: %w", repo, err)
+}
+
+func (c *Client) branchLock(repo, branch string) *sync.Mutex {
+	c.branchesMu.Lock()
+	defer c.branchesMu.Unlock()
+	if c.branches == nil {
+		c.branches = map[string]*sync.Mutex{}
 	}
-	b, err := json.Marshal(map[string]any{"sha": commit.SHA, "force": false})
-	if err != nil {
-		return "", err
+	key := strings.ToLower(repo) + "\x00" + branch
+	mu, ok := c.branches[key]
+	if !ok {
+		mu = &sync.Mutex{}
+		c.branches[key] = mu
 	}
-	var res json.RawMessage
-	if err := c.rest.DoWithContext(ctx, http.MethodPatch, fmt.Sprintf("repos/%s/git/refs/heads/%s", repo, escapePath(branch)), bytes.NewReader(b), &res); err != nil {
-		return "", fmt.Errorf("update %s %s to %s: %w", repo, branch, commit.SHA, err)
-	}
-	return commit.SHA, nil
+	return mu
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
