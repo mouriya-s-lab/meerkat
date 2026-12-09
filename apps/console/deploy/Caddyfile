@@ -35,8 +35,8 @@
 (operatorToken) {
 	route {
 		request_header -Authorization
-		@operatorToken expression `"{$MEERKAT_AUTH_TOKEN}" != ""`
-		request_header @operatorToken Authorization "Bearer {$MEERKAT_AUTH_TOKEN}"
+		@operatorToken expression `{env.MEERKAT_AUTH_TOKEN} != ""`
+		request_header @operatorToken Authorization "Bearer {env.MEERKAT_AUTH_TOKEN}"
 	}
 }
 
