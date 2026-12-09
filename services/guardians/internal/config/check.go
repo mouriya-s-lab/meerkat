@@ -9,13 +9,13 @@ import (
 // Check validates a candidate configuration: files maps each file's path under the configuration root
 // to its content. It returns the violations Load would report for the same content, so none means the
 // candidate loads. Nothing is written and no candidate file is read from disk; a file the candidate does
-// not name does not exist. Host files the configuration names (see reference) are stat'ed under root.
+// not name does not exist.
 func Check(root string, files map[string]string) []Violation {
 	src := make(mapFS, len(files))
 	for p, content := range files {
 		src[p] = []byte(content)
 	}
-	_, vs := load(src, root)
+	_, vs := load(src, root, false)
 	return vs
 }
 

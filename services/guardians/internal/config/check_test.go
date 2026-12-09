@@ -158,6 +158,41 @@ func TestCheckReportsViolations(t *testing.T) {
 	}
 }
 
+func TestCheckDoesNotProbeHostFiles(t *testing.T) {
+	root := exampleRoot(t, nil)
+	verdict := func(extension string) []Violation {
+		files := candidate(t, root)
+		lines := strings.Split(files["guardians/runtime.yaml"], "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(strings.TrimSpace(l), "extension:") {
+				lines[i] = "  extension: " + extension
+			}
+		}
+		files["guardians/runtime.yaml"] = strings.Join(lines, "\n")
+		return Check(root, files)
+	}
+	existing, missing := verdict("/etc/hosts"), verdict(filepath.Join(t.TempDir(), "absent", "secret.key"))
+	if !slices.Equal(existing, missing) {
+		t.Fatalf("an existing and a missing host file check differently: %v vs %v", existing, missing)
+	}
+}
+
+func TestPromptsMustStayInsideTheRoot(t *testing.T) {
+	const escaping = "prompt: ../../../../../../../../etc/hosts"
+	want := Violation{File: "guardians/guardians.yaml", Key: "guardians[0].prompt", Message: `"../../../../../../../../etc/hosts" is outside the configuration root`}
+	root := exampleRoot(t, map[string][2]string{"guardians/guardians.yaml": {"prompt: omp/prompts/product-opus.md", escaping}})
+	if vs := Check(root, candidate(t, root)); !slices.Equal(vs, []Violation{want}) {
+		t.Fatalf("Check violations = %+v, want [%+v]", vs, want)
+	}
+	if _, err := Load(root); err == nil || err.Error() != want.Error() {
+		t.Fatalf("Load = %v, want %v", err, want)
+	}
+	abs := exampleRoot(t, map[string][2]string{"guardians/guardians.yaml": {"prompt: omp/prompts/product-opus.md", "prompt: /etc/hosts"}})
+	if vs := Check(abs, candidate(t, abs)); len(vs) != 1 || vs[0].Key != "guardians[0].prompt" {
+		t.Fatalf("an absolute prompt outside the root: violations = %+v", vs)
+	}
+}
+
 // TestCheckMatchesLoad pins that a candidate reports the same violations, in the same words, as the
 // startup load of the same bytes.
 func TestCheckMatchesLoad(t *testing.T) {

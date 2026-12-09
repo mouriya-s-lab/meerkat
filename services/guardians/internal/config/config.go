@@ -44,8 +44,7 @@ type Config struct {
 
 // Manifest says what a load read: every file under the configuration root with the git blob sha of its
 // content (the id GitHub's contents API reports), sorted by path, and when the load ran. Host files the
-// configuration names (omp.extension, a prompt outside the root) are checked on the host and are not
-// listed.
+// configuration names (omp.extension) are not listed.
 type Manifest struct {
 	LoadedAt time.Time `json:"loadedAt"`
 	Files    []FileSHA `json:"files"`
@@ -247,11 +246,29 @@ type CodeRepo struct {
 // CodeRepo returns the code[] entry of repo.
 func (r Repos) CodeRepo(repo string) (CodeRepo, bool) {
 	for _, c := range r.Code {
-		if c.Repo == repo {
+		if sameRepo(c.Repo, repo) {
 			return c, true
 		}
 	}
 	return CodeRepo{}, false
+}
+
+func sameRepo(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+func (r Repos) Canonical(repo string) (string, bool) {
+	if c, ok := r.CodeRepo(repo); ok {
+		return c.Repo, true
+	}
+	for _, list := range [][]string{r.Design, r.OMP} {
+		for _, name := range list {
+			if sameRepo(name, repo) {
+				return name, true
+			}
+		}
+	}
+	return "", false
 }
 
 // ProjectConfig is shared/project.yaml: the Project field and option names. The json
@@ -298,17 +315,8 @@ type ProposerOptions struct {
 
 // Readable reports whether repo is listed in code, design or omp.
 func (r Repos) Readable(repo string) bool {
-	if _, ok := r.CodeRepo(repo); ok {
-		return true
-	}
-	for _, list := range [][]string{r.Design, r.OMP} {
-		for _, name := range list {
-			if name == repo {
-				return true
-			}
-		}
-	}
-	return false
+	_, ok := r.Canonical(repo)
+	return ok
 }
 
 // Guardian returns the guardian with id.
@@ -334,7 +342,7 @@ func (c *Config) Base(id string) (Base, bool) {
 // Route returns the route for repo.
 func (c *Config) Route(repo string) (Route, bool) {
 	for _, r := range c.Routes {
-		if r.Repo == repo {
+		if sameRepo(r.Repo, repo) {
 			return r, true
 		}
 	}
@@ -370,7 +378,11 @@ var (
 // Load reads and validates the configuration under root on disk. The violations are returned joined;
 // each one's text is the startup error line.
 func Load(root string) (*Config, error) {
-	cfg, vs := load(os.DirFS(root), root)
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	cfg, vs := load(os.DirFS(abs), abs, true)
 	if len(vs) > 0 {
 		return nil, joinViolations(vs)
 	}
@@ -388,7 +400,7 @@ func joinViolations(vs []Violation) error {
 // load reads and validates the configuration in fsys, whose directory on the host is root. It returns the
 // configuration as far as it was built together with every violation found; a file that cannot be read or
 // decoded stops the load there.
-func load(fsys fs.FS, root string) (*Config, []Violation) {
+func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 	loadedAt := time.Now().UTC()
 	guardiansDir := filepath.Join(root, "guardians")
 	var (
@@ -400,7 +412,7 @@ func load(fsys fs.FS, root string) (*Config, []Violation) {
 		rep Repos
 		prj ProjectConfig
 	)
-	v := &validator{fsys: fsys, root: root, files: map[string]*ast.File{}, shas: map[string]string{}}
+	v := &validator{fsys: fsys, root: root, probeHost: probeHost, files: map[string]*ast.File{}, shas: map[string]string{}}
 	for _, f := range []struct {
 		rel string
 		dst any
@@ -515,10 +527,14 @@ func load(fsys fs.FS, root string) (*Config, []Violation) {
 			}
 			guardianIDs[g.ID] = true
 			f.str(p+".description", g.Description)
-			f.str(p+".prompt", g.Prompt)
-			g.Prompt = resolve(g.Prompt)
-			if g.Prompt != "" {
-				f.reference(p+".prompt", g.Prompt)
+			if f.str(p+".prompt", g.Prompt) {
+				prompt := g.Prompt
+				g.Prompt = resolve(g.Prompt)
+				if _, inside := rootRel(root, g.Prompt); inside {
+					f.reference(p+".prompt", g.Prompt)
+				} else {
+					f.errorf(p+".prompt", "%q is outside the configuration root", prompt)
+				}
 			}
 			f.nonEmpty(p+".tools", len(g.Tools))
 			for j, t := range g.Tools {
@@ -545,6 +561,9 @@ func load(fsys fs.FS, root string) (*Config, []Violation) {
 			}
 			if f.repo(p+".repo", b.Repo) && !rep.Readable(b.Repo) {
 				f.errorf(p+".repo", "%s is not listed in shared/repos.yaml code, design or omp", b.Repo)
+			}
+			if canonical, ok := rep.Canonical(b.Repo); ok {
+				b.Repo = canonical
 			}
 			f.str(p+".branch", b.Branch)
 			f.nonEmpty(p+".models", len(b.Models))
@@ -574,6 +593,10 @@ func load(fsys fs.FS, root string) (*Config, []Violation) {
 		routed := map[string]bool{}
 		for i, r := range cfg.Routes {
 			p := fmt.Sprintf("routes[%d]", i)
+			if canonical, ok := rep.Canonical(r.Repo); ok {
+				r.Repo = canonical
+				cfg.Routes[i].Repo = canonical
+			}
 			if f.repo(p+".repo", r.Repo) {
 				if routed[r.Repo] {
 					f.errorf(p+".repo", "repo %s is routed more than once", r.Repo)
@@ -610,11 +633,12 @@ func load(fsys fs.FS, root string) (*Config, []Violation) {
 // validator collects every violation. files holds each decoded file's syntax tree, so a check can tell an
 // absent key from a present one with a zero value. shas holds the git blob sha of every file read under root.
 type validator struct {
-	fsys  fs.FS
-	root  string
-	errs  []Violation
-	files map[string]*ast.File
-	shas  map[string]string
+	fsys      fs.FS
+	root      string
+	probeHost bool
+	errs      []Violation
+	files     map[string]*ast.File
+	shas      map[string]string
 }
 
 type fileValidator struct {
@@ -689,12 +713,15 @@ func (f fileValidator) url(path, s string) {
 
 // reference checks that the file a key names can be read. abs is the reference resolved as at runtime. A
 // file inside the root is read through the source and recorded in the manifest; any other file is a host
-// file and is only stat'ed.
+// file.
 func (f fileValidator) reference(path, abs string) {
 	if rel, ok := rootRel(f.v.root, abs); ok {
 		if _, err := f.v.read(rel); err != nil {
 			f.errorf(path, "%s", fsMessage(err))
 		}
+		return
+	}
+	if !f.v.probeHost {
 		return
 	}
 	if _, err := os.Stat(abs); err != nil {

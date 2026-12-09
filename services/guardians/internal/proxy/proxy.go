@@ -81,10 +81,10 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 	if !ok {
 		return Result{}, reject(NoGuardian, "routing.yaml has no guardian for %s", req.Repo)
 	}
-	baseID := config.BaseID(route.Guardian, req.Repo, req.Model)
+	baseID := config.BaseID(route.Guardian, route.Repo, req.Model)
 	base, ok := r.cfg.Base(baseID)
 	if !ok {
-		return Result{}, reject(BaseNotReady, "guardian %s has no base for %s with model %s", route.Guardian, req.Repo, req.Model)
+		return Result{}, reject(BaseNotReady, "guardian %s has no base for %s with model %s", route.Guardian, route.Repo, req.Model)
 	}
 	source, err := r.bases.ForkSource(baseID)
 	if err != nil {
@@ -94,7 +94,7 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 		return Result{}, reject(BaseNotReady, "base %s is not ready", baseID)
 	}
 	g, _ := r.cfg.Guardian(base.Guardian)
-	opening, cont, err := r.cfg.Goals.Proxy.Render(config.ProxyVars{Seat: req.Seat, Agenda: req.Agenda, Repo: req.Repo, Question: req.Question})
+	opening, cont, err := r.cfg.Goals.Proxy.Render(config.ProxyVars{Seat: req.Seat, Agenda: req.Agenda, Repo: route.Repo, Question: req.Question})
 	if err != nil {
 		return Result{}, err
 	}
