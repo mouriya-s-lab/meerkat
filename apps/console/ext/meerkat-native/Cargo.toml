@@ -1,0 +1,26 @@
+[package]
+name = "meerkat-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Meerkat console's Rust: config, GitHub and program readers, issue analysis, decision logs and the config repository, exported to TSX as an nshm."
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.9.0"
+nsh-base = { version = "0.9.0", default-features = false }
+base64 = "0.23.1"
+futures-util = "0.3.34"
+jiff = "1.1.1"
+log = "0.4.35"
+serde_json = "1.0.157"
+serde_path_to_error = "0.1.20"
+serde_yaml_ng = "0.10.0"
+sha1 = "0.11.0"
+ts-rs = "12.0.1"
+serde = { version = "1.0.230", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+jiff = { version = "1.1.1", features = ["js"] }
+web-sys = { version = "0.3.107", features = ["Location", "Window"] }
