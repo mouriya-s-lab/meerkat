@@ -37,6 +37,8 @@ type fakeGitHub struct {
 	// call counts of the REST reads a rebuild may reuse its way past.
 	commentsCalls map[int]int
 	blockedCalls  map[int]int
+	readErr       map[int]error
+	setTextErr    error
 }
 
 func (f *fakeGitHub) ProjectItems(context.Context, string) ([]github.Item, error) {
@@ -44,6 +46,9 @@ func (f *fakeGitHub) ProjectItems(context.Context, string) ([]github.Item, error
 }
 
 func (f *fakeGitHub) IssueItem(_ context.Context, repo string, n int, _ string) (github.Item, bool, error) {
+	if err := f.readErr[n]; err != nil {
+		return github.Item{}, false, err
+	}
 	for _, it := range f.items {
 		if it.Repo == repo && it.Number == n {
 			return it, true, nil
@@ -72,6 +77,9 @@ func (f *fakeGitHub) BlockedBy(_ context.Context, _ string, n int) ([]github.Iss
 }
 
 func (f *fakeGitHub) SetText(_ context.Context, _, item, field, text string) error {
+	if f.setTextErr != nil {
+		return f.setTextErr
+	}
 	f.writes = append(f.writes, write{item, field, text})
 	return nil
 }
