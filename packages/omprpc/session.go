@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 )
 
 // SessionSpec is one headless omp session held until one of its goal tools succeeds.
@@ -24,15 +26,10 @@ type SessionSpec struct {
 }
 
 // SessionResult is a session whose goal tool succeeded; Args are that call's arguments.
-type SessionResult struct {
-	SessionID, SessionFile, ToolName string
-	Args                             json.RawMessage
-}
+type SessionResult = agentrpc.SessionResult
 
 // SessionFailure is a session that ended without a goal tool succeeding.
-type SessionFailure struct{ Reason string }
-
-func (f *SessionFailure) Error() string { return f.Reason }
+type SessionFailure = agentrpc.SessionFailure
 
 // RunSession starts omp, sends the opening prompt and holds the session until a goal tool
 // succeeds, then closes stdin and waits for exit. It fails when omp exits first, a prompt_result
