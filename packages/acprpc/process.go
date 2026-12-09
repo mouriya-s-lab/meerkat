@@ -28,6 +28,7 @@ func LaunchEnv(base, extra []string) []string {
 	env := slices.Concat(base, []string{
 		"SSH_TTY=meerkat-agy-file-auth",
 		"AGY_ACP_FORCE_FILE_STORAGE=1",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
 		"AGY_CLI_DISABLE_AUTO_UPDATE=1",
 	}, extra)
 	if !slices.ContainsFunc(proxyVars, func(k string) bool { return lookup(env, k) != "" }) {

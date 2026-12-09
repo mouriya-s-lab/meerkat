@@ -124,7 +124,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func (a *agent) checkLaunch(args []string) int {
-	want := map[string]string{"SSH_TTY": "meerkat-agy-file-auth", "AGY_ACP_FORCE_FILE_STORAGE": "1", "AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
+	want := map[string]string{"SSH_TTY": "meerkat-agy-file-auth", "AGY_ACP_FORCE_FILE_STORAGE": "1", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1", "AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
 	for k, v := range want {
 		if os.Getenv(k) != v {
 			fmt.Fprintf(a.errOut, "fakeacp: %s=%q, want %q\n", k, os.Getenv(k), v)
