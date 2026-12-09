@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/github"
-	"github.com/mouriya-s-lab/meerkat-council/internal/panel"
-	"github.com/mouriya-s-lab/meerkat-council/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 )
 
 // stubbornPanels ignores its context: it ends only when release is closed.

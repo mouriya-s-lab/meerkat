@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/api"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/api"
 )
 
 var secret = []byte("s3cret")

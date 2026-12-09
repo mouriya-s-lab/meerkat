@@ -14,7 +14,7 @@ import (
 // copyExample copies config.example into a temp dir and returns its path.
 func copyExample(t *testing.T) string {
 	t.Helper()
-	src := filepath.Join("..", "..", "config.example")
+	src := filepath.Join("..", "..", "..", "..", "config.example")
 	dst := t.TempDir()
 	err := filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if err != nil {

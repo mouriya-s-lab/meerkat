@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/omprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 )
 
 // Meta is the meerkat-meta custom entry the council plugin appends at session start.

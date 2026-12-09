@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/github"
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat-council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
 // GitHub is the part of the GitHub client the tally uses.

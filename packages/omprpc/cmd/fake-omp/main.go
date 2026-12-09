@@ -4,14 +4,14 @@
 // timeouts, failures and successful goal tools without a real multi-seat LLM session.
 //
 // Behaviour comes entirely from the environment (the variables are documented on
-// internal/fakeomp); the arguments it consumes are --session-dir, which is required, and
+// package fakeomp); the arguments it consumes are --session-dir, which is required, and
 // --fork; every other argument is ignored.
 package main
 
 import (
 	"os"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/fakeomp"
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 )
 
 func main() {

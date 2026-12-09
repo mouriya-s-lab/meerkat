@@ -17,14 +17,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/api"
-	"github.com/mouriya-s-lab/meerkat-council/internal/app"
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/daemon"
-	"github.com/mouriya-s-lab/meerkat-council/internal/github"
-	"github.com/mouriya-s-lab/meerkat-council/internal/panel"
-	"github.com/mouriya-s-lab/meerkat-council/internal/sessions"
-	"github.com/mouriya-s-lab/meerkat-council/internal/tally"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/api"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/app"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/daemon"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
 )
 
 const usage = "usage: meerkat-council app|daemon --config-root <dir>"

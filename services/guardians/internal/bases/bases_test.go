@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/checkout"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
 
 func TestCompare(t *testing.T) {

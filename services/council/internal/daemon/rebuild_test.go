@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/github"
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat-council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
 const (

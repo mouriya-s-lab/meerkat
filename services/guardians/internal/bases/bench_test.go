@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/checkout"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions/synth"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions/synth"
 )
 
 // BenchmarkForkSource finds the ready base among base directories of two sizes and with lines

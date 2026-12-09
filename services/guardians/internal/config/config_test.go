@@ -11,7 +11,7 @@ import (
 // and applies edits (file -> old/new string replacements).
 func exampleRoot(t *testing.T, edits map[string][2]string) string {
 	t.Helper()
-	src, err := filepath.Abs("../../config.example")
+	src, err := filepath.Abs("../../../../config.example")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 // RunSession with the FAKE_OMP_* environment deciding the plan (acceptance rows 1–3).
 func TestFakeOmpBinary(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "fake-omp")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/mouriya-s-lab/meerkat-guardians/cmd/fake-omp").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/mouriya-s-lab/meerkat/packages/omprpc/cmd/fake-omp").CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/fake-omp: %v: %s", err, out)
 	}
 

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/queue"
-	"github.com/mouriya-s-lab/meerkat-council/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 )
 
 // Event is what the webhook entry point forwards: the issue ("owner/repo#n"), the GitHub event and its action.

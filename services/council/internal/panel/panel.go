@@ -22,12 +22,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-council/internal/config"
-	"github.com/mouriya-s-lab/meerkat-council/internal/github"
-	"github.com/mouriya-s-lab/meerkat-council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat-council/internal/queue"
-	"github.com/mouriya-s-lab/meerkat-council/internal/sessions"
-	"github.com/mouriya-s-lab/meerkat-council/internal/tally"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
 )
 
 // GitHub is the part of the GitHub client a panel uses.

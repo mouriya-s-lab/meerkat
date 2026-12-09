@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 )
 
 // format appends a marker line as the plugin writes it: "\n\n<!-- meerkat:<kind> <compact JSON> -->".

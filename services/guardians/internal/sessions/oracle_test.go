@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat-guardians/internal/sessions/synth"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions/synth"
 )
 
 // The readers that decode every line of every file (mouriya-s-lab/meerkat-guardians@e890de1) are kept
