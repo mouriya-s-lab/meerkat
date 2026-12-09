@@ -84,6 +84,10 @@ func (is Issue) LeftDeliberation() bool {
 	return is.Closed || is.Status == StatusDone || is.Status == StatusSuperseded
 }
 
+func (is Issue) OpenUndecided() bool {
+	return (is.Kind == KindHuman || is.Kind == KindAgenda) && !is.Closed && !decided(is) && !superseded(is)
+}
+
 // Seat is what the queue needs to know about a council seat.
 type Seat struct {
 	ID      string

@@ -46,9 +46,11 @@ type Panels interface {
 // means the comments and the issue state are still the ones this record carries (it changes on
 // new and edited comments, close and reopen, not on Project field writes).
 type record struct {
-	itemID    string
-	updatedAt time.Time
-	issue     queue.Issue
+	itemID      string
+	updatedAt   time.Time
+	comments    int
+	lastComment string
+	issue       queue.Issue
 }
 
 // livePanel is a panel goroutine started by this daemon. done is closed when it has ended,
@@ -319,6 +321,11 @@ func (d *Daemon) rebuild(ctx context.Context) error {
 			continue
 		}
 		if r, ok := d.reuse(it); ok {
+			if r.issue.OpenUndecided() {
+				if r.issue.BlockedBy, err = d.blockedBy(ctx, it); err != nil {
+					return err
+				}
+			}
 			records[it.Number] = r
 			continue
 		}
@@ -339,7 +346,8 @@ func (d *Daemon) rebuild(ctx context.Context) error {
 // fit to keep as is (kind, status, agenda and close state patched from the fresh item).
 func (d *Daemon) reuse(it github.Item) (record, bool) {
 	prev, ok := d.records[it.Number]
-	if !ok || d.dirty[it.Number] || !it.UpdatedAt.Equal(prev.updatedAt) {
+	if !ok || d.dirty[it.Number] || it.UpdatedAt.IsZero() || !it.UpdatedAt.Equal(prev.updatedAt) ||
+		it.Comments != prev.comments || it.LastComment != prev.lastComment {
 		return record{}, false
 	}
 	return d.patchedRecord(prev, it), true
@@ -426,14 +434,22 @@ func (d *Daemon) read(ctx context.Context, it github.Item) (record, error) {
 	if err != nil {
 		return record{}, err
 	}
-	blockers, err := d.gh.BlockedBy(ctx, it.Repo, it.Number)
-	if err != nil {
+	if is.BlockedBy, err = d.blockedBy(ctx, it); err != nil {
 		return record{}, err
 	}
-	for _, b := range blockers {
-		is.BlockedBy = append(is.BlockedBy, queue.FormatRef(b.Repo, b.Number))
+	return record{itemID: it.ID, updatedAt: it.UpdatedAt, comments: it.Comments, lastComment: it.LastComment, issue: is}, nil
+}
+
+func (d *Daemon) blockedBy(ctx context.Context, it github.Item) ([]queue.Ref, error) {
+	blockers, err := d.gh.BlockedBy(ctx, it.Repo, it.Number)
+	if err != nil {
+		return nil, err
 	}
-	return record{itemID: it.ID, updatedAt: it.UpdatedAt, issue: is}, nil
+	var refs []queue.Ref
+	for _, b := range blockers {
+		refs = append(refs, queue.FormatRef(b.Repo, b.Number))
+	}
+	return refs, nil
 }
 
 func kindOf(o config.KindOptions, name string) queue.Kind {

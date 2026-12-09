@@ -470,13 +470,14 @@ func TestRebuildReusesUnchangedIssues(t *testing.T) {
 	gh.commentsCalls = map[int]int{}
 	gh.blockedCalls = map[int]int{}
 
-	// case 1: no change since the last copy: no REST call at all.
+	// case 1: no change since the last copy: comments are not read again; only the open
+	// undecided issue's Blocked by is, since a relation change does not move updatedAt.
 	gh.items[0].Fields["Status"] = "Done" // a Project field write does not move updatedAt
 	if err := d.rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(gh.commentsCalls) != 0 || len(gh.blockedCalls) != 0 {
-		t.Fatalf("rebuild made REST calls: comments %v blocked %v", gh.commentsCalls, gh.blockedCalls)
+	if len(gh.commentsCalls) != 0 || !reflect.DeepEqual(gh.blockedCalls, map[int]int{2: 1}) {
+		t.Fatalf("rebuild REST calls: comments %v blocked %v, want no comments and Blocked by of #2 only", gh.commentsCalls, gh.blockedCalls)
 	}
 	r := d.records[1]
 	if r.issue.Status != queue.StatusDone || !r.updatedAt.Equal(t1) || r.itemID != "i1" {
@@ -512,6 +513,61 @@ func TestRebuildReusesUnchangedIssues(t *testing.T) {
 	}
 	if len(d.records[2].issue.Markers) != 1 {
 		t.Fatalf("marker lost: %v", d.records[2].issue.Markers)
+	}
+}
+
+func TestRebuildRereadsWhatUpdatedAtMisses(t *testing.T) {
+	t1 := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
+	gh := &fakeGitHub{
+		items: []github.Item{{ID: "i1", Repo: "o/agenda", Number: 1, UpdatedAt: t1, Comments: 1, LastComment: "IC_1",
+			Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}}},
+		comments:      map[int][]github.Comment{1: {{Body: "first"}}},
+		blockers:      map[int][]github.IssueRef{},
+		commentsCalls: map[int]int{},
+		blockedCalls:  map[int]int{},
+	}
+	ctx := context.Background()
+	d, err := New(ctx, testConfig(), gh, project, &fakePanels{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	panelMarker, err := markers.Comment("", markers.Panel{Event: markers.PanelStarted, Round: 1, Sessions: []markers.PanelSession{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuild := func(t *testing.T) {
+		t.Helper()
+		resetCalls(gh)
+		if err := d.rebuild(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gh.comments[1] = append(gh.comments[1], github.Comment{Body: panelMarker, CreatedAt: t1})
+	gh.items[0].Comments, gh.items[0].LastComment = 2, "IC_2"
+	rebuild(t)
+	if gh.commentsCalls[1] != 1 || len(d.records[1].issue.Markers) != 1 {
+		t.Fatalf("a comment in the same second as the last read: comments calls %v, markers %v", gh.commentsCalls, d.records[1].issue.Markers)
+	}
+
+	gh.comments[1] = []github.Comment{{Body: "first"}, {Body: "replaced"}}
+	gh.items[0].LastComment = "IC_3"
+	rebuild(t)
+	if gh.commentsCalls[1] != 1 || len(d.records[1].issue.Markers) != 0 {
+		t.Fatalf("a deleted and a new comment in the same second: comments calls %v, markers %v", gh.commentsCalls, d.records[1].issue.Markers)
+	}
+
+	gh.blockers[1] = []github.IssueRef{{Repo: "o/agenda", Number: 9}}
+	rebuild(t)
+	if gh.commentsCalls[1] != 0 || !reflect.DeepEqual(d.records[1].issue.BlockedBy, []queue.Ref{"o/agenda#9"}) {
+		t.Fatalf("a new Blocked by on an unchanged issue: comments calls %v, BlockedBy %v", gh.commentsCalls, d.records[1].issue.BlockedBy)
+	}
+
+	gh.items[0].UpdatedAt = time.Time{}
+	rebuild(t)
+	rebuild(t)
+	if gh.commentsCalls[1] != 1 {
+		t.Fatalf("an issue without updatedAt was reused: comments calls %v", gh.commentsCalls)
 	}
 }
 

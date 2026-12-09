@@ -6,6 +6,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -55,6 +56,57 @@ func stubComments(t *testing.T, bodies []string) (*Client, func()) {
 		t.Fatal(err)
 	}
 	return &Client{rest: rest}, srv.Close
+}
+
+func stubGraphQL(t *testing.T, respond func(query string) string) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query string `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode GraphQL request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, respond(req.Query))
+	}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gql, err := api.NewGraphQLClient(api.ClientOptions{
+		AuthToken: "test",
+		Host:      u.Hostname(),
+		Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			r2 := r.Clone(r.Context())
+			r2.URL.Scheme, r2.URL.Host = u.Scheme, u.Host
+			return http.DefaultTransport.RoundTrip(r2)
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Client{gql: gql}
+}
+
+func TestProjectItemsCarryTheCommentCountAndLastComment(t *testing.T) {
+	c := stubGraphQL(t, func(query string) string {
+		comments := ""
+		if strings.Contains(query, "comments(last:1){totalCount nodes{id}}") {
+			comments = `,"comments":{"totalCount":3,"nodes":[{"id":"IC_3"}]}`
+		}
+		return `{"data":{"node":{"items":{"nodes":[{"id":"PVTI_1","content":{"number":7,"closed":false,` +
+			`"updatedAt":"2026-11-07T12:00:00Z","repository":{"nameWithOwner":"o/agenda"}` + comments + `},` +
+			`"fieldValues":{"nodes":[]}}],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}`
+	})
+	items, err := c.ProjectItems(context.Background(), "P")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Comments != 3 || items[0].LastComment != "IC_3" {
+		t.Fatalf("items = %+v, want the issue's comment count 3 and last comment IC_3", items)
+	}
 }
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)
