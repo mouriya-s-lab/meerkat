@@ -1,0 +1,88 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Judge",
+  "rights": [
+    "arbitrate"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [
+      "Org/Design"
+    ],
+    "omp": []
+  },
+  "proxy": {
+    "seat": "Judge",
+    "default": "opus",
+    "others": [
+      "sonnet"
+    ],
+    "content": [
+      "code",
+      "design"
+    ],
+    "note": ""
+  },
+  "humanIssues": [
+    {
+      "ref": "Org/Agenda#3",
+      "decided": true
+    },
+    {
+      "ref": "Org/Agenda#4",
+      "decided": false
+    }
+  ],
+  "draft": {
+    "version": 3,
+    "rows": [
+      {
+        "id": "D7-01",
+        "what": "Change D7-01",
+        "where": "pkg/d7/01.go",
+        "how": "Implement D7-01",
+        "tradeoff": "Cost of D7-01",
+        "category": "intent",
+        "missingDesign": false,
+        "deliver": null
+      },
+      {
+        "id": "D7-02",
+        "what": "Change D7-02",
+        "where": "pkg/d7/02.go",
+        "how": "Implement D7-02",
+        "tradeoff": "Cost of D7-02",
+        "category": "intent",
+        "missingDesign": false,
+        "deliver": null
+      },
+      {
+        "id": "D7-03",
+        "what": "Change D7-03",
+        "where": "pkg/d7/03.go",
+        "how": "Implement D7-03",
+        "tradeoff": "Cost of D7-03",
+        "category": "intent",
+        "missingDesign": false,
+        "deliver": null
+      }
+    ],
+    "supersedes": [],
+    "settle": null,
+    "withdrawn": null
+  },
+  "escalation": null,
+  "categories": [
+    "intent",
+    "design",
+    "code"
+  ],
+  "disputed": [
+    "D7-01",
+    "D7-02",
+    "D7-03"
+  ]
+}

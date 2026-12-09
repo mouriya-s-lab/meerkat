@@ -1,0 +1,74 @@
+[
+  {
+    "name": "draft-full",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "golden": "tools/draft-full.json"
+  },
+  {
+    "name": "draft-no-proxy-no-code",
+    "kind": "draft",
+    "context": "contexts/no-proxy-no-code.json",
+    "golden": "tools/draft-no-proxy-no-code.json"
+  },
+  {
+    "name": "draft-proxy-no-content",
+    "kind": "draft",
+    "context": "contexts/proxy-no-content.json",
+    "golden": "tools/draft-proxy-no-content.json"
+  },
+  {
+    "name": "draft-proxy-others-only",
+    "kind": "draft",
+    "context": "contexts/proxy-others-only.json",
+    "golden": "tools/draft-proxy-others-only.json"
+  },
+  {
+    "name": "revise-full",
+    "kind": "revise",
+    "context": "contexts/agenda-full.json",
+    "golden": "tools/revise-full.json"
+  },
+  {
+    "name": "revise-escalated",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "golden": "tools/revise-escalated.json"
+  },
+  {
+    "name": "vote-veto",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "golden": "tools/vote-veto.json"
+  },
+  {
+    "name": "vote-no-veto",
+    "kind": "vote",
+    "context": "contexts/vote-no-veto.json",
+    "golden": "tools/vote-no-veto.json"
+  },
+  {
+    "name": "vote-no-draft",
+    "kind": "vote",
+    "context": "contexts/vote-no-draft.json",
+    "golden": "tools/vote-no-draft.json"
+  },
+  {
+    "name": "arbitrate-multi",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "golden": "tools/arbitrate-multi.json"
+  },
+  {
+    "name": "arbitrate-single",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-single.json",
+    "golden": "tools/arbitrate-single.json"
+  },
+  {
+    "name": "arbitrate-none-disputed",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-none-disputed.json",
+    "golden": "tools/arbitrate-none-disputed.json"
+  }
+]

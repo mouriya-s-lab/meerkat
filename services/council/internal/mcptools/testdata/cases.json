@@ -1,0 +1,825 @@
+[
+  {
+    "name": "draft: a minimal table without deliver, settle or withdrawn is recorded",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "draft: explicit null deliver, settle and withdrawn are recorded",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":null}],"supersedes":[],"settle":null,"withdrawn":null},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "draft: several rows with deliveries to code repositories are recorded",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Code","title":"Implement the change","body":"Details of the change"}},{"id":"D7-02","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"design","missingDesign":true,"deliver":{"repo":"Org/Tools","title":"Implement the change","body":"Details of the change"}},{"id":"D7-03","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"code","missingDesign":false}],"supersedes":["Org/Agenda#3"]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "draft: deliver repo matches a code repository ignoring case and surrounding space",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":" org/code ","title":"Implement the change","body":"Details of the change"}}],"supersedes":[]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "draft: a settle on a draft without escalation is accepted",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"settle":{"kind":"reply","text":"answered"}},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "draft: withdrawn is refused for a draft session",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"withdrawn":"no longer needed"},
+    "expect": {"error":"withdrawn must be null: only a revise session may withdraw the agenda"}
+  },
+  {
+    "name": "draft: an empty withdrawn is refused as withdrawn before it is judged blank",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"withdrawn":""},
+    "expect": {"error":"withdrawn must be null: only a revise session may withdraw the agenda"}
+  },
+  {
+    "name": "draft: no rows and no withdrawn is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[]},
+    "expect": {"error":"rows is empty and withdrawn is null"}
+  },
+  {
+    "name": "draft: no rows and an explicit null withdrawn is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[],"withdrawn":null},
+    "expect": {"error":"rows is empty and withdrawn is null"}
+  },
+  {
+    "name": "draft: an empty row id is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"rows[0].id is empty"}
+  },
+  {
+    "name": "draft: a blank row id on the second row names its index",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false},{"id":"   ","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"rows[1].id is empty"}
+  },
+  {
+    "name": "draft: a duplicate row id is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false},{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"rows[1].id D7-01 is used twice"}
+  },
+  {
+    "name": "draft: a category outside the row categories is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"security","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): category security is not one of: intent, design, code"}
+  },
+  {
+    "name": "draft: a category is matched exactly",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"Intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): category Intent is not one of: intent, design, code"}
+  },
+  {
+    "name": "draft: a category error names the failing row",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false},{"id":"D7-02","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"security","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"rows[1] (D7-02): category security is not one of: intent, design, code"}
+  },
+  {
+    "name": "draft: a category is checked before the deliver of the same row",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"security","missingDesign":false,"deliver":{"repo":"","title":"Implement the change","body":"Details of the change"}}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): category security is not one of: intent, design, code"}
+  },
+  {
+    "name": "draft: a deliver with a blank repo is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"","title":"Implement the change","body":"Details of the change"}}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): deliver.repo must be non-blank; omit deliver entirely (no key) for a row with no implementation issue"}
+  },
+  {
+    "name": "draft: a deliver with a blank title is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Code","title":"   ","body":"Details of the change"}}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): deliver.title must be non-blank; omit deliver entirely (no key) for a row with no implementation issue"}
+  },
+  {
+    "name": "draft: a deliver with a whitespace-only body is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Code","title":"Implement the change","body":" \n\t "}}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): deliver.body must be non-blank; omit deliver entirely (no key) for a row with no implementation issue"}
+  },
+  {
+    "name": "draft: blank deliver fields are listed in field order",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false},{"id":"D7-02","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"","title":"Implement the change","body":""}}],"supersedes":[]},
+    "expect": {"error":"rows[1] (D7-02): deliver.repo, deliver.body must be non-blank; omit deliver entirely (no key) for a row with no implementation issue"}
+  },
+  {
+    "name": "draft: all three blank deliver fields are listed",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"","title":"","body":""}}],"supersedes":[]},
+    "expect": {"error":"rows[0] (D7-01): deliver.repo, deliver.title, deliver.body must be non-blank; omit deliver entirely (no key) for a row with no implementation issue"}
+  },
+  {
+    "name": "draft: a deliver to a repository that is not a code repository is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Design","title":"Implement the change","body":"Details of the change"}}],"supersedes":[]},
+    "expect": {"error":"rows (D7-01): deliver.repo Org/Design is not a code repository: [Org/Code, Org/Tools]"}
+  },
+  {
+    "name": "draft: with no code repositories every deliver is refused",
+    "kind": "draft",
+    "context": "contexts/no-proxy-no-code.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Code","title":"Implement the change","body":"Details of the change"}}],"supersedes":[]},
+    "expect": {"error":"rows (D7-01): deliver.repo Org/Code is not a code repository: []"}
+  },
+  {
+    "name": "revise: a reply settle is recorded",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"settle":{"kind":"reply","text":"The ask was answered in the thread."}},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "revise: a replace settle is recorded",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"settle":{"kind":"replace","text":"Replaced by the new implementation issue."}},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "revise: an escalated agenda without settle is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"error":"settle required: Org/Code#42 ask 2001"}
+  },
+  {
+    "name": "revise: an escalated agenda with a null settle is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"settle":null},
+    "expect": {"error":"settle required: Org/Code#42 ask 2001"}
+  },
+  {
+    "name": "revise: withdrawing the agenda with a reason and a settle is recorded",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[],"settle":{"kind":"reply","text":"Nothing to implement."},"withdrawn":"The ask was a duplicate"},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "revise: rows together with a withdrawn reason are recorded",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"settle":{"kind":"reply","text":"answered"},"withdrawn":"Superseded by a human issue"},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "revise: a whitespace withdrawn reason is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[],"settle":{"kind":"reply","text":"answered"},"withdrawn":"   "},
+    "expect": {"error":"withdrawn is an empty reason; give the reason or null"}
+  },
+  {
+    "name": "revise: an empty withdrawn reason is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[],"settle":{"kind":"reply","text":"answered"},"withdrawn":""},
+    "expect": {"error":"withdrawn is an empty reason; give the reason or null"}
+  },
+  {
+    "name": "revise: no rows and a null withdrawn is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[],"settle":{"kind":"reply","text":"answered"},"withdrawn":null},
+    "expect": {"error":"rows is empty and withdrawn is null"}
+  },
+  {
+    "name": "revise: withdrawing an escalated agenda still needs a settle",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[],"withdrawn":"The ask was a duplicate"},
+    "expect": {"error":"settle required: Org/Code#42 ask 2001"}
+  },
+  {
+    "name": "revise: a category outside the row categories is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"security","missingDesign":false}],"supersedes":[],"settle":{"kind":"reply","text":"answered"}},
+    "expect": {"error":"rows[0] (D9-01): category security is not one of: intent, design"}
+  },
+  {
+    "name": "revise: a deliver to a repository that is not a code repository is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Design","title":"Implement the change","body":"Details of the change"}}],"supersedes":[],"settle":{"kind":"reply","text":"answered"}},
+    "expect": {"error":"rows (D9-01): deliver.repo Org/Design is not a code repository: [Org/Code]"}
+  },
+  {
+    "name": "revise: a deliver to a code repository is recorded",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D9-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false,"deliver":{"repo":"Org/Code","title":"Implement the change","body":"Details of the change"}}],"supersedes":[],"settle":{"kind":"replace","text":"replaced"}},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "revise: without escalation no settle is needed",
+    "kind": "revise",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[{"id":"D7-01","what":"What changes","where":"pkg/file.go","how":"How it changes","tradeoff":"What it costs","category":"intent","missingDesign":false}],"supersedes":[]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "revise: without escalation a withdrawn reason with no rows is recorded",
+    "kind": "revise",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_draft",
+    "params": {"rows":[],"supersedes":[],"withdrawn":"The agenda is obsolete"},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "vote: approving every row is recorded",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-02","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-03","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "vote: oppose with a counterexample and veto citing a human issue are recorded",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"oppose","counterexample":"go test ./pkg/... fails once the queue is drained twice","citation":null,"classification":"design"},{"row":"D7-02","choice":"veto","counterexample":null,"citation":" org/agenda#3 ","classification":null},{"row":"D7-03","choice":"approve","counterexample":null,"citation":null,"classification":"code"}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "vote: rows may be voted in any order",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-03","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-02","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "vote: a seat without the veto right records approve and oppose",
+    "kind": "vote",
+    "context": "contexts/vote-no-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-02","choice":"oppose","counterexample":"reproduces on main","citation":null,"classification":null},{"row":"D7-03","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "vote: a session without a draft is refused",
+    "kind": "vote",
+    "context": "contexts/vote-no-draft.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[]},
+    "expect": {"error":"no draft to vote on"}
+  },
+  {
+    "name": "vote: a row that is not in the draft is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D9-99","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows[0].row D9-99 is not a row of draft v3: [D7-01, D7-02, D7-03]"}
+  },
+  {
+    "name": "vote: a row voted twice is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-02","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-03","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows[3].row D7-01 is voted twice"}
+  },
+  {
+    "name": "vote: oppose without a counterexample is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null},{"row":"D7-02","choice":"oppose","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows[1] (D7-02): oppose needs a non-empty counterexample"}
+  },
+  {
+    "name": "vote: oppose with an empty counterexample is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"oppose","counterexample":"","citation":null,"classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): oppose needs a non-empty counterexample"}
+  },
+  {
+    "name": "vote: oppose with a whitespace counterexample is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"oppose","counterexample":"  \n ","citation":null,"classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): oppose needs a non-empty counterexample"}
+  },
+  {
+    "name": "vote: veto without the veto right is refused",
+    "kind": "vote",
+    "context": "contexts/vote-no-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"veto","counterexample":null,"citation":"Org/Agenda#3","classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): seat Guardian has no veto right"}
+  },
+  {
+    "name": "vote: the veto right is checked before the citation",
+    "kind": "vote",
+    "context": "contexts/vote-no-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"veto","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): seat Guardian has no veto right"}
+  },
+  {
+    "name": "vote: veto without a citation is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"veto","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): veto must cite a human issue: [Org/Agenda#3, Org/Agenda#4]"}
+  },
+  {
+    "name": "vote: veto with an empty citation is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"veto","counterexample":null,"citation":"","classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): veto must cite a human issue: [Org/Agenda#3, Org/Agenda#4]"}
+  },
+  {
+    "name": "vote: veto citing an issue that is not a human issue is refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"veto","counterexample":null,"citation":"Org/Agenda#99","classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): veto must cite a human issue: [Org/Agenda#3, Org/Agenda#4]"}
+  },
+  {
+    "name": "vote: rows missing from the vote are refused",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows missing for draft v3: [D7-02, D7-03]"}
+  },
+  {
+    "name": "vote: an empty vote misses every row",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[]},
+    "expect": {"error":"rows missing for draft v3: [D7-01, D7-02, D7-03]"}
+  },
+  {
+    "name": "vote: the first failing row decides the error",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_vote",
+    "params": {"rows":[{"row":"D7-01","choice":"oppose","counterexample":null,"citation":null,"classification":null},{"row":"D9-99","choice":"approve","counterexample":null,"citation":null,"classification":null}]},
+    "expect": {"error":"rows[0] (D7-01): oppose needs a non-empty counterexample"}
+  },
+  {
+    "name": "ruling: ruling every disputed row is recorded",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-01","category":"intent"},{"row":"D7-02","category":"design"},{"row":"D7-03","category":"code"}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "ruling: disputed rows may be ruled in any order",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-03","category":"code"},{"row":"D7-01","category":"intent"},{"row":"D7-02","category":"intent"}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "ruling: a row that is not disputed is refused",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D1-01","category":"intent"}]},
+    "expect": {"error":"rows[0].row D1-01 is not disputed: [D7-01, D7-02, D7-03]"}
+  },
+  {
+    "name": "ruling: a row ruled twice is refused",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-01","category":"intent"},{"row":"D7-01","category":"design"}]},
+    "expect": {"error":"rows[1].row D7-01 is ruled twice"}
+  },
+  {
+    "name": "ruling: a category outside the row categories is refused",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-01","category":"security"}]},
+    "expect": {"error":"rows[0] (D7-01): category security is not one of: intent, design, code"}
+  },
+  {
+    "name": "ruling: the disputed row is checked before its category",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D1-01","category":"security"}]},
+    "expect": {"error":"rows[0].row D1-01 is not disputed: [D7-01, D7-02, D7-03]"}
+  },
+  {
+    "name": "ruling: disputed rows left unruled are refused",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-01","category":"intent"}]},
+    "expect": {"error":"disputed rows not ruled: [D7-02, D7-03]"}
+  },
+  {
+    "name": "ruling: an empty ruling leaves every disputed row unruled",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-multi.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[]},
+    "expect": {"error":"disputed rows not ruled: [D7-01, D7-02, D7-03]"}
+  },
+  {
+    "name": "ruling: a single disputed row is recorded",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-single.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-01","category":"intent"}]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "ruling: with nothing disputed an empty ruling is recorded",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-none-disputed.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[]},
+    "expect": {"ok":"recorded"}
+  },
+  {
+    "name": "ruling: with nothing disputed any row is refused",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-none-disputed.json",
+    "tool": "meerkat_ruling",
+    "params": {"rows":[{"row":"D7-01","category":"intent"}]},
+    "expect": {"error":"rows[0].row D7-01 is not disputed: []"}
+  },
+  {
+    "name": "read_issue: the issue and every comment are rendered",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#7"},
+    "expect": {"ok":"# D7: pick the queue\n\nOrg/Agenda#7 · open · by alice\n\nWe must decide.\n\n- a\n- b\n\n---\n## comment 1001 by bob at 2026-03-01T10:00:00Z\n\nfirst\n\n---\n## comment 1002 by carol at 2026-03-02T10:00:00Z\n\nsecond\nline"},
+    "issue": {"issue":{"number":7,"html_url":"https://github.com/Org/Agenda/issues/7","labels":[],"title":"D7: pick the queue","state":"open","body":"We must decide.\n\n- a\n- b","user":{"login":"alice"}},"comments":[{"id":1001,"body":"first","created_at":"2026-03-01T10:00:00Z","user":{"login":"bob"}},{"id":1002,"body":"second\nline","created_at":"2026-03-02T10:00:00Z","user":{"login":"carol"}}]}
+  },
+  {
+    "name": "read_issue: an issue without comments ends with its body",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#7"},
+    "expect": {"ok":"# Closed topic\n\nOrg/Agenda#7 · closed · by alice\n\nThe body"},
+    "issue": {"issue":{"number":7,"html_url":"https://github.com/Org/Agenda/issues/7","labels":[],"title":"Closed topic","state":"closed","body":"The body","user":{"login":"alice"}},"comments":[]}
+  },
+  {
+    "name": "read_issue: a missing user renders as ? and a missing body as empty text",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#7"},
+    "expect": {"ok":"# Ghost\n\nOrg/Agenda#7 · open · by ?\n\n\n\n---\n## comment 5 by ? at 2026-03-03T10:00:00Z\n\n\n\n---\n## comment 6 by dave at 2026-03-04T10:00:00Z\n\nlast"},
+    "issue": {"issue":{"number":7,"html_url":"https://github.com/Org/Agenda/issues/7","labels":[],"title":"Ghost","state":"open","body":null,"user":null},"comments":[{"id":5,"body":null,"created_at":"2026-03-03T10:00:00Z","user":null},{"id":6,"body":"last","created_at":"2026-03-04T10:00:00Z","user":{"login":"dave"}}]}
+  },
+  {
+    "name": "read_issue: the ref is matched ignoring case and surrounding space and rendered with the agenda repository name",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":" org/AGENDA#7 "},
+    "expect": {"ok":"# Spaced\n\nOrg/Agenda#7 · open · by erin\n\nbody"},
+    "issue": {"issue":{"number":7,"html_url":"https://github.com/Org/Agenda/issues/7","labels":[],"title":"Spaced","state":"open","body":"body","user":{"login":"erin"}},"comments":[]}
+  },
+  {
+    "name": "read_issue: the tool is available to a vote session",
+    "kind": "vote",
+    "context": "contexts/vote-veto.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#7"},
+    "expect": {"ok":"# Voting\n\nOrg/Agenda#7 · open · by frank\n\nbody"},
+    "issue": {"issue":{"number":7,"html_url":"https://github.com/Org/Agenda/issues/7","labels":[],"title":"Voting","state":"open","body":"body","user":{"login":"frank"}},"comments":[]}
+  },
+  {
+    "name": "read_issue: a ref of another repository is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Other#7"},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got Org/Other#7"}
+  },
+  {
+    "name": "read_issue: a ref without a number is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda"},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got Org/Agenda"}
+  },
+  {
+    "name": "read_issue: a ref with number zero is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#0"},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got Org/Agenda#0"}
+  },
+  {
+    "name": "read_issue: a ref with a leading zero is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#07"},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got Org/Agenda#07"}
+  },
+  {
+    "name": "read_issue: a ref with trailing text is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#7 extra"},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got Org/Agenda#7 extra"}
+  },
+  {
+    "name": "read_issue: free text is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"agenda issue 7"},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got agenda issue 7"}
+  },
+  {
+    "name": "read_issue: an empty ref is refused",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":""},
+    "expect": {"error":"ref must be Org/Agenda#<number>; got "}
+  },
+  {
+    "name": "read_issue: the agenda repository of the context decides the accepted ref",
+    "kind": "draft",
+    "context": "contexts/no-proxy-no-code.json",
+    "tool": "meerkat_read_issue",
+    "params": {"ref":"Org/Agenda#7"},
+    "expect": {"error":"ref must be Acme/Board#<number>; got Org/Agenda#7"}
+  },
+  {
+    "name": "proxy_read: the default model reads a code repository and the facts are returned",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Where is the queue implemented?"},
+    "expect": {"ok":"The queue lives in queue/queue.go:12 [Org/Code@main]."},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Code","question":"Where is the queue implemented?","agenda":"Org/Agenda#7"},"status":200,"body":"{\"session\":\"gs-1\",\"facts\":\"The queue lives in queue/queue.go:12 [Org/Code@main].\"}"}
+  },
+  {
+    "name": "proxy_read: an explicit model and a repository typed in another case are sent with the configured name",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":" org/tools ","question":"How is the CLI wired?","model":"sonnet"},
+    "expect": {"ok":"The CLI is wired in cmd/tools/main.go."},
+    "guardians": {"request":{"seat":"Architect","model":"sonnet","repo":"Org/Tools","question":"How is the CLI wired?","agenda":"Org/Agenda#7"},"status":200,"body":"{\"session\":\"gs-1\",\"facts\":\"The CLI is wired in cmd/tools/main.go.\"}"}
+  },
+  {
+    "name": "proxy_read: a design repository is readable when its category is in the mapping",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Design","question":"What does the layout look like?","model":"haiku"},
+    "expect": {"ok":"The layout is a two-column grid."},
+    "guardians": {"request":{"seat":"Architect","model":"haiku","repo":"Org/Design","question":"What does the layout look like?","agenda":"Org/Agenda#7"},"status":200,"body":"{\"session\":\"gs-1\",\"facts\":\"The layout is a two-column grid.\"}"}
+  },
+  {
+    "name": "proxy_read: an omp repository is readable when its category is in the mapping",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Omp","question":"Which hooks exist?"},
+    "expect": {"ok":"Hooks: session_start, session_stop."},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Omp","question":"Which hooks exist?","agenda":"Org/Agenda#7"},"status":200,"body":"{\"session\":\"gs-1\",\"facts\":\"Hooks: session_start, session_stop.\"}"}
+  },
+  {
+    "name": "proxy_read: multi-line facts are returned verbatim and extra response fields are ignored",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Where is the queue implemented?"},
+    "expect": {"ok":"line one\nline two  \n"},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Code","question":"Where is the queue implemented?","agenda":"Org/Agenda#7"},"status":200,"body":"{\"session\":\"gs-1\",\"facts\":\"line one\\nline two  \\n\",\"usage\":{\"tokens\":12}}"}
+  },
+  {
+    "name": "proxy_read: a non-200 answer is an error with the status and the body text",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Where is the queue implemented?"},
+    "expect": {"error":"meerkat-guardians 502: upstream exploded"},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Code","question":"Where is the queue implemented?","agenda":"Org/Agenda#7"},"status":502,"body":"upstream exploded"}
+  },
+  {
+    "name": "proxy_read: a JSON error body is quoted as received",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Where is the queue implemented?"},
+    "expect": {"error":"meerkat-guardians 400: {\"error\":\"unknown repo\"}"},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Code","question":"Where is the queue implemented?","agenda":"Org/Agenda#7"},"status":400,"body":"{\"error\":\"unknown repo\"}"}
+  },
+  {
+    "name": "proxy_read: only status 200 is success",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Where is the queue implemented?"},
+    "expect": {"error":"meerkat-guardians 201: {\"session\":\"s\",\"facts\":\"f\"}"},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Code","question":"Where is the queue implemented?","agenda":"Org/Agenda#7"},"status":201,"body":"{\"session\":\"s\",\"facts\":\"f\"}"}
+  },
+  {
+    "name": "proxy_read: an empty error body leaves the message ending after the colon and space",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Where is the queue implemented?"},
+    "expect": {"error":"meerkat-guardians 500: "},
+    "guardians": {"request":{"seat":"Architect","model":"opus","repo":"Org/Code","question":"Where is the queue implemented?","agenda":"Org/Agenda#7"},"status":500,"body":""}
+  },
+  {
+    "name": "proxy_read: a model outside the mapping is refused before any request",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q","model":"gpt-9"},
+    "expect": {"error":"model gpt-9 is not in the proxy-read mapping of seat Architect (proxy-readers.yaml: default opus, others [sonnet, haiku])"}
+  },
+  {
+    "name": "proxy_read: an explicit empty model is refused as (none)",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q","model":""},
+    "expect": {"error":"model (none) is not in the proxy-read mapping of seat Architect (proxy-readers.yaml: default opus, others [sonnet, haiku])"}
+  },
+  {
+    "name": "proxy_read: a repository outside the mapping content is refused before any request",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Secret","question":"q"},
+    "expect": {"error":"repo Org/Secret is not readable by seat Architect: proxy-readers.yaml content [code, design, omp] covers [Org/Code, Org/Tools, Org/Design, Org/Omp]"}
+  },
+  {
+    "name": "proxy_read: the model is checked before the repository",
+    "kind": "draft",
+    "context": "contexts/agenda-full.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Secret","question":"q","model":"gpt-9"},
+    "expect": {"error":"model gpt-9 is not in the proxy-read mapping of seat Architect (proxy-readers.yaml: default opus, others [sonnet, haiku])"}
+  },
+  {
+    "name": "proxy_read: a seat without a proxy mapping has no model",
+    "kind": "draft",
+    "context": "contexts/no-proxy-no-code.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q"},
+    "expect": {"error":"model (none) is not in the proxy-read mapping of seat Planner (proxy-readers.yaml: default none, others [])"}
+  },
+  {
+    "name": "proxy_read: an empty mapping refuses even an explicit model",
+    "kind": "arbitrate",
+    "context": "contexts/arbitrate-single.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q","model":"opus"},
+    "expect": {"error":"model opus is not in the proxy-read mapping of seat Judge (proxy-readers.yaml: default none, others [])"}
+  },
+  {
+    "name": "proxy_read: a mapping without content covers no repository",
+    "kind": "draft",
+    "context": "contexts/proxy-no-content.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q"},
+    "expect": {"error":"repo Org/Code is not readable by seat Reader: proxy-readers.yaml content [] covers []"}
+  },
+  {
+    "name": "proxy_read: a repository of a category outside the mapping content is refused",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Design","question":"q"},
+    "expect": {"error":"repo Org/Design is not readable by seat Architect: proxy-readers.yaml content [code] covers [Org/Code]"}
+  },
+  {
+    "name": "proxy_read: a mapping without other models lists none",
+    "kind": "revise",
+    "context": "contexts/revise-escalated.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q","model":"sonnet"},
+    "expect": {"error":"model sonnet is not in the proxy-read mapping of seat Architect (proxy-readers.yaml: default opus, others [])"}
+  },
+  {
+    "name": "proxy_read: without a default model the model must be given",
+    "kind": "draft",
+    "context": "contexts/proxy-others-only.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"q"},
+    "expect": {"error":"model (none) is not in the proxy-read mapping of seat Scout (proxy-readers.yaml: default none, others [sonnet])"}
+  },
+  {
+    "name": "proxy_read: a model of the others list reads a repository",
+    "kind": "draft",
+    "context": "contexts/proxy-others-only.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Code","question":"Which packages exist?","model":"sonnet"},
+    "expect": {"ok":"Packages: queue, tally."},
+    "guardians": {"request":{"seat":"Scout","model":"sonnet","repo":"Org/Code","question":"Which packages exist?","agenda":"Org/Agenda#7"},"status":200,"body":"{\"session\":\"gs-1\",\"facts\":\"Packages: queue, tally.\"}"}
+  },
+  {
+    "name": "proxy_read: a mapping content category without repositories adds none",
+    "kind": "draft",
+    "context": "contexts/proxy-others-only.json",
+    "tool": "meerkat_proxy_read",
+    "params": {"repo":"Org/Design","question":"q","model":"sonnet"},
+    "expect": {"error":"repo Org/Design is not readable by seat Scout: proxy-readers.yaml content [omp, code] covers [Org/Code]"}
+  }
+]

@@ -1,0 +1,29 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Reader",
+  "rights": [
+    "draft"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [],
+    "omp": []
+  },
+  "proxy": {
+    "seat": "Reader",
+    "default": "opus",
+    "others": [],
+    "content": [],
+    "note": ""
+  },
+  "humanIssues": [],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "intent"
+  ],
+  "disputed": []
+}

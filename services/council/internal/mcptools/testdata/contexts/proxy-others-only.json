@@ -1,0 +1,37 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Scout",
+  "rights": [
+    "draft"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [
+      "Org/Design"
+    ],
+    "omp": []
+  },
+  "proxy": {
+    "seat": "Scout",
+    "default": "",
+    "others": [
+      "sonnet"
+    ],
+    "content": [
+      "omp",
+      "code"
+    ],
+    "note": ""
+  },
+  "humanIssues": [],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "intent",
+    "code"
+  ],
+  "disputed": []
+}
