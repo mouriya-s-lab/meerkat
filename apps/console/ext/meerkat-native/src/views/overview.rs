@@ -343,7 +343,18 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
         Need::One(Concern::AgendaFailed(e)) => Some(NeedAction::RetryPanel {
             issue: e.reference.to_string(),
         }),
-        _ => None,
+        Need::Sessions(_)
+        | Need::One(
+            Concern::BaseFailed(_)
+            | Concern::RewarmFailed(_)
+            | Concern::BaseStale(_)
+            | Concern::ForkDegraded(_)
+            | Concern::Auth(_)
+            | Concern::SessionFailed { .. }
+            | Concern::EscalationOpen(_)
+            | Concern::Unreachable { .. }
+            | Concern::RateLow { .. },
+        ) => None,
     };
     let (subject, action) = match need {
         Need::Sessions(group) => group_row(group, graph, now),
