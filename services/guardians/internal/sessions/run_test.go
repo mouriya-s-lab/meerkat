@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 )
@@ -57,5 +58,42 @@ func TestRunHandsLaunchLinkToChild(t *testing.T) {
 	}
 	if want := `{"base":"http://127.0.0.1:47599","frontend":{"kind":"terminal"}}`; string(got) != want {
 		t.Fatalf("MEERKAT_LAUNCH_LINK = %s, want %s", got, want)
+	}
+}
+
+func TestRunningCoversASessionFromStartToEnd(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := NewRegistry(config.LaunchLink{}, Runners{OMP: OMPRunner(config.OMP{Bin: exe, ReadyTimeoutSeconds: 20, ExitGraceSeconds: 5})})
+	omp := func(model string) bool { return !acprpc.IsAgyModel(model) }
+	if reg.Running(omp) || reg.Running(acprpc.IsAgyModel) {
+		t.Fatal("an idle registry reports a running session")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := reg.Run(ctx, Spec{
+			Model: "m", SessionDir: t.TempDir(), Cwd: t.TempDir(), GoalTools: []string{"meerkat_base_ready"},
+			Opening: "open", Continue: "keep going", Meta: Meta{Kind: KindBase, Base: "b"},
+			Env: []string{"FAKE_OMP_PLAN=stall"}, MaxContinuePrompts: 1, MaxDuration: 20 * time.Second,
+		})
+		done <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); !reg.Running(omp); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a running omp session is not reported as running")
+		}
+	}
+	if reg.Running(acprpc.IsAgyModel) {
+		t.Fatal("an omp session is reported as an agy one")
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled session reached its goal")
+	}
+	if reg.Running(omp) {
+		t.Fatal("a finished session is still reported as running")
 	}
 }

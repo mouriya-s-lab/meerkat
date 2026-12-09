@@ -368,6 +368,7 @@ type Registry struct {
 	runners Runners
 	mu      sync.Mutex
 	live    map[string]bool
+	running map[string]int
 }
 
 type Runners struct {
@@ -381,7 +382,31 @@ func OMPRunner(o config.OMP) omprpc.Runner {
 }
 
 func NewRegistry(r Runners) *Registry {
-	return &Registry{runners: r, live: map[string]bool{}}
+	return &Registry{runners: r, live: map[string]bool{}, running: map[string]int{}}
+}
+
+func (r *Registry) Running(model func(string) bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for m := range r.running {
+		if model(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Registry) track(model string) func() {
+	r.mu.Lock()
+	r.running[model]++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		if r.running[model]--; r.running[model] == 0 {
+			delete(r.running, model)
+		}
+		r.mu.Unlock()
+	}
 }
 
 func (r *Registry) spec(s Spec, meta json.RawMessage) (agentrpc.Runner, agentrpc.SessionSpec, error) {
@@ -429,6 +454,7 @@ func (r *Registry) Run(ctx context.Context, s Spec) (Result, error) {
 	if err != nil {
 		return Result{}, &Failure{Reason: err.Error()}
 	}
+	defer r.track(s.Model)()
 	var sessionID, sessionFile string
 	spec.OnReady = func(id, file string) {
 		sessionID, sessionFile = id, file

@@ -19,6 +19,7 @@ import (
 
 	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
+	"github.com/mouriya-s-lab/meerkat/packages/authbridge"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/api"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/app"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
@@ -116,6 +117,22 @@ func runDaemon(ctx context.Context, root string) error {
 		}
 	}
 	reg := sessions.NewRegistry(runners)
+	auth := authbridge.Config{
+		AuthDir: cfg.Runtime.OMP.AgentDir,
+		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Executable, AgentDir: cfg.Runtime.OMP.AgentDir},
+		HasActiveSessions: func(rt authbridge.Runtime) bool {
+			return reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
+		},
+		OperatorToken: os.Getenv("MEERKAT_AUTH_TOKEN"),
+	}
+	if a := cfg.Runtime.Agy; a != nil {
+		auth.Agy = &authbridge.AgyConfig{Bin: a.Bin, DataDir: a.DataDir}
+	}
+	bridge, err := authbridge.New(auth)
+	if err != nil {
+		return err
+	}
+	defer bridge.Close()
 	runner := panel.New(cfg, gh, project, reg, tally.New(cfg, gh, project))
 	d, err := daemon.New(ctx, cfg, gh, project, runner)
 	if err != nil {
@@ -133,7 +150,7 @@ func runDaemon(ctx context.Context, root string) error {
 		cancel()
 		<-ran
 	}()
-	srv := api.New(d, reg, cfg.Goals, cfg.Loaded, cfg.Repos.Agenda.Repo, cfg.Runtime.SessionsDir, startedAt)
+	srv := api.New(d, reg, cfg.Goals, cfg.Loaded, cfg.Repos.Agenda.Repo, cfg.Runtime.SessionsDir, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken})
 	slog.Info("daemon listening", "addr", cfg.Runtime.Daemon.Listen, "project", project.ID, "issues", len(d.Queue()))
 	return serve(ctx, cfg.Runtime.Daemon.Listen, srv.Handler())
 }

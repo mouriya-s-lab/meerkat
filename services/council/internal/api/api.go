@@ -1,5 +1,6 @@
 // Package api serves the daemon's HTTP API: health, sessions and the queue, the event endpoint
-// the council webhook entry point forwards issue events to, and the configuration report and check.
+// the council webhook entry point forwards issue events to, the configuration report and check,
+// and the runtime login routes under /v1/auth.
 package api
 
 import (
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/authbridge"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/daemon"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
@@ -47,10 +49,16 @@ type Server struct {
 	agendaRepo  string
 	sessionsDir string
 	startedAt   time.Time
+	auth        Auth
 }
 
-func New(d Daemon, reg *sessions.Registry, goals config.Goals, loaded config.Loaded, agendaRepo, sessionsDir string, startedAt time.Time) *Server {
-	return &Server{daemon: d, sessions: reg, goals: goals, loaded: loaded, agendaRepo: agendaRepo, sessionsDir: sessionsDir, startedAt: startedAt}
+type Auth struct {
+	Bridge        *authbridge.Bridge
+	OperatorToken string
+}
+
+func New(d Daemon, reg *sessions.Registry, goals config.Goals, loaded config.Loaded, agendaRepo, sessionsDir string, startedAt time.Time, auth Auth) *Server {
+	return &Server{daemon: d, sessions: reg, goals: goals, loaded: loaded, agendaRepo: agendaRepo, sessionsDir: sessionsDir, startedAt: startedAt, auth: auth}
 }
 
 // Handler returns the API routes wrapped with CORS headers.
@@ -58,16 +66,19 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/queue", s.queue)
-	mux.HandleFunc("POST /v1/queue/rebuild", s.rebuildQueue)
-	mux.HandleFunc("POST /v1/queue/{number}/retry", s.retryIssue)
+	mux.Handle("POST /v1/queue/rebuild", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.rebuildQueue)))
+	mux.Handle("POST /v1/queue/{number}/retry", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.retryIssue)))
 	mux.HandleFunc("POST /v1/events", s.event)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)
 	mux.HandleFunc("GET /v1/sessions/{id}/log", s.sessionLog)
 	mux.HandleFunc("GET /v1/config", s.loadedConfig)
 	mux.HandleFunc("POST /v1/config/check", s.checkConfig)
+	if s.auth.Bridge != nil {
+		s.auth.Bridge.Register(mux)
+	}
 	mux.HandleFunc("OPTIONS /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

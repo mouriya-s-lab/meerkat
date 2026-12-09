@@ -114,7 +114,7 @@ func running(t *testing.T, d *daemon.Daemon) context.CancelFunc {
 func serverFor(d Daemon) http.Handler {
 	var goals config.Goals
 	var loaded config.Loaded
-	return New(d, nil, goals, loaded, "o/agenda", "", time.Now()).Handler()
+	return New(d, nil, goals, loaded, "o/agenda", "", time.Now(), Auth{}).Handler()
 }
 
 func post(ctx context.Context, h http.Handler, path string) *httptest.ResponseRecorder {
