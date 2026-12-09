@@ -10,6 +10,8 @@ pub use schema::{
 };
 pub use theme::{ColorToken, FontToken, LengthToken, Theme, ThemeColor};
 
+use crate::target::{ConfigSource, Platform};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
     pub endpoints: Endpoints,
@@ -54,16 +56,16 @@ pub fn blob_sha(bytes: &[u8]) -> String {
 }
 
 impl AppConfig {
-    fn of(config: Config, theme: Theme, loaded: Vec<LoadedFile>) -> Self {
+    fn of(config: Config, theme: Theme, loaded: Vec<LoadedFile>, platform: Platform) -> Self {
         let Config {
             meerkat,
             repos,
             project,
         } = config;
-        #[cfg(target_arch = "wasm32")]
-        let endpoints = meerkat.targets.web;
-        #[cfg(not(target_arch = "wasm32"))]
-        let endpoints = meerkat.targets.macos;
+        let endpoints = match platform {
+            Platform::Macos => meerkat.targets.macos,
+            Platform::Web => meerkat.targets.web,
+        };
         Self {
             endpoints,
             config_repo: meerkat.config,
@@ -93,6 +95,7 @@ fn assemble(
     theme: &[u8],
     repos: &[u8],
     project: &[u8],
+    platform: Platform,
 ) -> Result<AppConfig, ConfigError> {
     let loaded = [
         LoadedFile::of(schema::MEERKAT_FILE, meerkat),
@@ -111,6 +114,7 @@ fn assemble(
         config,
         theme::parse(text_of(theme::THEME_FILE, theme)?)?,
         loaded,
+        platform,
     ))
 }
 
@@ -123,69 +127,57 @@ pub const FILES: [&str; 4] = [
 
 pub fn check(files: [&[u8]; 4]) -> Result<(), ConfigError> {
     let [meerkat, theme, repos, project] = files;
-    assemble(meerkat, theme, repos, project).map(drop)
+    assemble(meerkat, theme, repos, project, Platform::Web).map(drop)
 }
 
 pub const CONFIG_DIR_VAR: &str = "MEERKAT_CONFIG_DIR";
 
-#[cfg(target_arch = "wasm32")]
-pub async fn load() -> Result<AppConfig, ConfigError> {
-    let meerkat = fetch(schema::MEERKAT_FILE).await?;
-    let theme = fetch(theme::THEME_FILE).await?;
-    let repos = fetch(schema::REPOS_FILE).await?;
-    let project = fetch(schema::PROJECT_FILE).await?;
-    assemble(&meerkat, &theme, &repos, &project)
+pub async fn load(source: &ConfigSource, platform: Platform) -> Result<AppConfig, ConfigError> {
+    let meerkat = read(source, schema::MEERKAT_FILE).await?;
+    let theme = read(source, theme::THEME_FILE).await?;
+    let repos = read(source, schema::REPOS_FILE).await?;
+    let project = read(source, schema::PROJECT_FILE).await?;
+    assemble(&meerkat, &theme, &repos, &project, platform)
 }
 
-#[cfg(target_arch = "wasm32")]
-async fn fetch(file: &'static str) -> Result<Vec<u8>, ConfigError> {
-    use nsh_core::prelude::HttpRequest;
-
-    let url = format!("{}/config/{file}", origin());
-    crate::http::bytes(HttpRequest::get(url))
-        .await
-        .map_err(|failure| ConfigError {
-            file: file.to_owned(),
-            path: String::new(),
-            message: Problem::Unreachable(Box::new(failure)),
-        })
-}
-
-#[cfg(target_arch = "wasm32")]
-fn origin() -> String {
-    web_sys::window()
-        .and_then(|window| window.location().origin().ok())
-        .unwrap_or_default()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn dir() -> Result<std::path::PathBuf, ConfigError> {
-    std::env::var_os(CONFIG_DIR_VAR)
-        .filter(|dir| !dir.is_empty())
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| ConfigError {
+async fn read(source: &ConfigSource, file: &'static str) -> Result<Vec<u8>, ConfigError> {
+    match source {
+        ConfigSource::Unset => Err(ConfigError {
             file: CONFIG_DIR_VAR.to_owned(),
             path: String::new(),
             message: Problem::DirUnset,
-        })
+        }),
+        ConfigSource::Url { base } => {
+            let url = format!("{}/{file}", base.trim_end_matches('/'));
+            crate::http::bytes(nsh_core::prelude::HttpRequest::get(url))
+                .await
+                .map_err(|failure| ConfigError {
+                    file: file.to_owned(),
+                    path: String::new(),
+                    message: Problem::Unreachable(Box::new(failure)),
+                })
+        }
+        ConfigSource::Dir { path } => read_dir(std::path::Path::new(path), file),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load() -> Result<AppConfig, ConfigError> {
-    let dir = dir()?;
-    let read = |file: &'static str| {
-        let path = dir.join(file);
-        std::fs::read(&path).map_err(|error| ConfigError {
-            file: file.to_owned(),
-            path: String::new(),
-            message: Problem::Said(format!("{}: {error}", path.display())),
-        })
-    };
-    let meerkat = read(schema::MEERKAT_FILE)?;
-    let theme = read(theme::THEME_FILE)?;
-    let repos = read(schema::REPOS_FILE)?;
-    let project = read(schema::PROJECT_FILE)?;
-    assemble(&meerkat, &theme, &repos, &project)
+fn read_dir(dir: &std::path::Path, file: &'static str) -> Result<Vec<u8>, ConfigError> {
+    let path = dir.join(file);
+    std::fs::read(&path).map_err(|error| ConfigError {
+        file: file.to_owned(),
+        path: String::new(),
+        message: Problem::Said(format!("{}: {error}", path.display())),
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_dir(dir: &std::path::Path, file: &'static str) -> Result<Vec<u8>, ConfigError> {
+    Err(ConfigError {
+        file: file.to_owned(),
+        path: String::new(),
+        message: Problem::Said(format!("{}: no file system on the web", dir.display())),
+    })
 }
 
 #[cfg(test)]
@@ -221,7 +213,7 @@ mod tests {
     #[test]
     fn loading_records_each_files_blob_sha() {
         let [meerkat, theme, repos, project] = example();
-        let config = assemble(&meerkat, &theme, &repos, &project).unwrap();
+        let config = assemble(&meerkat, &theme, &repos, &project, Platform::Macos).unwrap();
         let expected = [
             (schema::MEERKAT_FILE, &meerkat),
             (theme::THEME_FILE, &theme),
@@ -240,7 +232,7 @@ mod tests {
     fn a_bad_file_names_itself_and_its_key() {
         let [meerkat, theme, repos, project] = example();
         let unknown = String::from_utf8(meerkat).unwrap() + "unexpectedKey: 1\n";
-        let error = assemble(unknown.as_bytes(), &theme, &repos, &project).unwrap_err();
+        let error = assemble(unknown.as_bytes(), &theme, &repos, &project, Platform::Macos).unwrap_err();
         assert_eq!(error.file, schema::MEERKAT_FILE);
         assert_eq!(error.path, "unexpectedKey");
         assert!(matches!(&error.message, Problem::Said(said) if said.contains("unknown field")), "{:?}", error.message);
@@ -249,7 +241,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_utf8_is_an_error() {
         let [_, theme, repos, project] = example();
-        let error = assemble(&[0xff, 0xfe], &theme, &repos, &project).unwrap_err();
+        let error = assemble(&[0xff, 0xfe], &theme, &repos, &project, Platform::Macos).unwrap_err();
         assert_eq!(error.file, schema::MEERKAT_FILE);
         assert!(matches!(error.message, Problem::NotUtf8(_)), "{:?}", error.message);
     }
