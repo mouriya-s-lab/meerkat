@@ -244,7 +244,9 @@ func backfillMeta(f *File, rec failureRecord) bool {
 // A failure record whose session file omp never wrote yields an entry of its own, so a
 // session killed before its first write still appears in the list. A missing dir yields no
 // files.
-func ScanDir(dir string) ([]*File, error) {
+func ScanDir(dir string) ([]*File, error) { return scan(dir, true) }
+
+func scan(dir string, withOrphans bool) ([]*File, error) {
 	var files []*File
 	var orphans []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -267,7 +269,7 @@ func ScanDir(dir string) ([]*File, error) {
 				return err
 			}
 			files = append(files, f)
-		case strings.HasSuffix(path, ".meerkat-failure.json"):
+		case withOrphans && strings.HasSuffix(path, ".meerkat-failure.json"):
 			orphans = append(orphans, path)
 		}
 		return nil
@@ -528,7 +530,7 @@ func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, e
 
 // FindFile returns the session file under dir whose header id is id.
 func FindFile(dir, id string) (string, bool, error) {
-	files, err := ScanDir(dir)
+	files, err := scan(dir, false)
 	if err != nil {
 		return "", false, err
 	}

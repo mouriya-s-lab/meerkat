@@ -144,6 +144,20 @@ func TestForkFile(t *testing.T) {
 	}
 }
 
+func TestContextOfSeatWithoutProxyMapping(t *testing.T) {
+	r := &run{Runner: &Runner{cfg: &config.Config{}}, job: Job{Ref: queue.Ref("o/agenda#7")}}
+	seat := config.Seat{ID: "Judge", Rights: []config.Right{config.RightArbitrate}}
+	b, err := json.Marshal(r.contextOf(seat, Step{}, issue{}, []string{"D7-01"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"others":[]`, `"content":[]`, `"design":[]`, `"omp":[]`, `"humanIssues":[]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("MEERKAT_CONTEXT %s lacks %s", b, want)
+		}
+	}
+}
+
 // omittedDeliverArgs is what a real draft session sends: rows whose deliver key is absent.
 const omittedDeliverArgs = `{"rows":[{"id":"S1-01","what":"决策:结论","where":"X.md","how":"读X后给结论","tradeoff":"无","category":"意图","missingDesign":false}],"supersedes":[],"settle":null,"withdrawn":null}`
 
