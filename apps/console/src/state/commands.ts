@@ -3,7 +3,8 @@ import { Menu } from "nsh/desktop";
 import { chooseLang, lang } from "../i18n";
 import { menu, PAGES, pageTitle, type Page } from "../i18n/common";
 import { refresh } from "./console";
-import { go, paletteOpen } from "./nav";
+import { go, page, paletteOpen } from "./nav";
+import { recheck } from "./settings";
 
 export const PAGE_KEYS: Record<Page, string> = {
   overview: "mod+1",
@@ -18,14 +19,19 @@ export const SETTINGS_KEY = "mod+,";
 export const REFRESH_KEY = "mod+r";
 export const PALETTE_KEY = "mod+k";
 
+export function refreshAll(): void {
+  refresh();
+  if (page() === "settings") void recheck();
+}
+
 export function togglePalette(): void {
   paletteOpen.update((open) => !open);
 }
 
 export function installCommands(): void {
-  for (const page of PAGES) keymap.bind(PAGE_KEYS[page], () => go(page), { scope: "app" });
+  for (const target of PAGES) keymap.bind(PAGE_KEYS[target], () => go(target), { scope: "app" });
   keymap.bind(SETTINGS_KEY, () => go("settings"), { scope: "app" });
-  keymap.bind(REFRESH_KEY, () => refresh(), { scope: "app" });
+  keymap.bind(REFRESH_KEY, () => refreshAll(), { scope: "app" });
   keymap.bind(PALETTE_KEY, () => togglePalette(), { scope: "app" });
   effect(() => {
     const current = lang();
@@ -60,7 +66,7 @@ export function installCommands(): void {
         label: menu.view(),
         submenu: [
           { label: menu.commandPalette(), shortcut: PALETTE_KEY, onSelect: togglePalette },
-          { label: menu.refresh(), shortcut: REFRESH_KEY, onSelect: refresh },
+          { label: menu.refresh(), shortcut: REFRESH_KEY, onSelect: refreshAll },
           { type: "separator" },
           { label: "中文", checked: current === "zh", onSelect: () => chooseLang("zh") },
           { label: "English", checked: current === "en", onSelect: () => chooseLang("en") },
@@ -70,7 +76,7 @@ export function installCommands(): void {
       },
       {
         label: menu.go(),
-        submenu: PAGES.map((page) => ({ label: pageTitle(page), shortcut: PAGE_KEYS[page], onSelect: () => go(page) })),
+        submenu: PAGES.map((target) => ({ label: pageTitle(target), shortcut: PAGE_KEYS[target], onSelect: () => go(target) })),
       },
       {
         label: menu.window(),

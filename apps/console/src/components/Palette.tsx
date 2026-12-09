@@ -3,8 +3,8 @@ import { Command, Dialog, type CommandItem } from "nsh/base";
 import { Icon } from "meerkat-native";
 import { chooseLang, lang } from "../i18n";
 import { PAGES, palette, sessionKind, type Page } from "../i18n/common";
-import { paletteData, refresh, rewarm } from "../state/console";
-import { PAGE_KEYS, REFRESH_KEY } from "../state/commands";
+import { paletteData, rewarm } from "../state/console";
+import { PAGE_KEYS, REFRESH_KEY, refreshAll } from "../state/commands";
 import { go, openDetail, paletteOpen, showIssues, showSession, type ProgramId } from "../state/nav";
 
 const PER_GROUP = 6;
@@ -34,7 +34,7 @@ function run(action: Action): void {
       go(action.page);
       return;
     case "refresh":
-      refresh();
+      refreshAll();
       return;
     case "show":
       showIssues(action.view);

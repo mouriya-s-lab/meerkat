@@ -3,8 +3,8 @@ import { Button, TitleBar } from "nsh/base";
 import { Icon, type Count, type IconName, type ProgramStatus, type RateView } from "meerkat-native";
 import { pageTitle, PAGES, program, shell, status, type Page } from "../i18n/common";
 import { hm } from "../i18n/time";
-import { lastRefresh, now, refresh, settings, shellView } from "../state/console";
-import { PALETTE_KEY, togglePalette } from "../state/commands";
+import { lastRefresh, now, settings, shellView } from "../state/console";
+import { PALETTE_KEY, refreshAll, togglePalette } from "../state/commands";
 import { go, page } from "../state/nav";
 import { Hairline, IconButton, Meter, roleText, Title } from "./ui";
 import { Palette } from "./Palette";
@@ -210,7 +210,7 @@ function PageToolbar(props: { wide: boolean }) {
       </If>
       <View class="flex-1" />
       <Text testID="updated" class="text-(length:--text-small) tabular-nums text-ink-3">{shell.updated(lastRefresh(), now())}</Text>
-      <IconButton icon="refresh" label={shell.refresh()} onPress={refresh} />
+      <IconButton icon="refresh" label={shell.refresh()} onPress={refreshAll} />
     </>
   );
   return (
