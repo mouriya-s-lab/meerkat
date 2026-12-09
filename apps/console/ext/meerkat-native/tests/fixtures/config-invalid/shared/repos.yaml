@@ -1,0 +1,8 @@
+agenda:
+  repo: mouriya-s-lab/meerkat-e2e-agenda
+  project: { owner: mouriya-s-lab, number: 1 }
+code:
+  - repo: mouriya-s-lab/meerkat-e2e-code
+    cwd: /tmp/q23/meerkat-e2e-code
+design: [mouriya-s-lab/meerkat-e2e-design]
+omp: []

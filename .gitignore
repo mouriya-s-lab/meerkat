@@ -1,2 +1,3 @@
 /apps/console/target/
 /apps/console/.nsh/
+/apps/console/ext/meerkat-native/target/
