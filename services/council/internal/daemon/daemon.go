@@ -70,6 +70,8 @@ type Daemon struct {
 	panels   Panels
 	started  time.Time
 	events   chan int
+	commands chan command
+	stopped  chan struct{}
 	finished chan *livePanel
 	queue    atomic.Pointer[queue.Queue]
 
@@ -77,6 +79,7 @@ type Daemon struct {
 	records map[int]record
 	live    map[int]*livePanel
 	dirty   map[int]bool
+	retries map[queue.Ref]bool
 }
 
 // New records the process start time, performs the startup full rebuild (with admission) and
@@ -84,8 +87,8 @@ type Daemon struct {
 func New(ctx context.Context, cfg *config.Config, gh GitHub, project github.Project, panels Panels) (*Daemon, error) {
 	d := &Daemon{
 		cfg: cfg, gh: gh, project: project, panels: panels, started: time.Now(),
-		events: make(chan int, 64), finished: make(chan *livePanel),
-		records: map[int]record{}, live: map[int]*livePanel{}, dirty: map[int]bool{},
+		events: make(chan int, 64), commands: make(chan command), stopped: make(chan struct{}), finished: make(chan *livePanel),
+		records: map[int]record{}, live: map[int]*livePanel{}, dirty: map[int]bool{}, retries: map[queue.Ref]bool{},
 	}
 	if err := d.rebuild(ctx); err != nil {
 		return nil, fmt.Errorf("startup rebuild: %w", err)
@@ -121,18 +124,16 @@ func (d *Daemon) Run(ctx context.Context) {
 	defer tick.Stop()
 	d.schedule(ctx, d.started)
 	for {
-		var resumeBefore time.Time
+		var p pass
 		select {
 		case <-ctx.Done():
+			close(d.stopped)
 			d.shutdown()
 			return
 		case <-tick.C:
-			if err := d.rebuild(ctx); err != nil {
-				slog.Error("full rebuild failed; keeping the previous copy", "err", err)
-				continue
-			}
-			slog.Info("full rebuild", "issues", len(d.records))
-			resumeBefore = d.started
+			p = d.fullRebuild(ctx)
+		case c := <-d.commands:
+			p = d.execute(ctx, c)
 		case n := <-d.events:
 			if err := d.refresh(ctx, n); err != nil {
 				slog.Error("issue refresh failed", "issue", n, "err", err)
@@ -146,10 +147,27 @@ func (d *Daemon) Run(ctx context.Context) {
 				slog.Error("issue refresh failed", "issue", lp.number, "err", err)
 			}
 		}
+		if p.skip {
+			continue
+		}
 		d.retryDirty(ctx)
 		d.admitAndPublish(ctx)
-		d.schedule(ctx, resumeBefore)
+		d.schedule(ctx, p.resumeBefore)
 	}
+}
+
+type pass struct {
+	skip         bool
+	resumeBefore time.Time
+}
+
+func (d *Daemon) fullRebuild(ctx context.Context) pass {
+	if err := d.rebuild(ctx); err != nil {
+		slog.Error("full rebuild failed; keeping the previous copy", "err", err)
+		return pass{skip: true}
+	}
+	slog.Info("full rebuild", "issues", len(d.records))
+	return pass{resumeBefore: d.started}
 }
 
 func (d *Daemon) retryDirty(ctx context.Context) {
@@ -220,6 +238,11 @@ func (d *Daemon) refreshDecided(ctx context.Context, number int) error {
 // maxConcurrentPanels.
 func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 	q := d.Queue()
+	for ref := range d.retries {
+		if e, ok := q.Find(ref); !ok || !e.State.Retryable() {
+			delete(d.retries, ref)
+		}
+	}
 	humanPending := queue.HumanPending(q)
 	var stopped []*livePanel
 	for n, lp := range d.live {
@@ -269,7 +292,7 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 		}
 	}
 	slots := d.cfg.Council.MaxConcurrentPanels - len(d.live)
-	for _, c := range queue.Candidates(q, skip, resumeBefore) {
+	for _, c := range queue.Candidates(q, skip, resumeBefore, d.retries) {
 		if slots <= 0 {
 			return
 		}
@@ -288,6 +311,7 @@ func (d *Daemon) start(ctx context.Context, r record, start queue.Start, humans 
 	pctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	lp := &livePanel{number: r.issue.Number, ref: r.issue.Ref, human: r.issue.Kind == queue.KindHuman, cancel: cancel, done: make(chan struct{})}
 	d.live[lp.number] = lp
+	delete(d.retries, r.issue.Ref)
 	job := panel.Job{
 		Ref: r.issue.Ref, ItemID: r.itemID, Agenda: r.issue.Agenda, Start: start,
 		HumanIssues: slices.Clone(humans),

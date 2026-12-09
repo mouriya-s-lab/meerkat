@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/daemon"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 )
@@ -33,6 +35,8 @@ type Daemon interface {
 	// Notify hands the issue number to the refresh worker; it returns when the worker accepted
 	// it or ctx ends.
 	Notify(ctx context.Context, number int) error
+	Rebuild(ctx context.Context) error
+	Retry(ctx context.Context, number int) error
 }
 
 type Server struct {
@@ -54,6 +58,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/queue", s.queue)
+	mux.HandleFunc("POST /v1/queue/rebuild", s.rebuildQueue)
+	mux.HandleFunc("POST /v1/queue/{number}/retry", s.retryIssue)
 	mux.HandleFunc("POST /v1/events", s.event)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)
 	mux.HandleFunc("GET /v1/sessions/{id}/log", s.sessionLog)
@@ -80,6 +86,35 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) queue(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.daemon.Queue())
+}
+
+func (s *Server) rebuildQueue(w http.ResponseWriter, r *http.Request) {
+	if err := s.daemon.Rebuild(r.Context()); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"rebuild": "accepted"})
+}
+
+func (s *Server) retryIssue(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.PathValue("number"))
+	if err != nil || n <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "issue number must be a positive integer")
+		return
+	}
+	err = s.daemon.Retry(r.Context(), n)
+	var unknown daemon.UnknownIssueError
+	var conflict daemon.ConflictError
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusAccepted, map[string]string{"retry": "accepted", "issue": string(queue.FormatRef(s.agendaRepo, n))})
+	case errors.As(err, &unknown):
+		writeError(w, http.StatusNotFound, "unknown_issue", err.Error())
+	case errors.As(err, &conflict):
+		writeError(w, http.StatusConflict, "conflict", err.Error())
+	default:
+		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+	}
 }
 
 func (s *Server) loadedConfig(w http.ResponseWriter, _ *http.Request) {

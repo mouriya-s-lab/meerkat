@@ -321,6 +321,25 @@ func AgendaNumber(prefix, agenda string) int {
 	return n
 }
 
+func (q Queue) Find(ref Ref) (Entry, bool) {
+	i := slices.IndexFunc(q, func(e Entry) bool { return e.Ref == ref })
+	if i < 0 {
+		return Entry{}, false
+	}
+	return q[i], true
+}
+
+func (s State) Retryable() bool {
+	switch s {
+	case StateFailed, StateDeliberating, StateInterrupted:
+		return true
+	case StateDecided, StateSuperseded, StateClosed, StateBlocked, StateHeld, StateReady:
+		return false
+	default:
+		panic(fmt.Sprintf("unhandled queue state %q", s))
+	}
+}
+
 // Human reports whether the entry is a human issue.
 func (e Entry) Human() bool { return e.human }
 
@@ -357,14 +376,14 @@ type Candidate struct {
 
 // Candidates returns, in queue order, the issues without a live panel that a panel may be started
 // for: ready ones are convened; interrupted ones are resumed; failed ones, and deliberating ones
-// without a live panel, are resumed only when their latest meerkat:panel comment was created before
-// resumeBefore, so a panel that failed or was left in this daemon process is never restarted by
-// it; decided ones whose decision is not fully published are resumed on every full rebuild. The
-// daemon passes its start time on full rebuilds and the zero time, which resumes none of them, on
-// single-issue refreshes. Closed issues are never candidates except a decided one whose publish is
-// unfinished: the publish closes the issue before its last write, Status=Done. Superseded, closed,
-// held and blocked issues are never candidates.
-func Candidates(q Queue, live map[Ref]bool, resumeBefore time.Time) []Candidate {
+// without a live panel, are resumed when they are in retry or when their latest meerkat:panel
+// comment was created before resumeBefore, so a panel that failed or was left in this daemon
+// process is restarted only by a retry; decided ones whose decision is not fully published are
+// resumed on every full rebuild. The daemon passes its start time on full rebuilds and the zero
+// time, which resumes none of them, on single-issue refreshes. Closed issues are never candidates
+// except a decided one whose publish is unfinished: the publish closes the issue before its last
+// write, Status=Done. Superseded, closed, held and blocked issues are never candidates.
+func Candidates(q Queue, live map[Ref]bool, resumeBefore time.Time, retry map[Ref]bool) []Candidate {
 	var out []Candidate
 	for _, e := range q {
 		if live[e.Ref] || e.Agenda == nil || (e.Closed && !(e.State == StateDecided && e.unpublished)) {
@@ -376,7 +395,7 @@ func Candidates(q Queue, live map[Ref]bool, resumeBefore time.Time) []Candidate 
 		case StateInterrupted:
 			out = append(out, Candidate{e.Ref, StartResume})
 		case StateFailed, StateDeliberating:
-			if e.panelAt.Before(resumeBefore) {
+			if retry[e.Ref] || e.panelAt.Before(resumeBefore) {
 				out = append(out, Candidate{e.Ref, StartResume})
 			}
 		case StateDecided:

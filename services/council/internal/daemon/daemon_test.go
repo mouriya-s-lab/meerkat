@@ -30,10 +30,11 @@ func (f *fakePanels) Run(ctx context.Context, j panel.Job) {
 type write struct{ item, field, value string }
 
 type fakeGitHub struct {
-	items    []github.Item
-	comments map[int][]github.Comment
-	blockers map[int][]github.IssueRef
-	writes   []write
+	items        []github.Item
+	comments     map[int][]github.Comment
+	blockers     map[int][]github.IssueRef
+	writes       []write
+	projectCalls int
 	// call counts of the REST reads a rebuild may reuse its way past.
 	commentsCalls map[int]int
 	blockedCalls  map[int]int
@@ -42,6 +43,7 @@ type fakeGitHub struct {
 }
 
 func (f *fakeGitHub) ProjectItems(context.Context, string) ([]github.Item, error) {
+	f.projectCalls++
 	return f.items, nil
 }
 
