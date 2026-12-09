@@ -1,5 +1,5 @@
-// Package github reads issues and issue comments through the GitHub REST API. The program only
-// reads GitHub; the plugin's tools write it (C4: no arrow from the program to the repositories).
+// Package github talks to GitHub through the go-gh REST and GraphQL clients: the program reads issues
+// and issue comments, and the MCP tool handlers write issues, comments, sub-issues and Project items.
 package github
 
 import (
@@ -16,15 +16,24 @@ import (
 // Client is the shared REST client, authenticated with the token from GH_TOKEN.
 type Client struct {
 	rest *api.RESTClient
+	gql  *api.GraphQLClient
 }
 
 // New returns a client for github.com authenticated with token.
 func New(token string) (*Client, error) {
-	rest, err := api.NewRESTClient(api.ClientOptions{Host: "github.com", AuthToken: token, Timeout: 60 * time.Second})
+	return NewWithOptions(api.ClientOptions{Host: "github.com", AuthToken: token, Timeout: 60 * time.Second})
+}
+
+func NewWithOptions(opts api.ClientOptions) (*Client, error) {
+	rest, err := api.NewRESTClient(opts)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{rest: rest}, nil
+	gql, err := api.NewGraphQLClient(opts)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{rest: rest, gql: gql}, nil
 }
 
 // Issue is an issue (not a pull request).

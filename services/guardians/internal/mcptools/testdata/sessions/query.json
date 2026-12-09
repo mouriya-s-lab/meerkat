@@ -1,0 +1,38 @@
+{
+  "goalTools": ["meerkat_reply", "meerkat_replace", "meerkat_escalate"],
+  "continue": "Settle the worker's ask with meerkat_reply, meerkat_replace or meerkat_escalate.",
+  "meta": {
+    "kind": "query",
+    "base": "main",
+    "model": "test/model",
+    "ref": "acme/code#3",
+    "ask": 3211450987
+  },
+  "github": {
+    "agendaRepo": "acme/agenda",
+    "project": { "owner": "acme", "number": 7 },
+    "fields": {
+      "status": {
+        "name": "Status",
+        "options": { "todo": "Todo", "inProgress": "In Progress", "done": "Done", "superseded": "Superseded" }
+      },
+      "kind": {
+        "name": "Kind",
+        "options": { "human": "Human", "agenda": "Agenda", "implementation": "Implementation" }
+      },
+      "agenda": { "name": "Agenda" },
+      "proposer": {
+        "name": "Proposer",
+        "options": { "human": "Human", "guardians": "Guardians", "coordination": "Coordination" }
+      }
+    },
+    "code": [
+      { "repo": "acme/code", "cwd": "/work/my code (v2)/ü" },
+      { "repo": "acme/docs", "cwd": "/work/docs" }
+    ]
+  },
+  "link": {
+    "base": "https://dispatch.example/launch/",
+    "frontend": { "kind": "terminal" }
+  }
+}
