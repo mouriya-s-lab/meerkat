@@ -97,6 +97,7 @@ mod tests {
             error: None,
             reference: None,
             parent: None,
+            usage: None,
         })
         .into();
         let rows: Vec<_> = sessions.iter().map(|s| (Program::Council, s)).collect();

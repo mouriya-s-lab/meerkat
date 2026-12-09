@@ -1,5 +1,6 @@
 
 use crate::{
+    auth::view::AuthProblem,
     config::Attention,
     detail::OpenEscalation,
     failure::Failure,
@@ -16,6 +17,8 @@ pub enum Concern {
     BaseFailed(Base),
     RewarmFailed(Base),
     BaseStale(Base),
+    ForkDegraded(Base),
+    Auth(AuthProblem),
     SessionFailed {
         program: Program,
         session: Session,
@@ -43,6 +46,7 @@ pub struct ProgramView<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Inputs<'a> {
     pub bases: Option<&'a [Base]>,
+    pub auth: &'a [AuthProblem],
     pub queue: Option<&'a [QueueEntry]>,
     pub escalations: Option<&'a [OpenEscalation]>,
     pub rate: Option<&'a RateLimit>,
@@ -75,6 +79,14 @@ pub fn concerns(inputs: Inputs<'_>, settings: &Attention) -> Vec<Concern> {
             .cloned()
             .map(Concern::BaseStale),
     );
+    concerns.extend(
+        bases
+            .iter()
+            .filter(|base| base.fork_degraded && base.state != BaseState::Failed)
+            .cloned()
+            .map(Concern::ForkDegraded),
+    );
+    concerns.extend(inputs.auth.iter().cloned().map(Concern::Auth));
     let window_ms = f64::from(settings.session_failure_hours.get()) * 3_600_000.0;
     for view in [inputs.council, inputs.guardians] {
         concerns.extend(
@@ -136,8 +148,12 @@ impl Concern {
             | Concern::RewarmFailed(_)
             | Concern::SessionFailed { .. }
             | Concern::AgendaFailed(_)
+            | Concern::Auth(_)
             | Concern::Unreachable { .. } => true,
-            Concern::BaseStale(_) | Concern::EscalationOpen(_) | Concern::RateLow { .. } => false,
+            Concern::BaseStale(_)
+            | Concern::ForkDegraded(_)
+            | Concern::EscalationOpen(_)
+            | Concern::RateLow { .. } => false,
         }
     }
 
@@ -148,14 +164,17 @@ impl Concern {
                 .as_ref()
                 .and_then(|last| time::parse_ms(&last.at))
                 .or_else(|| base.warmed_at.as_deref().and_then(time::parse_ms)),
-            Concern::BaseStale(base) => base.warmed_at.as_deref().and_then(time::parse_ms),
+            Concern::BaseStale(base) | Concern::ForkDegraded(base) => {
+                base.warmed_at.as_deref().and_then(time::parse_ms)
+            }
             Concern::SessionFailed { session, .. } => {
                 time::parse_ms(session.ended_at.as_deref().unwrap_or(&session.started_at))
             }
             Concern::EscalationOpen(escalation) => time::parse_ms(&escalation.created_at),
-            Concern::AgendaFailed(_) | Concern::Unreachable { .. } | Concern::RateLow { .. } => {
-                None
-            }
+            Concern::AgendaFailed(_)
+            | Concern::Auth(_)
+            | Concern::Unreachable { .. }
+            | Concern::RateLow { .. } => None,
         }
     }
 }
@@ -206,11 +225,11 @@ impl Need {
     fn rank(&self) -> u8 {
         match self {
             Need::One(Concern::AgendaFailed(_)) => 0,
-            Need::One(Concern::Unreachable { .. }) => 1,
+            Need::One(Concern::Unreachable { .. } | Concern::Auth(_)) => 1,
             Need::One(Concern::BaseFailed(_) | Concern::RewarmFailed(_)) => 2,
             Need::Sessions(_) | Need::One(Concern::SessionFailed { .. }) => 3,
             Need::One(Concern::EscalationOpen(_)) => 4,
-            Need::One(Concern::BaseStale(_)) => 5,
+            Need::One(Concern::BaseStale(_) | Concern::ForkDegraded(_)) => 5,
             Need::One(Concern::RateLow { .. }) => 6,
         }
     }
@@ -320,8 +339,10 @@ pub fn first_line(text: &str) -> &str {
 mod tests {
     use super::*;
     use crate::{
+        auth::AuthRuntime,
         config::RepoName,
         programs::{AgendaKind, LastWarm, WarmOutcome},
+        views::shell::ProgramId,
     };
 
     fn issue(n: u64) -> IssueRef {
@@ -343,6 +364,7 @@ mod tests {
             error: Some(format!("{error}\nmore")),
             reference: Some(issue(about)),
             parent: None,
+            usage: None,
         }
     }
 
@@ -412,11 +434,34 @@ mod tests {
                 last_success: None,
             },
             Concern::AgendaFailed(entry),
+            Concern::ForkDegraded(base(BaseState::Ready, false, None)),
+            Concern::Auth(AuthProblem::SignedOut {
+                runtime: AuthRuntime::Agy,
+                provider: "google".to_owned(),
+                name: "Antigravity".to_owned(),
+                programs: vec![ProgramId::Council],
+            }),
         ]);
         let ranks: Vec<u8> = needs.iter().map(Need::rank).collect();
-        assert_eq!(ranks, vec![0, 1, 3, 6]);
+        assert_eq!(ranks, vec![0, 1, 1, 3, 5, 6]);
         assert!(needs[0].failure());
-        assert!(!needs[3].failure());
+        assert!(needs[2].failure());
+        assert!(!needs[4].failure());
+        assert!(!needs[5].failure());
+    }
+
+    #[test]
+    fn a_degraded_fork_needs_a_rewarm_unless_the_base_already_failed() {
+        let degraded = |state| Base { fork_degraded: true, ..base(state, false, None) };
+        assert!(matches!(
+            base_concerns(&[degraded(BaseState::Ready)]).as_slice(),
+            [Concern::ForkDegraded(_)]
+        ));
+        assert!(matches!(
+            base_concerns(&[degraded(BaseState::Failed)]).as_slice(),
+            [Concern::BaseFailed(_)]
+        ));
+        assert!(base_concerns(&[base(BaseState::Ready, false, None)]).is_empty());
     }
 
     fn base(state: BaseState, stale: bool, last_warm: Option<(&str, WarmOutcome)>) -> Base {
@@ -436,6 +481,7 @@ mod tests {
                 outcome,
                 error: (outcome == WarmOutcome::Failed).then(|| "session timeout after 300s".to_owned()),
             }),
+            fork_degraded: false,
         }
     }
 
@@ -448,6 +494,7 @@ mod tests {
         concerns(
             Inputs {
                 bases: Some(bases),
+                auth: &[],
                 queue: None,
                 escalations: None,
                 rate: None,

@@ -5,12 +5,13 @@ use nsh_core::prelude::*;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::shell::{ApiId, ProgramId, Reach, SessionStateId, subject};
+use super::shell::{self, ApiId, ProgramId, Reach, SessionStateId, subject};
 use crate::{
     attention::first_line,
+    auth::view::StoreView,
     console::{Console, Ready},
     gh::rate::{Api, Bucket},
-    programs::{Base, BaseState, Program, Session, SessionState},
+    programs::{Base, BaseState, Program, Session, SessionState, Usage, UsageView},
     time,
 };
 
@@ -51,12 +52,14 @@ pub struct RuntimeBase {
     state: RuntimeBaseState,
     stale: bool,
     stale_reason: String,
+    fork_degraded: bool,
     error: Option<String>,
     last_failure: Option<WarmFailure>,
     warmed_at: Option<String>,
     warmed_ms: Option<f64>,
     fork_count: usize,
     failed_forks: usize,
+    usage: Option<UsageView>,
     forks: Vec<RuntimeFork>,
 }
 
@@ -93,6 +96,7 @@ pub struct RuntimeView {
     programs: Vec<RuntimeHealth>,
     buckets: Vec<RuntimeBucket>,
     limited_sessions: usize,
+    auth: Vec<StoreView>,
 }
 
 crate::js_out!(RuntimeView);
@@ -149,6 +153,7 @@ fn bases_view(bases: &[Base], sessions: &[Session], since: f64) -> Vec<RuntimeBa
                 },
                 stale: b.stale,
                 stale_reason: b.stale_reason.clone(),
+                fork_degraded: b.fork_degraded,
                 error: b.error.clone(),
                 last_failure: b.rewarm_failed().map(|last| WarmFailure {
                     at: last.at.clone(),
@@ -161,6 +166,7 @@ fn bases_view(bases: &[Base], sessions: &[Session], since: f64) -> Vec<RuntimeBa
                     .iter()
                     .filter(|(_, s)| s.state == SessionState::Failed)
                     .count(),
+                usage: Usage::sum(forks.iter().filter_map(|(_, s)| s.usage.as_ref())).map(UsageView::from),
                 forks: forks
                     .iter()
                     .take(8)
@@ -258,6 +264,7 @@ fn build(ready: &Ready, now: f64) -> RuntimeView {
             .map(|(api, b)| bucket_view(api, b, ready.config.attention.rate_limit_percent.get()))
             .collect(),
         limited_sessions,
+        auth: shell::auth_stores(ready),
     }
 }
 
@@ -335,5 +342,24 @@ mod tests {
             b.last_failure.as_ref().unwrap().error.as_deref(),
             Some("busy")
         );
+    }
+
+    #[test]
+    fn a_base_card_sums_the_cache_usage_of_its_forks_in_the_window() {
+        let base: Base = serde_json::from_value(json!({"id":"b","guardian":"g","repo":"r","model":"m","session":"p","state":"ready","stale":false,"warmedAt":"2026-11-07T10:00:00Z","forkDegraded":true})).unwrap();
+        let session = |id: &str, at: &str, usage: serde_json::Value| {
+            serde_json::from_value::<Session>(json!({"id":id,"parent":"p","startedAt":at,"state":"done","kind":"proxy","label":id,"model":"m","usage":usage})).unwrap()
+        };
+        let sessions = [
+            session("a", "2026-11-07T10:10:00Z", json!({"inputTokens":100,"cacheReadTokens":800,"cacheWriteTokens":100,"cacheHitRatio":0.8})),
+            session("b", "2026-11-07T10:20:00Z", json!({"inputTokens":300,"cacheReadTokens":600,"cacheWriteTokens":100,"cacheHitRatio":0.6})),
+            session("old", "2026-11-07T09:00:00Z", json!({"inputTokens":1000,"cacheReadTokens":0,"cacheWriteTokens":0,"cacheHitRatio":0.0})),
+        ];
+        let rows = bases_view(&[base], &sessions, time::parse_ms("2026-11-07T10:00:00Z").unwrap());
+        let usage = rows[0].usage.unwrap();
+        assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (400., 1400., 200.));
+        assert_eq!(usage.cache_hit_ratio, 0.7);
+        assert!(rows[0].fork_degraded);
+        assert_eq!(bases_view(&[], &sessions, 0.0), []);
     }
 }

@@ -661,9 +661,13 @@ pub fn edited(session: &Session, path: &str, edit: &SettingsEdit) -> Result<Stri
     };
     let spec = files::spec_of(path);
     let change = form::change_of(spec.as_ref(), &doc, edit).map_err(|error| SettingsEditError::from(&error))?;
-    change::apply(format, text, &change)
-        .map(|applied| applied.text)
-        .map_err(|error| SettingsEditError::from(&error))
+    let applied = change::apply(format, text, &change).map_err(|error| SettingsEditError::from(&error))?;
+    match form::excluded_by(spec.as_ref(), &doc, edit) {
+        Some(remove) => change::apply(format, &applied.text, &remove)
+            .map(|applied| applied.text)
+            .map_err(|error| SettingsEditError::from(&error)),
+        None => Ok(applied.text),
+    }
 }
 
 pub fn apply_edit(session: &mut Session, path: &str, edit: &SettingsEdit) -> Option<SettingsEditError> {

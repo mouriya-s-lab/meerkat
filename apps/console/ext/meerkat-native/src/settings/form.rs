@@ -21,6 +21,7 @@ pub struct FieldSpec {
     pub path: KeyPath,
     pub label: &'static str,
     pub spec: Spec,
+    pub excludes: Option<&'static str>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Spec {
@@ -75,12 +76,18 @@ impl FieldSpec {
         self.label = label;
         self
     }
+
+    pub fn excludes(mut self, sibling: &'static str) -> Self {
+        self.excludes = Some(sibling);
+        self
+    }
 }
 fn field(path: &'static str, spec: Spec) -> FieldSpec {
     FieldSpec {
         path: KeyPath::parse(path),
         label: path.rsplit('.').next().unwrap_or(path),
         spec,
+        excludes: None,
     }
 }
 pub fn section(id: &'static str, fields: Vec<FieldSpec>) -> SectionSpec {
@@ -767,7 +774,7 @@ pub fn attach(sections: &mut [SettingsSection], issues: Vec<SettingsIssue>) -> V
     rest
 }
 
-fn lookup<'a>(fields: &'a [FieldSpec], path: &[Seg]) -> Option<&'a Spec> {
+fn lookup<'a>(fields: &'a [FieldSpec], path: &[Seg]) -> Option<&'a FieldSpec> {
     fields.iter().find_map(|f| {
         let rest = path.strip_prefix(f.path.segs())?;
         let children = match &f.spec {
@@ -800,8 +807,32 @@ fn lookup<'a>(fields: &'a [FieldSpec], path: &[Seg]) -> Option<&'a Spec> {
             | Spec::Color
             | Spec::Swatches { .. } => None,
         };
-        children.or_else(|| rest.is_empty().then_some(&f.spec))
+        children.or_else(|| rest.is_empty().then_some(f))
     })
+}
+
+pub fn excluded_by(spec: Option<&FileSpec>, doc: &Value, edit: &SettingsEdit) -> Option<Change> {
+    let (path, filled) = match edit {
+        SettingsEdit::Set { path, value } => (
+            path,
+            match value {
+                SettingsScalar::Null => false,
+                SettingsScalar::Text { value } => !value.is_empty(),
+                SettingsScalar::Bool { .. } | SettingsScalar::Number { .. } => true,
+            },
+        ),
+        SettingsEdit::SetList { path, values } => (path, !values.is_empty()),
+        SettingsEdit::Rename { .. } | SettingsEdit::Add { .. } | SettingsEdit::Remove { .. } => return None,
+    };
+    let path = KeyPath::parse(path);
+    let sibling = spec?
+        .sections
+        .iter()
+        .find_map(|s| lookup(&s.fields, path.segs()))?
+        .excludes?;
+    let (parent, _) = path.parent()?;
+    let sibling = parent.key(sibling);
+    (filled && at(Some(doc), &sibling).is_some()).then_some(Change::Remove { path: sibling })
 }
 
 fn blank(node: &mut Node) {
@@ -881,6 +912,7 @@ pub fn change_of(
             .sections
             .iter()
             .find_map(|s| lookup(&s.fields, p.segs()))
+            .map(|f| &f.spec)
     };
     Ok(match edit {
         SettingsEdit::Set { path, value } => {

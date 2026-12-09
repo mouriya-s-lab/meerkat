@@ -59,6 +59,14 @@ fn env_var(_: &str) -> Option<String> {
     None
 }
 
+pub const AUTH_TOKEN_VAR: &str = "MEERKAT_AUTH_TOKEN";
+
+pub fn operator_token() -> Option<String> {
+    env_var(AUTH_TOKEN_VAR)
+        .map(|token| token.trim().to_owned())
+        .filter(|token| !token.is_empty())
+}
+
 #[module]
 pub struct Env;
 
