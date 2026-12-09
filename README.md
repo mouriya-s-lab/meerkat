@@ -1,8 +1,8 @@
-<img src="assets/icon.svg" alt="Meerkat" width="64" align="right" />
+<img src="apps/console/assets/icon.svg" alt="Meerkat" width="64" align="right" />
 
 # Meerkat
 
-Meerkat 是一套以 GitHub 仓库与 GitHub Project 为唯一状态源的多 Agent 软件项目管理与自动交付系统，本仓库是该系统的跨平台全局控制台（基于 [NSH](https://nsh.dev) 构建，同一套 Rust 代码可编译为 macOS 原生应用与 WebAssembly 静态站点）。
+Meerkat 是一套以 GitHub 仓库与 GitHub Project 为唯一状态源的多 Agent 软件项目管理与自动交付系统。本仓库按组件分层收纳 Meerkat 的全局控制台、议会、意图守护群以及它们共用的 `omp` RPC 客户端包，各组件在各自目录下独立构建。
 
 ---
 
@@ -62,80 +62,36 @@ flowchart LR
 
 ---
 
-## Meerkat 系列仓库
+## 仓库布局
 
-整个系统按职责拆分为独立仓库，各组件通过 GitHub 事件与轻量 HTTP 接口协同：
+根目录不放 `go.mod` 或 `Cargo.toml`：每个组件是一个独立的 Go 模块或 Cargo 项目，Go 模块之间由根目录的 `go.work` 组成工作区。
+
+| 路径 | 语言 / 技术栈 | 在系统中的角色 |
+|---|---|---|
+| [`apps/console`](apps/console/README.md) | Rust（NSH） | **全局控制台**：聚合展示 GitHub 与各守护进程状态，提供待办告警、议题 DAG、表决矩阵、实现时间线、精简决策日志、基座预热与多端配置联合校验提交。 |
+| [`services/council`](services/council/README.md) | Go + TypeScript | **议会守护进程与 `omp` 插件**：接收 GitHub Webhook，维护议题 DAG 队列，按轮次召集无头 `omp` 席位执行起草、投票、仲裁、修订与实现子 Issue 发布。 |
+| [`services/guardians`](services/guardians/README.md) | Go + TypeScript | **意图守护进程与 `omp` 插件**：管理预热基座会话，通过会话分叉服务议会代读请求与工人决策询问。 |
+| [`packages/omprpc`](packages/omprpc/README.md) | Go | **共用 Go 模块**：无头 `omp --mode rpc` 客户端与目标守持会话循环（`omprpc`）、确定性假 omp（`fakeomp`）及其测试桩二进制 `fake-omp`，被议会与意图守护群引用。 |
+| `config.example/` | YAML | 各组件共用的本地运行示例配置：`shared/`、`meerkat/`、`council/`、`guardians/`，对接 `meerkat-e2e-*` 测试仓库。 |
+| `scripts/prepare-omp-dir.sh` | sh | 按议会或意图守护群的 `runtime.yaml` 建立本地 `omp` 运行目录：`scripts/prepare-omp-dir.sh <council\|guardians> <config-root>`。 |
+
+## 相关仓库
 
 | 仓库 | 语言 / 技术栈 | 在系统中的角色 |
 |---|---|---|
-| **[`mouriya-s-lab/meerkat`](https://github.com/mouriya-s-lab/meerkat)**（本仓库） | Rust（NSH） | **全局控制台**：聚合展示 GitHub 与各守护进程状态，提供待办告警、议题 DAG、表决矩阵、实现时间线、精简决策日志、基座预热与多端配置联合校验提交。 |
-| **[`mouriya-s-lab/meerkat-council`](https://github.com/mouriya-s-lab/meerkat-council)** | Go + TypeScript | **议会守护进程与 `omp` 插件**：接收 GitHub Webhook，维护议题 DAG 队列，按轮次召集无头 `omp` 席位执行起草、投票、仲裁、修订与实现子 Issue 发布。 |
-| **[`mouriya-s-lab/meerkat-guardians`](https://github.com/mouriya-s-lab/meerkat-guardians)** | Go + TypeScript | **意图守护进程与 `omp` 插件**：管理预热基座会话，通过会话分叉服务议会代读请求与工人决策询问；同时提供共用的 `omprpc` 客户端包与确定性测试桩 `fake-omp`。 |
 | **`omp-dispatch`** | TypeScript | **交付协调与编码工人群**：监听代码仓实现 Issue，驱动工人编写代码与提交 PR，并在工人发起询问时执行登记、转交与中止恢复。 |
-| **[`mouriya-s-lab/meerkat-config`](https://github.com/mouriya-s-lab/meerkat-config)** | YAML / Docker | **部署实例配置与镜像构建**：集中存放议会、守护、控制台与交付协调的配置文件、Komodo Stack 定义及镜像发布脚本；模板见 [`meerkat-config-template`](https://github.com/mouriya-s-lab/meerkat-config-template)。 |
+| **[`mouriya-s-lab/meerkat-config`](https://github.com/mouriya-s-lab/meerkat-config)** | YAML / Docker | **部署实例配置与镜像构建**：集中存放议会、守护、控制台与交付协调的配置文件、Komodo Stack 定义及镜像发布脚本，镜像从本仓库的 `origin/main` 构建；模板见 [`meerkat-config-template`](https://github.com/mouriya-s-lab/meerkat-config-template)。 |
 | **`meerkat-e2e-agenda` / `code` / `design`** | Go / Markdown | **端到端测试仓库群**：供本地开发与全链路验收演练议题审议、基座代读、工单询问与自动交付的测试目标仓库。 |
 
 ---
 
-## 控制台功能（`mouriya-s-lab/meerkat`）
+## 开发
 
-因为议会与意图守护群全程在容器内无头运行、不设聊天对话框，Meerkat 控制台承担了人类观测系统全局与执行人工干预的全部入口。界面支持中英文切换（`OMOMP_LANG=zh|en` 或跟随系统与浏览器语言）及浅色/深色主题，包含六个核心页面：
-
-- **概览**：按后果严重度置顶列出需要人工介入的事项（审议失败的议题、不可达的服务、预热失败或过期的基座、异常终止的会话、升级为议题的工人询问、GitHub API 余量告警），并展示议会队列、24 小时会话分布与基座概览。
-- **议题与议题详情**：支持以状态分组列表或依赖关系图（DAG）浏览全部人类议题与普通议题。点开任一议题可查看多轮修订轨迹、席位 × 决策行的投票矩阵（赞成、反对反例、意图否决引文、分类裁决）、前置与阻塞链路、派生的实现子 Issue，以及各席位会话的精简决策日志。
-- **实现**：按等待状态（等答复、进行中、待办、完成）归组各代码仓库的实现 Issue，展开工人执行记录、每次询问与守护者答复/替换/升级议题的完整时间线及等待时长。
-- **会话**：汇总议会与守护群的全部无头 `omp` 会话，按配置规则将原始会话记录提炼为可读的**决策日志**（保留关键插件工具调用与结论、折叠连续文件读取、隐藏内部思考过程、高亮 LLM 报错与自动重试）。
-- **运行状况**：按仓库展示所有预热基座的就绪状态、分支或配置过期原因、最近预热结果与 24 小时分叉次数，支持人工一键触发**重新预热（Rewarm）**；同时监控各守护进程版本与 GitHub REST / GraphQL 速率余量。
-- **配置**：在线浏览与编辑配置仓库（`meerkat-config`）的配置文件。编辑停顿后，控制台自动将候选内容分发给所有读取该文件的组件（议会、守护、交付协调与控制台自身）执行预校验，在对应行下内联标注错误键路径与原因；仅当全部读取方校验通过时才允许一键提交回配置分支。
-
----
-
-## 构建与运行
-
-控制台在启动时读取与议会、守护共用的配置目录（仓库内置的 `config.example/` 可直接用于本地运行）：
-
-```text
-<config dir>/
-  meerkat/meerkat.yaml
-  meerkat/theme.json
-  shared/repos.yaml
-  shared/project.yaml
-```
-
-### macOS 原生端
-
-需安装 Rust 工具链与 Xcode Command Line Tools。控制台不保存 GitHub 凭据：每次请求 GitHub 时向本机 `gh` 取当前账号的 token（`gh auth token`），`gh` 切换账号后下一次请求即生效。
-
-开发时用 [Relax](https://github.com/makepad/relax)（Rust JIT）直接从源码运行：函数首次调用时才编译，保存文件后改动的函数体热补丁进运行中的窗口，界面状态保留；改了类型布局、import、trait 或 impl 头时，Relax 提示需要重启。Relax 从构建它的 checkout 读取自带的 std，构建后保持该目录原位。`--allow-c` 让 Relax 用 cargo 构建依赖里编译 C 的构建脚本（`nsh-platform-apple`、`onig_sys`、`ring`）：
+在仓库根目录以工作区方式测试全部 Go 模块，或关闭工作区单独测试某个模块：
 
 ```sh
-git clone https://github.com/makepad/relax <relax dir>
-cargo build --release --manifest-path <relax dir>/Cargo.toml -p relax-runner --bin relax
-
-MEERKAT_CONFIG_DIR=$PWD/config.example relax run --allow-c meerkat
-relax test --allow-c meerkat -- --precompile --test-threads=1
+go test ./packages/omprpc/... ./services/council/... ./services/guardians/...
+(cd services/council && GOWORK=off go test ./...)
 ```
 
-`tests/` 的界面测试会改写进程环境变量，并在 10 秒内等待界面出现：`--test-threads=1` 让它们逐个运行，`--precompile` 让 Relax 在第一个测试开始前编译完测试会调用的函数，避免编译时间占用等待时限。
-
-Relax 生成的代码比 rustc `--release` 慢，只用于编辑与运行循环；发布构建与打包仍由 rustc 完成（`nsh package`）。
-
-打包独立 `Meerkat.app` 并安装到 `~/Applications`（需安装 [`nsh`](https://nsh.dev/docs/installation.md)）。从 Finder 打开的应用拿不到 shell 的环境，脚本把配置目录与 `gh` 所在目录写进应用的 `LSEnvironment`：
-
-```sh
-deploy/install-macos.sh <meerkat-config checkout>
-```
-
-### Web 端
-
-使用 `nsh` 编译静态站点（需 Homebrew `llvm` 与 `Cargo.lock` 中 `wasm-bindgen` 同版本的 `wasm-bindgen` CLI）后，通过仓库自带的 `deploy/Caddyfile` 启动同源反向代理（由代理注入 `GH_TOKEN`、提供 `/config/*` 只读挂载，并将写操作严格限制为目标配置仓库的单文件提交）：
-
-```sh
-PATH=/opt/homebrew/opt/llvm/bin:$PATH nsh package --target web -o /tmp/meerkat-web
-
-LISTEN=:8088 SITE_DIR=/tmp/meerkat-web/Meerkat CONFIG_DIR=$PWD/config.example \
-  GH_TOKEN=$(gh auth token) CONFIG_REPO=mouriya-s-lab/meerkat-config \
-  COUNCIL_URL=http://127.0.0.1:7421 GUARDIANS_URL=http://127.0.0.1:7410 \
-  DISPATCH_URL=http://127.0.0.1:47593 \
-  caddy run --config deploy/Caddyfile --adapter caddyfile
-```
+议会与意图守护群的本地运行步骤见各自的 README，控制台的构建与运行见 [`apps/console/README.md`](apps/console/README.md)。

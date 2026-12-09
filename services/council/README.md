@@ -1,6 +1,6 @@
 # meerkat-council
 
-`meerkat-council` 是 [Meerkat](https://github.com/mouriya-s-lab/meerkat) 多 Agent 软件项目管理与自动交付系统中的**无状态议会守护进程与 `omp` 插件**（Go 守护进程 + TypeScript `omp` 扩展）。它负责维护议程仓库的议题依赖队列（DAG），按议题召集一次性无头 `omp` 审议小组，经多席位制衡表决产出技术与产品决议，并自动向目标代码仓库拆解发布实现子 Issue。
+`meerkat-council` 是 [Meerkat](../../README.md) 多 Agent 软件项目管理与自动交付系统中的**无状态议会守护进程与 `omp` 插件**（Go 守护进程 + TypeScript `omp` 扩展）。它负责维护议程仓库的议题依赖队列（DAG），按议题召集一次性无头 `omp` 审议小组，经多席位制衡表决产出技术与产品决议，并自动向目标代码仓库拆解发布实现子 Issue。
 
 ---
 
@@ -55,7 +55,7 @@ flowchart TD
 
 ### 3. 只读议程仓与意图守护代读解耦
 
-为了防止议会席位在庞大的业务代码库中迷失或重复消耗 Token，所有议会席位的本地工具权限被严格收缩为**只读议程仓库**。当席位在起草方案、验证反例或仲裁争议时需要核对业务代码、设计文档或 `omp` 定制配置，必须调用插件的代读工具向 [`meerkat-guardians`](https://github.com/mouriya-s-lab/meerkat-guardians) 发起请求，由守护群从对应模型的预热基座 `--fork` 出代读子会话，交回带出处的代码与设计事实。
+为了防止议会席位在庞大的业务代码库中迷失或重复消耗 Token，所有议会席位的本地工具权限被严格收缩为**只读议程仓库**。当席位在起草方案、验证反例或仲裁争议时需要核对业务代码、设计文档或 `omp` 定制配置，必须调用插件的代读工具向 [`meerkat-guardians`](../guardians/README.md) 发起请求，由守护群从对应模型的预热基座 `--fork` 出代读子会话，交回带出处的代码与设计事实。
 
 ### 4. 幂等发布与实现子 Issue 自动拆解
 
@@ -75,29 +75,32 @@ flowchart TD
 | 子命令 / 路径 | 职责说明 |
 |---|---|
 | `meerkat-council app` | **无状态 Webhook 入口**：监听公网或隧道转发的 GitHub Webhook，校验 `X-Hub-Signature-256` 签名后，将议题、评论、子 Issue 与阻塞关系事件转发给 `daemon`。该进程不保存任何状态，也不接触 `GH_TOKEN` 或模型凭据。 |
-| `meerkat-council daemon` | **议会核心守护进程**：持有 GitHub 与模型凭据，负责按事件增量更新与按周期全量重建议题队列，调度无头 `omp` 席位会话、执行计票与幂等发布，并向 [Meerkat 控制台](https://github.com/mouriya-s-lab/meerkat) 提供队列、会话日志与配置预校验 HTTP 接口。 |
+| `meerkat-council daemon` | **议会核心守护进程**：持有 GitHub 与模型凭据，负责按事件增量更新与按周期全量重建议题队列，调度无头 `omp` 席位会话、执行计票与幂等发布，并向 [Meerkat 控制台](../../apps/console/README.md) 提供队列、会话日志与配置预校验 HTTP 接口。 |
 | `plugin/` | **无头 `omp` 议会插件（TypeScript）**：为席位会话注入议题读取、守护代读、草案提交、逐行投票与分类仲裁工具；拦截未完成目标前的提前退出，并对工具入参做严格结构校验。 |
-| `config.example/`、`scripts/` | 本地运行示例配置（含席位定义、计票门槛、代读映射、提示词模板，对接 `meerkat-e2e-*` 测试仓库）与 `omp` 目录初始化脚本。 |
+| 仓库根目录的 `config.example/`、`scripts/prepare-omp-dir.sh` | 与意图守护群、控制台共用的本地运行示例配置（`council/` 下含席位定义、计票门槛、代读映射、提示词模板，对接 `meerkat-e2e-*` 测试仓库）与 `omp` 目录初始化脚本。 |
 
 ---
 
 ## 本地运行与测试
 
-运行依赖 Go、`omp`、`gh`（已登录，通过 `GH_TOKEN` 向 `daemon` 提供 GitHub 读写权限）、`yq`（v4），以及正在运行的 [`meerkat-guardians`](https://github.com/mouriya-s-lab/meerkat-guardians) 实例（其预热基座需覆盖 `council/proxy-readers.yaml` 中配置的代读模型）。
+运行依赖 Go、`omp`、`gh`（已登录，通过 `GH_TOKEN` 向 `daemon` 提供 GitHub 读写权限）、`yq`（v4），以及正在运行的 [`meerkat-guardians`](../guardians/README.md) 实例（其预热基座需覆盖 `council/proxy-readers.yaml` 中配置的代读模型）。
+
+以下命令在仓库根目录执行：
 
 ```sh
 mkdir -p /Users/mouriya/Ext/work/meerkat-council-local
 cp -R config.example /Users/mouriya/Ext/work/meerkat-council-local/config
-scripts/prepare-omp-dir.sh /Users/mouriya/Ext/work/meerkat-council-local/config
+scripts/prepare-omp-dir.sh council /Users/mouriya/Ext/work/meerkat-council-local/config
 openssl rand -hex 32 > /Users/mouriya/Ext/work/meerkat-council-local/webhook-secret
 chmod 600 /Users/mouriya/Ext/work/meerkat-council-local/webhook-secret
 
 export GH_TOKEN=$(gh auth token)
+cd services/council
 go run ./cmd/meerkat-council daemon --config-root /Users/mouriya/Ext/work/meerkat-council-local/config
 go run ./cmd/meerkat-council app --config-root /Users/mouriya/Ext/work/meerkat-council-local/config
 ```
 
-运行单测与静态检查：
+在本目录（`services/council`）运行单测与静态检查：
 
 ```sh
 go vet ./... && go test ./...
