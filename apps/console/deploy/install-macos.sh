@@ -12,11 +12,17 @@ config=$(cd "${1:?$usage}" && pwd)
 gh=$(command -v gh) || { echo "no gh on PATH" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 out=$(mktemp -d /tmp/meerkat-macos.XXXXXX)
+trap 'rm -rf "$out"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 PATH=/opt/homebrew/opt/llvm/bin:$PATH nsh package --target macos -o "$out"
 app=$out/Meerkat.app
-plutil -insert LSEnvironment -json \
-  "{\"MEERKAT_CONFIG_DIR\":\"$config\",\"PATH\":\"$(dirname "$gh"):/usr/bin:/bin:/usr/sbin:/sbin\"}" \
-  "$app/Contents/Info.plist"
+plist=$app/Contents/Info.plist
+[ -f "$plist" ] || { printf 'missing Info.plist after nsh package: %s\n' "$plist" >&2; exit 1; }
+plutil -replace LSEnvironment -dictionary "$plist"
+plutil -replace LSEnvironment.MEERKAT_CONFIG_DIR -string "$config" "$plist"
+plutil -replace LSEnvironment.PATH -string "$(dirname "$gh"):/usr/bin:/bin:/usr/sbin:/sbin" "$plist"
 codesign --force --sign - "$app"
 mkdir -p "$HOME/Applications"
 rsync -a --delete "$app/" "$HOME/Applications/Meerkat.app/"
