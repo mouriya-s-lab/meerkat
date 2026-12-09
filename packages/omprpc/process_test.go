@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,110 @@ func TestCallAndEvents(t *testing.T) {
 	}
 	if !strings.Contains(p.StderrTail(), "booting") {
 		t.Fatalf("stderr tail = %q", p.StderrTail())
+	}
+}
+
+const stderrFlood = `i=0; while [ $i -lt 2000 ]; do echo "noise $i ......................................................" >&2; i=$((i+1)); done; echo tail-marker >&2`
+
+func shProcess(script string) Options {
+	return Options{Bin: "/bin/sh", Args: []string{"-c", script}}
+}
+
+func TestExitFailuresCarryTheWholeStderr(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	t.Run("start", func(t *testing.T) {
+		for range 20 {
+			_, err := Start(ctx, shProcess(stderrFlood+"; exit 3"))
+			if err == nil || !strings.Contains(err.Error(), "tail-marker") {
+				t.Fatalf("Start err = %.200q…, want the stderr tail ending in tail-marker", err)
+			}
+		}
+	})
+
+	t.Run("call", func(t *testing.T) {
+		for range 20 {
+			p, err := Start(ctx, shProcess(`echo '{"type":"ready"}'; read l; `+stderrFlood+"; exit 3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = p.Call(ctx, map[string]any{"type": "get_state"})
+			if err == nil || !strings.Contains(err.Error(), "tail-marker") {
+				t.Fatalf("Call err = %.200q…, want the stderr tail ending in tail-marker", err)
+			}
+			_ = p.Wait()
+		}
+	})
+
+	t.Run("wait", func(t *testing.T) {
+		for range 20 {
+			p, err := Start(ctx, shProcess(`echo '{"type":"ready"}'; read l; `+stderrFlood))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = p.CloseStdin()
+			if err := p.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(p.StderrTail(), "tail-marker") {
+				t.Fatalf("StderrTail after Wait lacks tail-marker")
+			}
+		}
+	})
+
+	t.Run("session", func(t *testing.T) {
+		script := `echo '{"type":"ready"}'
+read l; echo '{"type":"response","id":"pm-1","command":"get_state","success":true,"data":{"sessionId":"s"}}'
+read l; echo '{"type":"response","id":"pm-2","command":"prompt","success":true}'
+` + stderrFlood + "; exit 3"
+		for range 20 {
+			_, err := RunSession(ctx, SessionSpec{Options: shProcess(script), Opening: "open",
+				GoalTools: []string{"goal"}, ReadyTimeout: 10 * time.Second, ExitGrace: time.Second})
+			var f *SessionFailure
+			if !errors.As(err, &f) || !strings.Contains(f.Reason, "tail-marker") {
+				t.Fatalf("RunSession err = %.200q…, want the stderr tail ending in tail-marker", err)
+			}
+		}
+	})
+}
+
+func pumpGoroutines() int {
+	buf := make([]byte, 1<<20)
+	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "omprpc.pump(")
+}
+
+func TestStartFailureReleasesThePump(t *testing.T) {
+	before := pumpGoroutines()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for range 5 {
+		if _, err := Start(ctx, shProcess(`echo '{"type":"booting"}'; exit 1`)); err == nil {
+			t.Fatal("Start succeeded without a ready frame")
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for pumpGoroutines() > before {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d pump goroutines outlive failed starts", pumpGoroutines()-before)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestFakeAcceptsPromptsAbove64KiB(t *testing.T) {
+	p, err := startFake(t, "text", []string{"--session-dir", t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = p.Kill()
+		_ = p.Wait()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := p.Prompt(ctx, strings.Repeat("x", 1<<20)); err != nil {
+		t.Fatalf("1 MiB prompt: %v", err)
 	}
 }
 
