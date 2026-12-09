@@ -222,7 +222,7 @@ const JQ_SPACE = String.raw`[ \t\n\r\f\u000b\u00a0\u1680\u2000-\u200a\u2028\u202
  * `marker` its marker, and every scan keeps only elements this prelude can match; `parseMarker`
  * re-checks each kept element in Node.
  */
-const MARKER_SCAN = String.raw`def bodyline: (.body // "") | sub("${JQ_SPACE}+$"; "") | split("\n") | last | sub("^${JQ_SPACE}+"; "") | sub("${JQ_SPACE}+$"; "");
+const MARKER_SCAN = String.raw`def bodyline: (.body // "") | sub("${JQ_SPACE}+$"; "") | split("\n") | (last // "") | sub("^${JQ_SPACE}+"; "") | sub("${JQ_SPACE}+$"; "");
 def marker: (bodyline | capture("<!-- meerkat:(?<kind>[a-z]+) (?<json>[{].*[}]) -->")) // null;
 def mdata: (marker | .json | try fromjson catch null);`;
 
