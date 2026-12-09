@@ -2,9 +2,12 @@
 use nsh_core::prelude::{HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::failure::NoCredential;
-use crate::{config::BaseUrl, failure::Failure, http};
+use crate::{
+    config::BaseUrl,
+    failure::{Failure, NoCredential},
+    http,
+    target::Credential,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 const GH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -84,25 +87,31 @@ fn token_from_gh(ran: std::io::Result<std::process::Output>) -> Result<String, N
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+async fn gh_token() -> Result<String, NoCredential> {
+    Err(NoCredential::GhCannotRun("gh does not run on the web".to_owned()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHub {
     api: BaseUrl,
+    credential: Credential,
 }
 
 impl GitHub {
-    pub fn new(api: BaseUrl) -> Self {
-        Self { api }
+    pub fn new(api: BaseUrl, credential: Credential) -> Self {
+        Self { api, credential }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     async fn request(&self, method: &str, path: &str) -> Result<HttpRequest, Failure> {
-        let token = gh_token().await.map_err(Failure::NoCredential)?;
-        Ok(self.bare(method, path).header("Authorization", format!("Bearer {token}")))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    async fn request(&self, method: &str, path: &str) -> Result<HttpRequest, Failure> {
-        Ok(self.bare(method, path))
+        let request = self.bare(method, path);
+        match self.credential {
+            Credential::None => Ok(request),
+            Credential::GhCli => {
+                let token = gh_token().await.map_err(Failure::NoCredential)?;
+                Ok(request.header("Authorization", format!("Bearer {token}")))
+            }
+        }
     }
 
     fn bare(&self, method: &str, path: &str) -> HttpRequest {

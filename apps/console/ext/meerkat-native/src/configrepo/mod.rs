@@ -411,7 +411,10 @@ mod tests {
         ))
         .unwrap();
         ConfigRepoClient::new(
-            Rc::new(GitHub::new(meerkat.targets.macos.github_api.clone())),
+            Rc::new(GitHub::new(
+                meerkat.targets.macos.github_api.clone(),
+                crate::target::Credential::None,
+            )),
             meerkat.config,
             meerkat.targets.macos,
         )
