@@ -115,6 +115,21 @@ func TestSubmitValidation(t *testing.T) {
 	}
 }
 
+func TestSubmitResolvesTheConfiguredRepoName(t *testing.T) {
+	r := fixture(t)
+	out, err := r.Submit(context.Background(), Request{Issue: "O/Code#1", Comment: 77, Question: "Q?", Tier: "simple"})
+	if err != nil || out != Exists {
+		t.Fatalf("Submit(O/Code#1) = %d, %v; want the done session of o/code#1 found", out, err)
+	}
+	a, err := parse(Request{Issue: "O/CODE#1", Comment: 80, Question: "Q?", Tier: "simple"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err = r.canonical(a); err != nil || a.Repo != "o/code" || a.Ref != "o/code#1" {
+		t.Fatalf("canonical = %+v, %v; want repo o/code and ref o/code#1", a, err)
+	}
+}
+
 func TestClaim(t *testing.T) {
 	r := fixture(t)
 	// A failed session file (no goal tool, not live) does not hold the ask.

@@ -53,6 +53,47 @@ func exampleRoot(t *testing.T, edits map[string][2]string) string {
 	return dst
 }
 
+func TestLoadResolvesARelativeRoot(t *testing.T) {
+	root := exampleRoot(t, map[string][2]string{
+		"guardians/runtime.yaml": {"sessionsDir: /Users/mouriya/Ext/work/meerkat-guardians-local/sessions", "sessionsDir: state/sessions"},
+	})
+	t.Chdir(filepath.Dir(root))
+	cfg, err := Load(filepath.Base(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]string{"root": cfg.Root, "sessionsDir": cfg.Runtime.SessionsDir, "prompt": cfg.Guardians[0].Prompt} {
+		if !filepath.IsAbs(p) {
+			t.Errorf("%s = %q, want an absolute path", name, p)
+		}
+	}
+}
+
+func TestRepoLookupsIgnoreCaseAndSpace(t *testing.T) {
+	root := exampleRoot(t, map[string][2]string{
+		"guardians/routing.yaml": {"  - repo: mouriya-s-lab/meerkat-e2e-code", "  - repo: Mouriya-S-Lab/Meerkat-E2E-Code"},
+		"guardians/bases.yaml":   {"    repo: mouriya-s-lab/meerkat-e2e-code", "    repo: MOURIYA-S-LAB/meerkat-e2e-code"},
+	})
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const canonical = "mouriya-s-lab/meerkat-e2e-code"
+	r, ok := cfg.Route(" MOURIYA-S-LAB/Meerkat-E2E-Code\t")
+	if !ok || r.Repo != canonical {
+		t.Fatalf("Route = %+v %v, want the route of %s under its repos.yaml name", r, ok, canonical)
+	}
+	if c, ok := cfg.Repos.CodeRepo(" Mouriya-S-Lab/MEERKAT-E2E-CODE "); !ok || c.Repo != canonical {
+		t.Fatalf("CodeRepo = %+v %v", c, ok)
+	}
+	if !cfg.Repos.Readable("MOURIYA-S-LAB/MEERKAT-E2E-DESIGN") {
+		t.Fatal("Readable rejects a design repo written in another case")
+	}
+	if _, ok := cfg.Base(BaseID(r.Guardian, canonical, r.Tiers.Simple)); !ok {
+		t.Fatalf("no base %s; bases = %+v", BaseID(r.Guardian, canonical, r.Tiers.Simple), cfg.Bases)
+	}
+}
+
 func TestLoadExample(t *testing.T) {
 	root := exampleRoot(t, nil)
 	cfg, err := Load(root)

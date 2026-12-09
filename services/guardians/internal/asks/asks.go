@@ -74,7 +74,7 @@ type ask struct {
 var refPattern = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$`)
 
 func parse(req Request) (ask, error) {
-	m := refPattern.FindStringSubmatch(req.Issue)
+	m := refPattern.FindStringSubmatch(strings.TrimSpace(req.Issue))
 	if m == nil {
 		return ask{}, reject(Invalid, "issue must be owner/name#n, got %q", req.Issue)
 	}
@@ -140,8 +140,8 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, ok := r.cfg.Repos.CodeRepo(a.Repo); !ok {
-		return 0, reject(UnknownRepo, "%s is not a code repository in shared/repos.yaml", a.Repo)
+	if a, err = r.canonical(a); err != nil {
+		return 0, err
 	}
 	route, ok := r.cfg.Route(a.Repo)
 	if !ok {
@@ -179,6 +179,16 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 		slog.Info("query session done", "ask", a.Comment, "issue", a.Ref, "session", res.SessionID)
 	}()
 	return Started, nil
+}
+
+func (r *Runner) canonical(a ask) (ask, error) {
+	code, ok := r.cfg.Repos.CodeRepo(a.Repo)
+	if !ok {
+		return ask{}, reject(UnknownRepo, "%s is not a code repository in shared/repos.yaml", a.Repo)
+	}
+	a.Repo = code.Repo
+	a.Ref = fmt.Sprintf("%s#%d", code.Repo, a.Number)
+	return a, nil
 }
 
 // claim marks ask comment active unless a query session for it is active in this process, or a

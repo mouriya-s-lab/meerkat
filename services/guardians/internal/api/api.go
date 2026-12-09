@@ -86,10 +86,25 @@ func (s *Server) rewarm(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+const maxRequestBody = 1 << 20
+
+func decodeRequest(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(v)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("body exceeds %d bytes", maxRequestBody))
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "invalid_request", "body: "+err.Error())
+	default:
+		return true
+	}
+	return false
+}
+
 func (s *Server) proxyRead(w http.ResponseWriter, r *http.Request) {
 	var req proxy.Request
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "body: "+err.Error())
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	res, err := s.proxy.Read(r.Context(), req)
@@ -124,8 +139,7 @@ func rejection(r proxy.Rejection) (int, string) {
 
 func (s *Server) submitAsk(w http.ResponseWriter, r *http.Request) {
 	var req asks.Request
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "body: "+err.Error())
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	out, err := s.asks.Submit(r.Context(), req)
