@@ -34,7 +34,7 @@ func listRows(t *testing.T, files map[string]string) map[string]Summary {
 			t.Fatal(err)
 		}
 	}
-	list, err := NewRegistry().List(dir, config.Goals{}, 100)
+	list, err := NewRegistry(Runners{}).List(dir, config.Goals{}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestUsageOfOrphanFailureRecordIsOmitted(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	list, err := NewRegistry().List(dir, config.Goals{}, 10)
+	list, err := NewRegistry(Runners{}).List(dir, config.Goals{}, 10)
 	if err != nil || len(list) != 1 || list[0].ID != "s-orphan-usage" {
 		t.Fatalf("list = %+v, %v", list, err)
 	}

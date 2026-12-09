@@ -782,10 +782,10 @@ func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.
 
 	slog.Info("session starting", "issue", p.job.Ref, "kind", kind, "seat", seat.ID, "round", st.Round, "version", st.Version, "fork", forkFile)
 	return p.sessions.Run(ctx, sessions.Spec{
-		OMP:          p.cfg.Runtime.OMP,
 		Model:        seat.Model,
 		SystemPrompt: seat.Prompt,
-		Tools:        strings.Join(slices.Concat(seat.Tools, kind.PluginTools()), ","),
+		Tools:        seat.Tools,
+		PluginTools:  kind.PluginTools(),
 		SessionDir:   dir,
 		Cwd:          p.cwd,
 		ForkFrom:     forkFile,

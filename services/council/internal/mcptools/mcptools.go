@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 
@@ -106,6 +107,19 @@ func New(c Context, d Deps) (agentrpc.Toolset, error) {
 		return tools[i].call(ctx, args)
 	}
 	return agentrpc.Toolset{Tools: defs, Handle: handle}, nil
+}
+
+func FromContextFile(kind config.SessionKind, path string, d Deps) (agentrpc.Toolset, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return agentrpc.Toolset{}, err
+	}
+	var c Context
+	if err := json.Unmarshal(b, &c); err != nil {
+		return agentrpc.Toolset{}, fmt.Errorf("%s: %w", path, err)
+	}
+	c.Kind = kind
+	return New(c, d)
 }
 
 type handlers struct {

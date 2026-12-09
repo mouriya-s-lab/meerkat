@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc"
 
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
@@ -333,16 +335,16 @@ func orphanFile(recPath string) (*File, bool, error) {
 
 // Spec is one seat session to run until one of its goal tools succeeds.
 type Spec struct {
-	OMP                        config.OMP
-	Model, SystemPrompt, Tools string
-	SessionDir, Cwd            string
-	ForkFrom                   string // killed session file to fork; empty for a new session
-	GoalTools                  []string
-	Opening, Continue          string
-	Meta                       Meta
-	ContextFile                string // MEERKAT_CONTEXT
-	GuardiansURL               string // MEERKAT_GUARDIANS_URL
-	MaxContinuePrompts         int
+	Model, SystemPrompt string
+	Tools, PluginTools  []string
+	SessionDir, Cwd     string
+	ForkFrom            string // killed session file to fork; empty for a new session
+	GoalTools           []string
+	Opening, Continue   string
+	Meta                Meta
+	ContextFile         string // MEERKAT_CONTEXT
+	GuardiansURL        string // MEERKAT_GUARDIANS_URL
+	MaxContinuePrompts  int
 	// SessionTimeoutSeconds bounds the whole session; Registry.Run passes it as MaxDuration.
 	SessionTimeoutSeconds int
 	// OnReady, if set, is called once the session id and file are known.
@@ -355,7 +357,7 @@ type Result struct {
 	Args                             json.RawMessage
 }
 
-// Failure is a session that ended without a goal tool succeeding. Reason is omprpc's verbatim.
+// Failure is a session that ended without a goal tool succeeding. Reason is the runtime's verbatim.
 type Failure struct{ Reason string }
 
 func (f *Failure) Error() string { return f.Reason }
@@ -363,17 +365,57 @@ func (f *Failure) Error() string { return f.Reason }
 // Registry runs sessions and tracks, for this process lifetime, which are live. Why a failed
 // session failed is kept beside its session file; everything else about a session comes from it.
 type Registry struct {
-	mu   sync.Mutex
-	live map[string]bool
+	runners Runners
+	mu      sync.Mutex
+	live    map[string]bool
 }
 
-func NewRegistry() *Registry {
-	return &Registry{live: map[string]bool{}}
+type Runners struct {
+	OMP   agentrpc.Runner
+	Agy   agentrpc.Runner
+	Tools func(kind config.SessionKind, contextFile string) (agentrpc.Toolset, error)
 }
 
-// Run starts omp per s through omprpc.RunSession and records, while it runs, that the session is
-// live; if it fails after its file is known, the failure goes into the record beside that file,
-// with the session metadata from s so the session lists even when omp never wrote its file.
+func OMPRunner(o config.OMP) omprpc.Runner {
+	return omprpc.Runner{Bin: o.Executable, AgentDir: o.AgentDir, Extension: o.Extension, ReadyTimeout: o.ReadyTimeout(), ExitGrace: o.ExitGrace()}
+}
+
+func NewRegistry(r Runners) *Registry {
+	return &Registry{runners: r, live: map[string]bool{}}
+}
+
+func (r *Registry) spec(s Spec, meta json.RawMessage) (agentrpc.Runner, agentrpc.SessionSpec, error) {
+	spec := agentrpc.SessionSpec{
+		Model: s.Model, SystemPromptFile: s.SystemPrompt, SessionDir: s.SessionDir, Cwd: s.Cwd, ForkFrom: s.ForkFrom,
+		GoalTools: s.GoalTools, Opening: s.Opening, Continue: s.Continue, Meta: meta,
+		MaxContinuePrompts: s.MaxContinuePrompts, MaxDuration: time.Duration(s.SessionTimeoutSeconds) * time.Second,
+	}
+	if !acprpc.IsAgyModel(s.Model) {
+		spec.Tools = slices.Concat(s.Tools, s.PluginTools)
+		spec.Env = []string{
+			"MEERKAT_KIND=" + string(s.Meta.Kind),
+			"MEERKAT_GOAL_TOOLS=" + strings.Join(s.GoalTools, ","),
+			"MEERKAT_CONTINUE=" + s.Continue,
+			"MEERKAT_CONTEXT=" + s.ContextFile,
+			"MEERKAT_GUARDIANS_URL=" + s.GuardiansURL,
+		}
+		return r.runners.OMP, spec, nil
+	}
+	if r.runners.Agy == nil || r.runners.Tools == nil {
+		return nil, spec, fmt.Errorf("seat model %s needs the agy runtime, which council/runtime.yaml does not configure", s.Model)
+	}
+	toolset, err := r.runners.Tools(s.Meta.Kind, s.ContextFile)
+	if err != nil {
+		return nil, spec, err
+	}
+	spec.Tools, spec.Toolset = s.Tools, toolset
+	return r.runners.Agy, spec, nil
+}
+
+// Run starts the seat's runtime per s (omp, or agy for agy/ models) and records, while it runs,
+// that the session is live; if it fails after its file is known, the failure goes into the record
+// beside that file, with the session metadata from s so the session lists even when the runtime
+// never wrote its file.
 func (r *Registry) Run(ctx context.Context, s Spec) (Result, error) {
 	started := time.Now().UTC()
 	if err := os.MkdirAll(s.SessionDir, 0o755); err != nil {
@@ -383,51 +425,21 @@ func (r *Registry) Run(ctx context.Context, s Spec) (Result, error) {
 	if err != nil {
 		return Result{}, &Failure{Reason: err.Error()}
 	}
-	args := []string{
-		"--mode", "rpc",
-		"--session-dir", s.SessionDir,
-		"--model", s.Model,
-		"--system-prompt", s.SystemPrompt,
-		"--tools", s.Tools,
-		"--trusted-extension", s.OMP.Extension,
-		"--no-skills", "--no-rules", "--no-lsp",
-	}
-	if s.ForkFrom != "" {
-		args = append(args, "--fork", s.ForkFrom)
+	runner, spec, err := r.spec(s, meta)
+	if err != nil {
+		return Result{}, &Failure{Reason: err.Error()}
 	}
 	var sessionID, sessionFile string
-	res, err := omprpc.RunSession(ctx, omprpc.SessionSpec{
-		Options: omprpc.Options{
-			Bin:  s.OMP.Executable,
-			Args: args,
-			Dir:  s.Cwd,
-			Env: []string{
-				"PI_CODING_AGENT_DIR=" + s.OMP.AgentDir,
-				"MEERKAT_KIND=" + string(s.Meta.Kind),
-				"MEERKAT_GOAL_TOOLS=" + strings.Join(s.GoalTools, ","),
-				"MEERKAT_CONTINUE=" + s.Continue,
-				"MEERKAT_META=" + string(meta),
-				"MEERKAT_CONTEXT=" + s.ContextFile,
-				"MEERKAT_GUARDIANS_URL=" + s.GuardiansURL,
-			},
-		},
-		Opening:            s.Opening,
-		Continue:           s.Continue,
-		GoalTools:          s.GoalTools,
-		MaxContinuePrompts: s.MaxContinuePrompts,
-		MaxDuration:        time.Duration(s.SessionTimeoutSeconds) * time.Second,
-		ReadyTimeout:       s.OMP.ReadyTimeout(),
-		ExitGrace:          s.OMP.ExitGrace(),
-		OnReady: func(id, file string) {
-			sessionID, sessionFile = id, file
-			r.mu.Lock()
-			r.live[id] = true
-			r.mu.Unlock()
-			if s.OnReady != nil {
-				s.OnReady(id, file)
-			}
-		},
-	})
+	spec.OnReady = func(id, file string) {
+		sessionID, sessionFile = id, file
+		r.mu.Lock()
+		r.live[id] = true
+		r.mu.Unlock()
+		if s.OnReady != nil {
+			s.OnReady(id, file)
+		}
+	}
+	res, err := runner.Run(ctx, spec)
 	if err != nil && sessionFile != "" {
 		reason, at := failureOf(err, context.Cause(ctx), time.Now().UTC())
 		rec := failureRecord{

@@ -16,10 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc/fakeacp"
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/mcptools"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
@@ -28,6 +32,9 @@ import (
 const fakeSeatDirEnv = "PANEL_VOTE_TEST_DIR"
 
 func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_ACP") == "1" {
+		os.Exit(fakeacp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if dir := os.Getenv(fakeSeatDirEnv); dir != "" {
 		os.Exit(fakeSeat(dir, os.Args[1:]))
 	}
@@ -161,10 +168,97 @@ func voteRun(t *testing.T, dir string, rec *voteRecorder, models map[string]stri
 	cfg.Runtime.OMP = config.OMP{Executable: exe, AgentDir: dir, Extension: "unused", ReadyTimeoutSeconds: 30, ExitGraceSeconds: 5}
 	cfg.Runtime.MaxContinuePrompts = 0
 	cfg.Runtime.SessionTimeoutSeconds = 120
-	r := New(cfg, &draftGitHub{}, github.Project{}, sessions.NewRegistry(), rec)
+	r := New(cfg, &draftGitHub{}, github.Project{}, sessions.NewRegistry(sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)}), rec)
 	p := &run{Runner: r, job: Job{Ref: "o/agenda#7", Agenda: "D7"}, repo: "o/agenda", number: 7, cwd: t.TempDir()}
 	draft := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "S1-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "c"}}, Supersedes: []string{}}
 	return p, Step{Kind: StepVote, Round: 1, Version: 1, Draft: &draft, Pending: pending}
+}
+
+func TestAgySeatVotesThroughTheGoMCPTools(t *testing.T) {
+	t.Setenv("FAKE_ACP", "1")
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	t.Setenv("FAKE_ACP_PLAN", "mcp:meerkat_vote")
+	t.Setenv("FAKE_ACP_GOALS", "meerkat_vote")
+	t.Setenv("FAKE_ACP_ARGS", `{"rows":[{"row":"S1-01","choice":"oppose","counterexample":"double counts","citation":null,"classification":null}]}`)
+	dir := t.TempDir()
+	rec := &voteRecorder{}
+	p, st := voteRun(t, dir, rec, map[string]string{"A": "agy/gemini-4-neon:high"})
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agy, err := acprpc.NewRunner(acprpc.Config{Bin: exe, DataDir: t.TempDir(), ReadyTimeout: 30 * time.Second, ExitGrace: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agy.Close()
+	deps := mcptools.Deps{GuardiansURL: p.cfg.Runtime.GuardiansURL}
+	p.sessions = sessions.NewRegistry(sessions.Runners{Agy: agy, Tools: func(kind config.SessionKind, file string) (agentrpc.Toolset, error) {
+		return mcptools.FromContextFile(kind, file, deps)
+	}})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	open, err := p.vote(ctx, st, issue{title: "t"}, nil)
+	files, _ := filepath.Glob(filepath.Join(p.cfg.Runtime.SessionsDir, "7", "*.jsonl"))
+	if len(files) != 1 {
+		t.Fatalf("vote: %v; session files %v", err, files)
+	}
+	b, rerr := os.ReadFile(files[0])
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if err != nil {
+		t.Fatalf("vote: %v\n%s", err, b)
+	}
+	counterexample := "double counts"
+	want := map[string][]markers.VoteRow{"A": {{Row: "S1-01", Choice: markers.ChoiceOppose, Counterexample: &counterexample}}}
+	if got := rec.recorded(); !reflect.DeepEqual(got, want) || len(open) != 0 {
+		t.Fatalf("recorded %+v open %+v, want %+v", got, open, want)
+	}
+	if !bytes.Contains(b, []byte(`"customType":"meerkat-meta","data":{"kind":"vote","seat":"A","model":"agy/gemini-4-neon:high"`)) ||
+		!bytes.Contains(b, []byte(`"toolName":"meerkat_vote"`)) || !bytes.Contains(b, []byte(`"model":"gemini-4-neon"`)) {
+		t.Fatalf("agy session file lacks the vote meta, the tool result or the selected model:\n%s", b)
+	}
+}
+
+func TestAgySeatWithAnInvalidBallotFailsWithTheToolError(t *testing.T) {
+	t.Setenv("FAKE_ACP", "1")
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	t.Setenv("FAKE_ACP_PLAN", "mcp:meerkat_vote")
+	t.Setenv("FAKE_ACP_ARGS", `{"rows":[{"row":"S9-99","choice":"approve","counterexample":null,"citation":null,"classification":null}]}`)
+	dir := t.TempDir()
+	rec := &voteRecorder{}
+	p, st := voteRun(t, dir, rec, map[string]string{"A": "agy/gemini-4-neon"})
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agy, err := acprpc.NewRunner(acprpc.Config{Bin: exe, DataDir: t.TempDir(), ReadyTimeout: 30 * time.Second, ExitGrace: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agy.Close()
+	deps := mcptools.Deps{GuardiansURL: p.cfg.Runtime.GuardiansURL}
+	p.sessions = sessions.NewRegistry(sessions.Runners{Agy: agy, Tools: func(kind config.SessionKind, file string) (agentrpc.Toolset, error) {
+		return mcptools.FromContextFile(kind, file, deps)
+	}})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	_, err = p.vote(ctx, st, issue{title: "t"}, nil)
+	var failure *sessions.Failure
+	if !errors.As(err, &failure) || failure.Reason != "continue limit reached" {
+		t.Fatalf("vote error = %v, want the session to run out of continues after the rejected ballot", err)
+	}
+	if got := rec.recorded(); len(got) != 0 {
+		t.Fatalf("a rejected ballot was recorded: %+v", got)
+	}
+	files, _ := filepath.Glob(filepath.Join(p.cfg.Runtime.SessionsDir, "7", "*.jsonl"))
+	b, _ := os.ReadFile(files[0])
+	if !bytes.Contains(b, []byte(`"toolName":"meerkat_vote"`)) || !bytes.Contains(b, []byte(`"isError":true`)) || !bytes.Contains(b, []byte("S9-99")) {
+		t.Fatalf("the rejected ballot is not in the session file as a tool error naming the row:\n%s", b)
+	}
 }
 
 func TestVoteRecordsHealthySeatsWhenOneSeatFails(t *testing.T) {
