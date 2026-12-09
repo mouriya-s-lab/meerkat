@@ -64,7 +64,7 @@ func TestAsksPendingAtStartRunOnceTheirBaseIsWarm(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, err := newServices(ctx, cfg, gh)
+	s, err := newServices(ctx, cfg, gh, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	if err != nil {
 		t.Fatal(err)
 	}

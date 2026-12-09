@@ -32,7 +32,7 @@ func BenchmarkClaim(b *testing.B) {
 				Runtime: config.Runtime{SessionsDir: dir, MaxConcurrentQueries: 1},
 				Goals:   config.Goals{Query: config.Goal{Tools: []string{"meerkat_reply", "meerkat_replace", "meerkat_escalate"}}},
 			}
-			reg := sessions.NewRegistry(config.LaunchLink{})
+			reg := sessions.NewRegistry(config.LaunchLink{}, sessions.Runners{})
 			ctx := context.Background()
 			r, err := New(ctx, cfg, reg, bases.New(ctx, cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))), nil)
 			if err != nil {

@@ -79,7 +79,7 @@ func TestListDerivesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	goals := map[Kind][]string{KindBase: {"meerkat_base_ready"}, KindProxy: {"meerkat_return_facts"}}
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, goals, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestListDerivesState(t *testing.T) {
 		t.Fatalf("failure record = %s, %v", b, err)
 	}
 
-	limited, err := NewRegistry(config.LaunchLink{}).List(dir, goals, 1)
+	limited, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, goals, 1)
 	if err != nil || len(limited) != 1 || limited[0].ID != proxy.ID {
 		t.Fatalf("limited = %+v %v", limited, err)
 	}
@@ -127,7 +127,7 @@ func TestListParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, map[Kind][]string{KindBase: {"meerkat_base_ready"}, KindProxy: {"meerkat_return_facts"}}, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, map[Kind][]string{KindBase: {"meerkat_base_ready"}, KindProxy: {"meerkat_return_facts"}}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestListOrphanFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	goals := map[Kind][]string{KindBase: {"meerkat_base_ready"}}
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, goals, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestListOrphanSupersededByFile(t *testing.T) {
 	if len(cands) != 1 {
 		t.Fatalf("candidates = %+v", cands)
 	}
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, goals, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestParseFileBackfillsMetaFromTheRecord(t *testing.T) {
 	if err != nil || len(files) != 1 {
 		t.Fatalf("Matching(ask 901) = %+v, %v", files, err)
 	}
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, map[Kind][]string{KindQuery: {"meerkat_reply"}}, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, map[Kind][]string{KindQuery: {"meerkat_reply"}}, 10)
 	if err != nil || len(list) != 1 || list[0].Kind != KindQuery || list[0].Label != "query o/c#4" || list[0].State != "failed" {
 		t.Fatalf("list = %+v, %v", list, err)
 	}
@@ -286,7 +286,7 @@ func TestListReportsErrorsOnlyForFailedSessions(t *testing.T) {
 	}
 	write("running.jsonl", "running-1", false)
 	write("failed.jsonl", "failed-1", false)
-	reg := NewRegistry(config.LaunchLink{})
+	reg := NewRegistry(config.LaunchLink{}, Runners{})
 	reg.live["running-1"] = true
 	list, err := reg.List(dir, map[Kind][]string{KindProxy: {"meerkat_return_facts"}}, 10)
 	if err != nil {
@@ -327,7 +327,7 @@ func TestListOldFormatRecord(t *testing.T) {
 	if len(cands) != 0 {
 		t.Fatalf("old-format record without a file must not list, got %+v", cands)
 	}
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, map[Kind][]string{KindBase: {"meerkat_base_ready"}}, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, map[Kind][]string{KindBase: {"meerkat_base_ready"}}, 10)
 	if err != nil || len(list) != 0 {
 		t.Fatalf("list = %+v %v", list, err)
 	}

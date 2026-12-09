@@ -103,7 +103,7 @@ type Runner struct {
 	reg       *sessions.Registry
 	bases     *bases.Manager
 	gh        GitHub
-	githubEnv string // MEERKAT_GITHUB=<json>
+	githubEnv json.RawMessage
 	wg        sync.WaitGroup
 	sem       chan struct{}
 
@@ -134,7 +134,7 @@ func New(ctx context.Context, cfg *config.Config, reg *sessions.Registry, b *bas
 	}
 	return &Runner{
 		ctx: ctx, cfg: cfg, reg: reg, bases: b, gh: gh,
-		githubEnv: "MEERKAT_GITHUB=" + string(env),
+		githubEnv: env,
 		sem:       make(chan struct{}, cfg.Runtime.MaxConcurrentQueries),
 		active:    map[int64]bool{},
 	}, nil
@@ -330,8 +330,7 @@ func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sess
 	g, _ := r.cfg.Guardian(base.Guardian)
 	rt := r.cfg.Runtime
 	return sessions.Spec{
-		OMP:   rt.OMP,
-		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.ToolsArg(),
+		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.Tools,
 		SessionDir: filepath.Join(r.Dir(), base.ID), Cwd: cwd,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Query.Tools, Opening: opening, Continue: cont,
@@ -339,7 +338,7 @@ func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sess
 			Kind: sessions.KindQuery, Ref: a.Ref, Ask: a.Comment, Base: base.ID, Model: base.Model,
 			Tier: a.Tier, Fingerprint: fp,
 		},
-		Env:                []string{r.githubEnv},
+		GitHub:             r.githubEnv,
 		MaxContinuePrompts: rt.MaxContinuePrompts,
 		MaxDuration:        rt.SessionTimeout(),
 	}, nil

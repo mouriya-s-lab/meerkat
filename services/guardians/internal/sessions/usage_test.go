@@ -115,7 +115,7 @@ func TestParseFileUsageRatio(t *testing.T) {
 }
 
 func TestSummaryUsageJSONShape(t *testing.T) {
-	r := NewRegistry(config.LaunchLink{})
+	r := NewRegistry(config.LaunchLink{}, Runners{})
 	dir, err := filepath.Abs("fixtures/parent")
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestSummaryOmitsUsageWithoutTokens(t *testing.T) {
 		sessionHeader("2026-11-07T10:00:00.000Z"),
 		roleLine("assistant", "2026-11-07T10:00:01.000Z", `{"output":50}`),
 	)
-	list, err := NewRegistry(config.LaunchLink{}).List(dir, nil, 10)
+	list, err := NewRegistry(config.LaunchLink{}, Runners{}).List(dir, nil, 10)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("list = %+v, %v", list, err)
 	}

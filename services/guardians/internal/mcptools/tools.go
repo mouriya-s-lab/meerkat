@@ -27,9 +27,11 @@ type handler struct {
 	project *github.Project
 }
 
+func Tools() []agentrpc.MCPTool { return slices.Clone(toolList) }
+
 func New(s Session, d Deps) agentrpc.Toolset {
 	h := &handler{session: s, gh: d.GitHub}
-	return agentrpc.Toolset{Tools: slices.Clone(toolList), Handle: h.handle}
+	return agentrpc.Toolset{Tools: Tools(), Handle: h.handle}
 }
 
 type summaryArgs struct {
