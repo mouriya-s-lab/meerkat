@@ -1,6 +1,8 @@
 go 1.27.3
 
 use (
+	./packages/acprpc
+	./packages/agentrpc
 	./packages/omprpc
 	./services/council
 	./services/guardians
