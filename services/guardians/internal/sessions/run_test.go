@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 )
 
 // The test binary doubles as the omp child Run starts: with FAKE_OMP_PLAN set it writes the
@@ -36,8 +36,7 @@ func TestRunHandsLaunchLinkToChild(t *testing.T) {
 	link := config.LaunchLink{Base: "http://127.0.0.1:47599", Frontend: config.Frontend{Kind: "terminal"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, err = NewRegistry(link).Run(ctx, Spec{
-		OMP:                config.OMP{Bin: exe, ReadyTimeoutSeconds: 20, ExitGraceSeconds: 5},
+	_, err = NewRegistry(link, Runners{OMP: OMPRunner(config.OMP{Bin: exe, ReadyTimeoutSeconds: 20, ExitGraceSeconds: 5})}).Run(ctx, Spec{
 		Model:              "m",
 		SessionDir:         t.TempDir(),
 		Cwd:                t.TempDir(),

@@ -452,6 +452,84 @@ func TestLoadMultiGuardianRoutingErrors(t *testing.T) {
 	}
 }
 
+const (
+	agyModel     = "agy/gemini-4-neon:high"
+	agyBlock     = "agy:\n  bin: agy\n  dataDir: agy-data\n  readyTimeoutSeconds: 60\n  exitGraceSeconds: 7\n  allowSummaryFallback: true\nmaxContinuePrompts:"
+	codeModels   = "models: [futureppo-pool/minimax-m3.1-flash]\n    focus:"
+	codeTiers    = "tiers: { simple: futureppo-pool/minimax-m3.1-flash, complex: futureppo-pool/minimax-m3.1-flash }"
+	agyCodeBase  = "models: [" + agyModel + "]\n    focus:"
+	agyCodeTiers = "tiers: { simple: " + agyModel + ", complex: " + agyModel + " }"
+)
+
+func TestLoadAgyBase(t *testing.T) {
+	root := exampleRoot(t, map[string][2]string{
+		"guardians/runtime.yaml": {"maxContinuePrompts:", agyBlock},
+		"guardians/bases.yaml":   {codeModels, agyCodeBase},
+		"guardians/routing.yaml": {codeTiers, agyCodeTiers},
+	})
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Runtime.Agy
+	if a == nil || a.Bin != "agy" || a.DataDir != filepath.Join(root, "guardians", "agy-data") || a.ReadyTimeout().Seconds() != 60 || a.ExitGrace().Seconds() != 7 || !a.AllowSummaryFallback {
+		t.Fatalf("agy = %+v", a)
+	}
+	id := BaseID("product-opus", "mouriya-s-lab/meerkat-e2e-code", agyModel)
+	if b, ok := cfg.Base(id); !ok || b.Model != agyModel {
+		t.Fatalf("base %s = %+v, %v", id, b, ok)
+	}
+	if r := cfg.RoutesFor("mouriya-s-lab/meerkat-e2e-code"); len(r) != 1 || r[0].Tiers.Simple != agyModel {
+		t.Fatalf("routes = %+v", r)
+	}
+}
+
+func TestLoadAgyErrors(t *testing.T) {
+	id := BaseID("product-opus", "mouriya-s-lab/meerkat-e2e-code", agyModel)
+	cases := []struct {
+		name  string
+		edits map[string][2]string
+		want  string
+	}{
+		{
+			"an agy base without the agy block",
+			map[string][2]string{"guardians/bases.yaml": {codeModels, agyCodeBase}, "guardians/routing.yaml": {codeTiers, agyCodeTiers}},
+			"guardians/runtime.yaml: agy: missing; base " + id + " runs " + agyModel,
+		},
+		{
+			"an agy base of a guardian with a tool agy may not run",
+			map[string][2]string{
+				"guardians/runtime.yaml":   {"maxContinuePrompts:", agyBlock},
+				"guardians/guardians.yaml": {"tools: [read, grep, glob]", "tools: [read, bash, edit]"},
+				"guardians/bases.yaml":     {codeModels, agyCodeBase},
+				"guardians/routing.yaml":   {codeTiers, agyCodeTiers},
+			},
+			"guardians/bases.yaml: bases[0].models[0]: guardian product-opus lists bash, edit; an agy base may use only the read-only built-ins read, grep, glob",
+		},
+		{
+			"an agy model that is not agy/<modelId>[:<effort>]",
+			map[string][2]string{
+				"guardians/runtime.yaml": {"maxContinuePrompts:", agyBlock},
+				"guardians/bases.yaml":   {codeModels, "models: [\"agy/:high\"]\n    focus:"},
+			},
+			`guardians/bases.yaml: bases[0].models[0]: model "agy/:high" is not agy/<modelId> or agy/<modelId>:<effort>`,
+		},
+		{
+			"an agy block without its data dir",
+			map[string][2]string{"guardians/runtime.yaml": {"maxContinuePrompts:", "agy:\n  bin: agy\n  readyTimeoutSeconds: 60\n  exitGraceSeconds: 7\nmaxContinuePrompts:"}},
+			"guardians/runtime.yaml: agy.dataDir: missing",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Load(exampleRoot(t, c.edits))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want error containing %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
 func TestResolveRoute(t *testing.T) {
 	tiers := func(simple, hard string) Tiers { return Tiers{Simple: simple, Complex: hard} }
 	cfg := &Config{

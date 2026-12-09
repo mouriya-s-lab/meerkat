@@ -368,7 +368,7 @@ func TestOracleList(t *testing.T) {
 	goals := map[Kind][]string{KindBase: {"meerkat_base_ready"}, KindProxy: {"meerkat_return_facts"}, KindQuery: {"meerkat_reply", "meerkat_replace", "meerkat_escalate"}}
 	for name, dir := range oracleDirs(t) {
 		all := oracleNewest(t, dir)
-		r := NewRegistry(config.LaunchLink{})
+		r := NewRegistry(config.LaunchLink{}, Runners{})
 		for limit := 1; limit <= len(all)+1; limit++ {
 			got, err := r.List(dir, goals, limit)
 			if err != nil {

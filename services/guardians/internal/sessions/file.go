@@ -29,25 +29,42 @@ const (
 
 // Meta is the meerkat-meta custom entry the plugin appends from MEERKAT_META at session start.
 type Meta struct {
-	Kind        Kind         `json:"kind"`
-	Ref         string       `json:"ref,omitempty"`
-	Ask         int64        `json:"ask,omitempty"` // query: the ask comment id
-	Base        string       `json:"base"`
-	Model       string       `json:"model"`
-	Seat        string       `json:"seat,omitempty"`
-	Tier        config.Tier  `json:"tier,omitempty"`
-	Fingerprint *Fingerprint `json:"fingerprint,omitempty"`
+	Kind         Kind         `json:"kind"`
+	Ref          string       `json:"ref,omitempty"`
+	Ask          int64        `json:"ask,omitempty"` // query: the ask comment id
+	Base         string       `json:"base"`
+	Model        string       `json:"model"`
+	Seat         string       `json:"seat,omitempty"`
+	Tier         config.Tier  `json:"tier,omitempty"`
+	Fingerprint  *Fingerprint `json:"fingerprint,omitempty"`
+	ForkDegraded bool         `json:"forkDegraded,omitempty"`
 }
 
 // Fingerprint records what a base was warmed with; forks share its prompt cache only while
 // model, system prompt, tools and the read commit are unchanged, and behave as it did only while
-// the omp settings are unchanged. Records written before OMPSettingsSha256 existed carry it empty.
+// the runtime settings are unchanged. Records written before the settings hash existed carry it empty.
 type Fingerprint struct {
-	Model             string `json:"model"`
-	PromptSha256      string `json:"promptSha256"`
-	Tools             string `json:"tools"`
-	OMPSettingsSha256 string `json:"ompSettingsSha256"` // SHA-256 of <omp.agentDir>/config.yml
-	Commit            string `json:"commit"`
+	Model                 string `json:"model"`
+	PromptSha256          string `json:"promptSha256"`
+	Tools                 string `json:"tools"`
+	RuntimeSettingsSha256 string `json:"runtimeSettingsSha256"`
+	Commit                string `json:"commit"`
+}
+
+func (f *Fingerprint) UnmarshalJSON(b []byte) error {
+	type plain Fingerprint
+	var v struct {
+		plain
+		OMPSettingsSha256 string `json:"ompSettingsSha256"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*f = Fingerprint(v.plain)
+	if f.RuntimeSettingsSha256 == "" {
+		f.RuntimeSettingsSha256 = v.OMPSettingsSha256
+	}
+	return nil
 }
 
 // File is what the program derives from one omp session file and the failure record the

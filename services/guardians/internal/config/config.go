@@ -21,6 +21,7 @@ import (
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 	"github.com/goccy/go-yaml/token"
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 )
 
 // MeerkatTools are the tools the plugin registers. Every guardian omp child, whatever its kind, lists
@@ -76,6 +77,7 @@ type Runtime struct {
 	SessionsDir           string `yaml:"sessionsDir"`
 	CheckoutsDir          string `yaml:"checkoutsDir"`
 	OMP                   OMP    `yaml:"omp"`
+	Agy                   *Agy   `yaml:"agy"`
 	MaxContinuePrompts    int    `yaml:"maxContinuePrompts"`
 	SessionTimeoutSeconds int    `yaml:"sessionTimeoutSeconds"`
 	MaxConcurrentWarmups  int    `yaml:"maxConcurrentWarmups"`
@@ -106,6 +108,20 @@ func (o OMP) ReadyTimeout() time.Duration { return time.Duration(o.ReadyTimeoutS
 
 // ExitGrace is how long an omp child may take to exit after its stdin closes before it is killed.
 func (o OMP) ExitGrace() time.Duration { return time.Duration(o.ExitGraceSeconds) * time.Second }
+
+type Agy struct {
+	Bin                  string `yaml:"bin"`
+	DataDir              string `yaml:"dataDir"`
+	ReadyTimeoutSeconds  int    `yaml:"readyTimeoutSeconds"`
+	ExitGraceSeconds     int    `yaml:"exitGraceSeconds"`
+	AllowSummaryFallback bool   `yaml:"allowSummaryFallback"`
+}
+
+func (a Agy) ReadyTimeout() time.Duration { return time.Duration(a.ReadyTimeoutSeconds) * time.Second }
+
+func (a Agy) ExitGrace() time.Duration { return time.Duration(a.ExitGraceSeconds) * time.Second }
+
+var agyBuiltins = []string{"read", "grep", "glob"}
 
 type Guardian struct {
 	ID          string   `yaml:"id"`
@@ -503,6 +519,13 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 		if r.OMP.Extension != "" {
 			f.reference("omp.extension", r.OMP.Extension)
 		}
+		if a := r.Agy; a != nil {
+			f.str("agy.bin", a.Bin)
+			f.str("agy.dataDir", a.DataDir)
+			f.positive("agy.readyTimeoutSeconds", a.ReadyTimeoutSeconds)
+			f.positive("agy.exitGraceSeconds", a.ExitGraceSeconds)
+			a.DataDir = resolve(a.DataDir)
+		}
 	}
 
 	// shared/repos.yaml
@@ -592,6 +615,7 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 
 	// bases.yaml
 	baseKeys := map[string]bool{} // guardian|repo|model
+	agyMissing := false
 	{
 		f := v.file("guardians/bases.yaml")
 		f.nonEmpty("bases", len(bf.Bases))
@@ -617,6 +641,21 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 				if baseKeys[key] {
 					f.errorf(mp, "duplicate base for guardian %s, repo %s, model %s", b.Guardian, b.Repo, m)
 					continue
+				}
+				if acprpc.IsAgyModel(m) {
+					if _, _, err := acprpc.ParseModel(m); err != nil {
+						f.errorf(mp, "%v", err)
+					}
+					if g, ok := cfg.Guardian(b.Guardian); ok {
+						bad := slices.DeleteFunc(slices.Clone(g.Tools), func(t string) bool { return slices.Contains(agyBuiltins, t) })
+						if len(bad) > 0 {
+							f.errorf(mp, "guardian %s lists %s; an agy base may use only the read-only built-ins read, grep, glob", b.Guardian, strings.Join(bad, ", "))
+						}
+					}
+					if cfg.Runtime.Agy == nil && !agyMissing {
+						agyMissing = true
+						v.file("guardians/runtime.yaml").errorf("agy", "missing; base %s runs %s", BaseID(b.Guardian, b.Repo, m), m)
+					}
 				}
 				baseKeys[key] = true
 				cfg.Bases = append(cfg.Bases, Base{

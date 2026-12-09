@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc/fakeacp"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
@@ -20,6 +21,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_ACP") == "1" {
+		os.Exit(fakeacp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if os.Getenv("FAKE_OMP_PLAN") != "" {
 		os.Exit(fakeomp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -36,7 +40,7 @@ func TestReadResolvesTheConfiguredRepoName(t *testing.T) {
 		Goals:     config.Goals{Base: config.Goal{Tools: []string{"meerkat_base_ready"}}},
 		Repos:     config.Repos{Code: []config.CodeRepo{{Repo: "o/code", Cwd: "/w"}}},
 	}
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	r := New(cfg, reg, bases.New(context.Background(), cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))))
 	_, err := r.Read(context.Background(), Request{Seat: "s", Model: "m1", Repo: " O/Code ", Question: "q", Agenda: "o/a#1"})
 	var rejected *RejectedError
@@ -110,7 +114,7 @@ func newRigFrom(t *testing.T, limit int, build func(testing.TB, string) *config.
 	o := origintest.New(t, origintest.Redirect(t), base.Repo)
 	commit := o.Commit(t, base.Branch, "README.md", "v1")
 	ctx, cancel := context.WithCancel(context.Background())
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
 	for _, b := range cfg.Bases {
 		if b.Repo != route.Repo {
@@ -261,7 +265,7 @@ func TestReadChoosesTheGuardianFromTheRoutes(t *testing.T) {
 		Goals: config.Goals{Base: config.Goal{Tools: []string{"meerkat_base_ready"}}},
 		Repos: config.Repos{Code: []config.CodeRepo{{Repo: "o/code", Cwd: "/w"}, {Repo: "o/solo", Cwd: "/s"}}},
 	}
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	r := New(cfg, reg, bases.New(context.Background(), cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))))
 	notReady := func(guardian, repo, model string) string {
 		return "base " + config.BaseID(guardian, repo, model) + " is not ready"

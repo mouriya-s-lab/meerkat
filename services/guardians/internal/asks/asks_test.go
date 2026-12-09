@@ -73,7 +73,7 @@ func fixture(t *testing.T) *Runner {
 	}
 	writeSession(t, filepath.Join(dir, "query", ready, "q77.jsonl"), fmt.Sprintf(header, "q-77"), meta("77"), toolResult("meerkat_replace"))
 	writeSession(t, filepath.Join(dir, "query", ready, "q79.jsonl"), fmt.Sprintf(header, "q-79"), meta("79"), toolResult("read"))
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	ctx := context.Background()
 	r, err := New(ctx, cfg, reg, bases.New(ctx, cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))), nil)
 	if err != nil {
@@ -189,7 +189,7 @@ func TestCancelEndsRunningAskSessions(t *testing.T) {
 	commit := o.Commit(t, base.Branch, "README.md", "v1")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
 	writeSession(t, filepath.Join(bm.Dir(base.ID), "b.jsonl"),
 		fmt.Sprintf(header, "base-1"),
@@ -271,7 +271,7 @@ func newAskRigWith(t *testing.T, limit, sessionSeconds int, build func(testing.T
 	o := origintest.New(t, origintest.Redirect(t), base.Repo)
 	commit := o.Commit(t, base.Branch, "README.md", "v1")
 	ctx, cancel := context.WithCancel(context.Background())
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
 	for _, b := range cfg.Bases {
 		if b.Repo != route.Repo {
@@ -297,7 +297,7 @@ func newAskRigWith(t *testing.T, limit, sessionSeconds int, build func(testing.T
 func (g *askRig) restart(t *testing.T) *askRig {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	reg := sessions.NewRegistry(g.cfg.LaunchLink)
+	reg := sessions.NewRegistry(g.cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(g.cfg.Runtime.OMP)})
 	r, err := New(ctx, g.cfg, reg, bases.New(ctx, g.cfg, reg, checkout.New(g.cfg.Runtime.CheckoutsDir)), g.gh)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func multiGuardianRunner(t *testing.T) (*Runner, string) {
 		},
 		Repos: config.Repos{Code: []config.CodeRepo{{Repo: "o/code", Cwd: "/w"}, {Repo: "o/solo", Cwd: "/s"}, {Repo: "o/nomatch", Cwd: "/n"}}},
 	}
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	ctx := context.Background()
 	r, err := New(ctx, cfg, reg, bases.New(ctx, cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))), nil)
 	if err != nil {

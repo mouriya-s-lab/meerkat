@@ -15,12 +15,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/api"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/mcptools"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
@@ -56,10 +59,22 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
+	runners := sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)}
+	if a := cfg.Runtime.Agy; a != nil {
+		agy, err := acprpc.NewRunner(acprpc.Config{Bin: a.Bin, DataDir: a.DataDir, ReadyTimeout: a.ReadyTimeout(), ExitGrace: a.ExitGrace(), AllowSummaryFallback: a.AllowSummaryFallback})
+		if err != nil {
+			return err
+		}
+		defer agy.Close()
+		runners.Agy = agy
+		runners.Tools = func(s mcptools.Session) agentrpc.Toolset {
+			return mcptools.New(s, mcptools.Deps{GitHub: gh})
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startedAt := time.Now().UTC()
-	s, err := newServices(ctx, cfg, gh)
+	s, err := newServices(ctx, cfg, gh, runners)
 	if err != nil {
 		return err
 	}
@@ -94,8 +109,8 @@ type services struct {
 	asks  *asks.Runner
 }
 
-func newServices(ctx context.Context, cfg *config.Config, gh asks.GitHub) (*services, error) {
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+func newServices(ctx context.Context, cfg *config.Config, gh asks.GitHub, runners sessions.Runners) (*services, error) {
+	reg := sessions.NewRegistry(cfg.LaunchLink, runners)
 	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
 	ar, err := asks.New(ctx, cfg, reg, bm, gh)
 	if err != nil {

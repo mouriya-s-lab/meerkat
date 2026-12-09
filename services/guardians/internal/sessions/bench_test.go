@@ -81,7 +81,7 @@ func BenchmarkList(b *testing.B) {
 	for _, c := range benchCases {
 		b.Run(c.String(), func(b *testing.B) {
 			dir, _ := benchDir(b, c)
-			r := NewRegistry(config.LaunchLink{})
+			r := NewRegistry(config.LaunchLink{}, Runners{})
 			b.ReportAllocs()
 			for b.Loop() {
 				if list, err := r.List(dir, benchGoals, 5); err != nil || len(list) != 5 {

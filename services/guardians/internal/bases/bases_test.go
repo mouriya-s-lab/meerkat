@@ -27,8 +27,9 @@ func TestMain(m *testing.M) {
 }
 
 func TestCompare(t *testing.T) {
-	rec := &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", OMPSettingsSha256: "s1", Commit: "1a2b3c4d5e"}
-	same := sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", OMPSettingsSha256: "s1"}
+	rec := &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", RuntimeSettingsSha256: "s1", Commit: "1a2b3c4d5e"}
+	same := sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", RuntimeSettingsSha256: "s1"}
+	agyRec := &sessions.Fingerprint{Model: "agy/m:high", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "a1", Commit: "1a2b3c4d5e"}
 	cases := []struct {
 		name       string
 		rec        *sessions.Fingerprint
@@ -41,19 +42,20 @@ func TestCompare(t *testing.T) {
 		{"unchanged", rec, same, "1a2b3c4d5e", nil, false, ""},
 		{"branch moved", rec, same, "5d6e7f8a9b", nil, true, "branch main moved 1a2b3c4 -> 5d6e7f8"},
 		{"tools changed and branch moved", rec,
-			sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,grep,meerkat_base_ready,meerkat_return_facts", OMPSettingsSha256: "s1"},
+			sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,grep,meerkat_base_ready,meerkat_return_facts", RuntimeSettingsSha256: "s1"},
 			"5d6e7f8a9b", nil, true,
 			"tools changed read,meerkat_base_ready,meerkat_return_facts -> read,grep,meerkat_base_ready,meerkat_return_facts; branch main moved 1a2b3c4 -> 5d6e7f8"},
-		{"prompt changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, OMPSettingsSha256: "s1"}, "1a2b3c4d5e", nil, true, "system prompt changed"},
-		{"model changed", rec, sessions.Fingerprint{Model: "m2", PromptSha256: "p1", Tools: same.Tools, OMPSettingsSha256: "s1"}, "1a2b3c4d5e", nil, true, "model changed m1 -> m2"},
-		{"omp settings changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, OMPSettingsSha256: "s2"}, "1a2b3c4d5e", nil, true, "omp settings changed"},
-		{"prompt and omp settings changed, branch moved", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, OMPSettingsSha256: "s2"}, "5d6e7f8a9b", nil, true,
+		{"prompt changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "1a2b3c4d5e", nil, true, "system prompt changed"},
+		{"model changed", rec, sessions.Fingerprint{Model: "m2", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "1a2b3c4d5e", nil, true, "model changed m1 -> m2"},
+		{"omp settings changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "s2"}, "1a2b3c4d5e", nil, true, "omp settings changed"},
+		{"prompt and omp settings changed, branch moved", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s2"}, "5d6e7f8a9b", nil, true,
 			"system prompt changed; omp settings changed; branch main moved 1a2b3c4 -> 5d6e7f8"},
 		{"record without omp settings", &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, Commit: "1a2b3c4d5e"}, same, "1a2b3c4d5e", nil, true, "omp settings changed"},
 		{"remote check failed alone", rec, same, "", errors.New("exit status 128"), false, "remote check failed: exit status 128"},
-		{"remote failed with prompt change", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, OMPSettingsSha256: "s1"}, "", errors.New("offline"), true,
+		{"remote failed with prompt change", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "", errors.New("offline"), true,
 			"system prompt changed; remote check failed: offline"},
 		{"no fingerprint", nil, same, "1a2b3c4d5e", nil, true, "no fingerprint recorded"},
+		{"agy settings changed", agyRec, sessions.Fingerprint{Model: "agy/m:high", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "a2"}, "1a2b3c4d5e", nil, true, "agy settings changed"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,6 +78,7 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 	writeFile(t, prompt, "you guard the repository\n")
 	writeFile(t, settings, "defaultThinkingLevel: high\n")
 	m := &Manager{cfg: &config.Config{Runtime: config.Runtime{OMP: config.OMP{AgentDir: agentDir}}}}
+	noAgy := func() (string, error) { return "", errors.New("no agy") }
 	b := config.Base{ID: "g.o__r.m", Guardian: "g", Repo: "o/r", Branch: "main", Model: "p/m"}
 	g := config.Guardian{ID: "g", Prompt: prompt, Tools: []string{"read"}}
 	const commit = "1a2b3c4d5e"
@@ -84,7 +87,7 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 	// round-tripped through the session file's JSON.
 	warm := func() *sessions.Fingerprint {
 		t.Helper()
-		fp, err := m.currentFingerprint(b, g)
+		fp, err := m.currentFingerprint(b, g, noAgy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +96,7 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 	}
 	compare := func(rec *sessions.Fingerprint) (bool, string) {
 		t.Helper()
-		current, err := m.currentFingerprint(b, g)
+		current, err := m.currentFingerprint(b, g, noAgy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,8 +104,8 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 	}
 
 	rec := warm()
-	if len(rec.OMPSettingsSha256) != 64 {
-		t.Fatalf("recorded ompSettingsSha256 = %q", rec.OMPSettingsSha256)
+	if len(rec.RuntimeSettingsSha256) != 64 {
+		t.Fatalf("recorded runtimeSettingsSha256 = %q", rec.RuntimeSettingsSha256)
 	}
 	if stale, reason := compare(rec); stale || reason != "" {
 		t.Fatalf("same settings: got (%v, %q), want (false, \"\")", stale, reason)
@@ -122,9 +125,18 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 		t.Fatalf("record without the settings hash: got (%v, %q), want stale with %q", stale, reason, "omp settings changed")
 	}
 
+	var written sessions.Fingerprint
+	legacyHash := `{"model":"p/m","promptSha256":"` + rec.PromptSha256 + `","tools":"` + rec.Tools + `","ompSettingsSha256":"` + rec.RuntimeSettingsSha256 + `","commit":"` + commit + `"}`
+	if err := json.Unmarshal([]byte(legacyHash), &written); err != nil {
+		t.Fatal(err)
+	}
+	if written.RuntimeSettingsSha256 != rec.RuntimeSettingsSha256 {
+		t.Fatalf("a record written as ompSettingsSha256 read back %q, want %q", written.RuntimeSettingsSha256, rec.RuntimeSettingsSha256)
+	}
+
 	rewarmed := warm()
-	if rewarmed.OMPSettingsSha256 == rec.OMPSettingsSha256 {
-		t.Fatalf("rewarm recorded the old settings hash %q", rec.OMPSettingsSha256)
+	if rewarmed.RuntimeSettingsSha256 == rec.RuntimeSettingsSha256 {
+		t.Fatalf("rewarm recorded the old settings hash %q", rec.RuntimeSettingsSha256)
 	}
 	if stale, reason := compare(rewarmed); stale || reason != "" {
 		t.Fatalf("after rewarm: got (%v, %q), want (false, \"\")", stale, reason)
@@ -136,7 +148,7 @@ func TestCurrentFingerprintWithoutOMPSettings(t *testing.T) {
 	prompt := filepath.Join(dir, "prompt.md")
 	writeFile(t, prompt, "you guard the repository\n")
 	m := &Manager{cfg: &config.Config{Runtime: config.Runtime{OMP: config.OMP{AgentDir: filepath.Join(dir, "omp")}}}}
-	_, err := m.currentFingerprint(config.Base{Model: "p/m"}, config.Guardian{Prompt: prompt})
+	_, err := m.currentFingerprint(config.Base{Model: "p/m"}, config.Guardian{Prompt: prompt}, nil)
 	if !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), "omp settings: ") {
 		t.Fatalf("err = %v, want omp settings: <not exist>", err)
 	}
@@ -202,7 +214,7 @@ func newTestManager(t *testing.T, root string) *Manager {
 		Bases:     []config.Base{{ID: testBase, Guardian: "g", Repo: "o/r", Branch: "main", Model: "m"}},
 		Goals:     config.Goals{Base: config.Goal{Tools: []string{"meerkat_base_ready"}}},
 	}
-	return New(context.Background(), cfg, sessions.NewRegistry(config.LaunchLink{}), checkout.New(filepath.Join(root, "checkouts")))
+	return New(context.Background(), cfg, sessions.NewRegistry(config.LaunchLink{}, sessions.Runners{}), checkout.New(filepath.Join(root, "checkouts")))
 }
 
 type warmRig struct {
@@ -229,7 +241,7 @@ func newWarmRig(t *testing.T, ctx context.Context, plan string) warmRig {
 			rig.code = o
 		}
 	}
-	rig.m = New(ctx, cfg, sessions.NewRegistry(cfg.LaunchLink), checkout.New(cfg.Runtime.CheckoutsDir))
+	rig.m = New(ctx, cfg, sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)}), checkout.New(cfg.Runtime.CheckoutsDir))
 	rig.m.OnReady(func(b config.Base) { rig.ready <- b.ID })
 	return rig
 }

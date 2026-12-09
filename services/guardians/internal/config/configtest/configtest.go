@@ -39,6 +39,19 @@ func TwoGuardians(t testing.TB, ompBin string) *config.Config {
 	})
 }
 
+const AgyModel = "agy/gemini-4-neon:high"
+
+func AgyBases(t testing.TB, bin string) *config.Config {
+	t.Helper()
+	cfg := load(t, bin, map[string][2]string{
+		"guardians/runtime.yaml": {"maxContinuePrompts:", "agy:\n  bin: agy\n  dataDir: agy-data\n  readyTimeoutSeconds: 20\n  exitGraceSeconds: 5\nmaxContinuePrompts:"},
+		"guardians/bases.yaml":   {"models: [futureppo-pool/minimax-m3.1-flash]\n    focus:", "models: [" + AgyModel + "]\n    focus:"},
+		"guardians/routing.yaml": {"tiers: { simple: futureppo-pool/minimax-m3.1-flash, complex: futureppo-pool/minimax-m3.1-flash }", "tiers: { simple: " + AgyModel + ", complex: " + AgyModel + " }"},
+	})
+	cfg.Runtime.Agy.Bin, cfg.Runtime.Agy.DataDir = bin, filepath.Join(t.TempDir(), "gemini")
+	return cfg
+}
+
 func load(t testing.TB, ompBin string, edits map[string][2]string) *config.Config {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)

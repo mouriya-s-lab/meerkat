@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/mcptools"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
 
@@ -152,7 +155,7 @@ func (m *Manager) run(b config.Base) error {
 		return err
 	}
 	defer release()
-	fp, err := m.currentFingerprint(b, g)
+	fp, err := m.currentFingerprint(b, g, m.agyVersion(m.ctx))
 	if err != nil {
 		return err
 	}
@@ -163,8 +166,7 @@ func (m *Manager) run(b config.Base) error {
 	}
 	rt := m.cfg.Runtime
 	_, err = m.reg.Run(m.ctx, sessions.Spec{
-		OMP:   rt.OMP,
-		Model: b.Model, SystemPrompt: g.Prompt, Tools: g.ToolsArg(),
+		Model: b.Model, SystemPrompt: g.Prompt, Tools: g.Tools,
 		SessionDir: m.Dir(b.ID), Cwd: dir,
 		GoalTools: m.cfg.Goals.Base.Tools, Opening: opening, Continue: cont,
 		Meta:               sessions.Meta{Kind: sessions.KindBase, Base: b.ID, Model: b.Model, Fingerprint: &fp},
@@ -204,17 +206,93 @@ func (m *Manager) prune(repo string) error {
 
 // currentFingerprint is the fingerprint the current configuration would warm base b with,
 // without the commit. The omp settings are <omp.agentDir>/config.yml, which every omp child
-// reads through PI_CODING_AGENT_DIR.
-func (m *Manager) currentFingerprint(b config.Base, g config.Guardian) (sessions.Fingerprint, error) {
+// reads through PI_CODING_AGENT_DIR; the agy settings are what agy is asked to run with
+// (effort, enabled tools, the meerkat MCP tool schemas) and the agy version.
+func (m *Manager) currentFingerprint(b config.Base, g config.Guardian, agyVersion func() (string, error)) (sessions.Fingerprint, error) {
 	prompt, err := fileSha256(g.Prompt)
 	if err != nil {
 		return sessions.Fingerprint{}, err
 	}
-	settings, err := fileSha256(filepath.Join(m.cfg.Runtime.OMP.AgentDir, "config.yml"))
+	settings, err := m.runtimeSettings(b, g, agyVersion)
 	if err != nil {
-		return sessions.Fingerprint{}, fmt.Errorf("omp settings: %w", err)
+		return sessions.Fingerprint{}, err
 	}
-	return sessions.Fingerprint{Model: b.Model, PromptSha256: prompt, Tools: g.ToolsArg(), OMPSettingsSha256: settings}, nil
+	return sessions.Fingerprint{Model: b.Model, PromptSha256: prompt, Tools: g.ToolsArg(), RuntimeSettingsSha256: settings}, nil
+}
+
+func (m *Manager) runtimeSettings(b config.Base, g config.Guardian, agyVersion func() (string, error)) (string, error) {
+	if !acprpc.IsAgyModel(b.Model) {
+		settings, err := fileSha256(filepath.Join(m.cfg.Runtime.OMP.AgentDir, "config.yml"))
+		if err != nil {
+			return "", fmt.Errorf("omp settings: %w", err)
+		}
+		return settings, nil
+	}
+	_, effort, err := acprpc.ParseModel(b.Model)
+	if err != nil {
+		return "", err
+	}
+	version, err := agyVersion()
+	if err != nil {
+		return "", fmt.Errorf("agy settings: %w", err)
+	}
+	tools := mcptools.Tools()
+	digest, err := acprpc.ToolSchemaDigest(tools)
+	if err != nil {
+		return "", fmt.Errorf("agy settings: %w", err)
+	}
+	canonical, err := json.Marshal(struct {
+		Effort              string   `json:"effort"`
+		EnabledTools        []string `json:"enabledTools"`
+		MCPToolSchemaDigest string   `json:"mcpToolSchemaDigest"`
+		AgyVersion          string   `json:"agyVersion"`
+	}{effort, acprpc.EnabledTools(g.Tools, tools), digest, version})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func (m *Manager) agyVersion(ctx context.Context) func() (string, error) {
+	return sync.OnceValues(func() (string, error) {
+		if m.cfg.Runtime.Agy == nil {
+			return "", errors.New("guardians/runtime.yaml has no agy block")
+		}
+		return acprpc.AgentVersion(ctx, m.cfg.Runtime.Agy.Bin)
+	})
+}
+
+func (m *Manager) conversationLost(b config.Base, f *sessions.File) bool {
+	a := m.cfg.Runtime.Agy
+	return acprpc.IsAgyModel(b.Model) && a != nil && !acprpc.ConversationExists(a.DataDir, f.ID)
+}
+
+func (m *Manager) newestForkDegraded(b config.Base) (bool, error) {
+	if a := m.cfg.Runtime.Agy; a == nil || !a.AllowSummaryFallback || !acprpc.IsAgyModel(b.Model) {
+		return false, nil
+	}
+	var newest *sessions.File
+	for _, kind := range []sessions.Kind{sessions.KindProxy, sessions.KindQuery} {
+		cands, err := sessions.Newest(filepath.Join(m.cfg.Runtime.SessionsDir, string(kind), b.ID))
+		if err != nil {
+			return false, err
+		}
+		for _, c := range cands {
+			f, ok, err := c.Parse()
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				continue
+			}
+			if newest == nil || f.StartedAt.After(newest.StartedAt) {
+				newest = f
+			}
+			break
+		}
+	}
+	return newest != nil && newest.Meta != nil && newest.Meta.ForkDegraded, nil
 }
 
 func fileSha256(path string) (string, error) {
@@ -253,22 +331,29 @@ func (m *Manager) scan(id string) (files []*sessions.File, ready *sessions.File,
 // ForkSource returns the newest ready session file of base id, nil when there is none.
 func (m *Manager) ForkSource(id string) (*sessions.File, error) {
 	_, ready, err := m.scan(id)
-	return ready, err
+	if err != nil || ready == nil {
+		return nil, err
+	}
+	if b, ok := m.cfg.Base(id); ok && m.conversationLost(b, ready) {
+		return nil, nil
+	}
+	return ready, nil
 }
 
 // View is one row of GET /v1/bases.
 type View struct {
-	ID          string     `json:"id"`
-	Guardian    string     `json:"guardian"`
-	Repo        string     `json:"repo"`
-	Model       string     `json:"model"`
-	State       string     `json:"state"`
-	Session     *string    `json:"session"`
-	WarmedAt    *time.Time `json:"warmedAt"`
-	Error       *string    `json:"error"`
-	Stale       bool       `json:"stale"`
-	StaleReason string     `json:"staleReason"`
-	LastWarm    *LastWarm  `json:"lastWarm"`
+	ID           string     `json:"id"`
+	Guardian     string     `json:"guardian"`
+	Repo         string     `json:"repo"`
+	Model        string     `json:"model"`
+	State        string     `json:"state"`
+	Session      *string    `json:"session"`
+	WarmedAt     *time.Time `json:"warmedAt"`
+	Error        *string    `json:"error"`
+	Stale        bool       `json:"stale"`
+	StaleReason  string     `json:"staleReason"`
+	LastWarm     *LastWarm  `json:"lastWarm"`
+	ForkDegraded bool       `json:"forkDegraded"`
 }
 
 // WarmOutcome is how a warm attempt ended.
@@ -314,6 +399,7 @@ func lastWarm(files []*sessions.File, ready *sessions.File, goalTools []string, 
 // List derives the state of every configured base.
 func (m *Manager) List(ctx context.Context) ([]View, error) {
 	out := make([]View, 0, len(m.cfg.Bases))
+	agyVersion := m.agyVersion(ctx)
 	for _, b := range m.cfg.Bases {
 		v := View{ID: b.ID, Guardian: b.Guardian, Repo: b.Repo, Model: b.Model}
 		files, ready, err := m.scan(b.ID)
@@ -324,13 +410,21 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 		warming, failure := m.warming[b.ID], m.failure[b.ID]
 		m.mu.Unlock()
 		v.LastWarm = lastWarm(files, ready, m.cfg.Goals.Base.Tools, failure)
+		if v.ForkDegraded, err = m.newestForkDegraded(b); err != nil {
+			return nil, err
+		}
+		var lost string
+		if ready != nil && m.conversationLost(b, ready) {
+			lost = fmt.Sprintf("agy conversation %s is gone; rewarm the base", ready.ID)
+			ready = nil
+		}
 
 		if ready != nil {
 			id := ready.ID
 			at, _ := ready.GoalAt(m.cfg.Goals.Base.Tools)
 			v.Session, v.WarmedAt = &id, &at
 			g, _ := m.cfg.Guardian(b.Guardian)
-			current, err := m.currentFingerprint(b, g)
+			current, err := m.currentFingerprint(b, g, agyVersion)
 			if err != nil {
 				return nil, err
 			}
@@ -345,6 +439,9 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 		default:
 			v.State = "failed"
 			reason := failure.err
+			if reason == "" {
+				reason = lost
+			}
 			if reason == "" && len(files) > 0 {
 				reason = files[0].Failure
 			}
@@ -388,8 +485,12 @@ func Compare(rec *sessions.Fingerprint, current sessions.Fingerprint, branch, re
 	if rec.Tools != current.Tools {
 		reasons = append(reasons, fmt.Sprintf("tools changed %s -> %s", rec.Tools, current.Tools))
 	}
-	if rec.OMPSettingsSha256 != current.OMPSettingsSha256 {
-		reasons = append(reasons, "omp settings changed")
+	if rec.RuntimeSettingsSha256 != current.RuntimeSettingsSha256 {
+		runtime := "omp"
+		if acprpc.IsAgyModel(current.Model) {
+			runtime = "agy"
+		}
+		reasons = append(reasons, runtime+" settings changed")
 	}
 	stale := len(reasons) > 0
 	switch {

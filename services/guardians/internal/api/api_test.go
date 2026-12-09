@@ -64,7 +64,7 @@ func twoGuardianHandler(t *testing.T) http.Handler {
 		},
 		Repos: config.Repos{Code: []config.CodeRepo{{Repo: "o/code", Cwd: "/w"}}},
 	}
-	reg := sessions.NewRegistry(cfg.LaunchLink)
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
 	ctx := context.Background()
 	bm := bases.New(ctx, cfg, reg, checkout.New(filepath.Join(dir, "checkouts")))
 	ar, err := asks.New(ctx, cfg, reg, bm, nil)
