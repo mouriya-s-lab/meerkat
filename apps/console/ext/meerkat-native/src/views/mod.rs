@@ -1,4 +1,12 @@
+pub mod detail;
+pub mod histogram;
+pub mod overview;
+pub mod implementations;
+pub mod log;
+pub mod runtime;
 pub mod shell;
+pub mod sessions;
+pub mod issues;
 
 use serde::Serialize;
 use ts_rs::TS;

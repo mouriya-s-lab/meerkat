@@ -1,0 +1,12 @@
+{
+  "content": {
+    "name": "council.yaml",
+    "path": "council/council.yaml",
+    "sha": "1e96ed05c62226581b27a4214cba4f20d6683b62",
+    "size": 760
+  },
+  "commit": {
+    "sha": "c0ffee0000000000000000000000000000000000",
+    "html_url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/commit/c0ffee0000000000000000000000000000000000"
+  }
+}

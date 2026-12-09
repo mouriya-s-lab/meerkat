@@ -451,3 +451,11 @@ mod tests {
         assert_eq!(comment.body, "");
     }
 }
+
+#[cfg(test)]
+pub(crate) fn recorded_items(body: &[u8], fields: &Fields) -> Vec<ProjectItem> {
+    #[derive(Deserialize)]
+    struct Response { data: Data }
+    serde_json::from_slice::<Response>(body).unwrap().data.repository_owner.unwrap().project.unwrap()
+        .items.nodes.into_iter().flatten().filter_map(|node| item(node, fields)).collect()
+}

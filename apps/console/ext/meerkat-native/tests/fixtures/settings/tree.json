@@ -1,0 +1,191 @@
+{
+  "sha": "f1a265a2455a7b87f2672d2449267897fbeb95ec",
+  "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/trees/f1a265a2455a7b87f2672d2449267897fbeb95ec",
+  "tree": [
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "46850226f5b726d6cf72c9b2e3e495b708de68bd",
+      "size": 70,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/46850226f5b726d6cf72c9b2e3e495b708de68bd"
+    },
+    {
+      "path": "council/council.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "66e6354b4251fa533057515939f46208a12894e2",
+      "size": 760,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/66e6354b4251fa533057515939f46208a12894e2"
+    },
+    {
+      "path": "council/goals.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eacb72bdf8753ec77596656896f7069cd3ba087b",
+      "size": 6844,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/eacb72bdf8753ec77596656896f7069cd3ba087b"
+    },
+    {
+      "path": "council/omp/config.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cdf871d546f316d2372623363f76a091d543156b",
+      "size": 162,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/cdf871d546f316d2372623363f76a091d543156b"
+    },
+    {
+      "path": "council/omp/prompts/Argon.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "149c7ebdbf57d4d79dbc98ee4c726d010da295eb",
+      "size": 660,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/149c7ebdbf57d4d79dbc98ee4c726d010da295eb"
+    },
+    {
+      "path": "council/omp/prompts/ClaudeHigh.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cc638994b75be55a1c30814d1c4f1e14a9cb6a88",
+      "size": 563,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/cc638994b75be55a1c30814d1c4f1e14a9cb6a88"
+    },
+    {
+      "path": "council/omp/prompts/Coordination.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e3476b22953592a31baa0546c880461fda15a0ec",
+      "size": 665,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/e3476b22953592a31baa0546c880461fda15a0ec"
+    },
+    {
+      "path": "council/omp/prompts/LeadMentor.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "de9fb69d63988a88d0e0705cf670cb2c832e0a32",
+      "size": 581,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/de9fb69d63988a88d0e0705cf670cb2c832e0a32"
+    },
+    {
+      "path": "council/proxy-readers.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c881b9c37b4be1641ab02180b7cf104f78aa25db",
+      "size": 721,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/c881b9c37b4be1641ab02180b7cf104f78aa25db"
+    },
+    {
+      "path": "council/runtime.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cb17c2162ab103568889e154cc663ad05e802189",
+      "size": 872,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/cb17c2162ab103568889e154cc663ad05e802189"
+    },
+    {
+      "path": "council/seats.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0a56f010c01c231da64a29f586b81da9e157e380",
+      "size": 629,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/0a56f010c01c231da64a29f586b81da9e157e380"
+    },
+    {
+      "path": "council/tally.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "841fb9343447744f6e01bc511fa4d2d15800b234",
+      "size": 166,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/841fb9343447744f6e01bc511fa4d2d15800b234"
+    },
+    {
+      "path": "guardians/bases.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "38a7f3bb40295bccb55fd6a5e0cb104bee96f982",
+      "size": 341,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/38a7f3bb40295bccb55fd6a5e0cb104bee96f982"
+    },
+    {
+      "path": "guardians/goals.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c8330ee5520b25f08c051c42d941c86d3b42c48d",
+      "size": 2350,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/c8330ee5520b25f08c051c42d941c86d3b42c48d"
+    },
+    {
+      "path": "guardians/guardians.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eec16ed0f5b233715e113c06a246a43d5fa08916",
+      "size": 280,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/eec16ed0f5b233715e113c06a246a43d5fa08916"
+    },
+    {
+      "path": "guardians/omp/config.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cdf871d546f316d2372623363f76a091d543156b",
+      "size": 162,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/cdf871d546f316d2372623363f76a091d543156b"
+    },
+    {
+      "path": "guardians/omp/prompts/product-opus.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "39f63da148509d676badb25624fdc1ec2dde29f7",
+      "size": 443,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/39f63da148509d676badb25624fdc1ec2dde29f7"
+    },
+    {
+      "path": "guardians/routing.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bb7fee8db9461ca37a946ec6df1e8c2eb7dbc38d",
+      "size": 348,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/bb7fee8db9461ca37a946ec6df1e8c2eb7dbc38d"
+    },
+    {
+      "path": "guardians/runtime.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "66806b5cea8ef77bcedc2c5862e713537a0362be",
+      "size": 450,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/66806b5cea8ef77bcedc2c5862e713537a0362be"
+    },
+    {
+      "path": "meerkat/meerkat.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "32e97b14c4c38a1e1fd40fbea8c2d5cbfc40a012",
+      "size": 1019,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/32e97b14c4c38a1e1fd40fbea8c2d5cbfc40a012"
+    },
+    {
+      "path": "meerkat/theme.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "01fc1110593b0f4bc9e2d86c8a3c02fb4dab0bf2",
+      "size": 3583,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/01fc1110593b0f4bc9e2d86c8a3c02fb4dab0bf2"
+    },
+    {
+      "path": "shared/project.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "113a3c97325224d26f4b84e03ff77b934552095b",
+      "size": 368,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/113a3c97325224d26f4b84e03ff77b934552095b"
+    },
+    {
+      "path": "shared/repos.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "78ad10b109bf8856d419bfa6d830f959d03053b4",
+      "size": 229,
+      "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/78ad10b109bf8856d419bfa6d830f959d03053b4"
+    }
+  ],
+  "truncated": false
+}

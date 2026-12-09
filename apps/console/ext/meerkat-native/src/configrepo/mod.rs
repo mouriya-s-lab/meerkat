@@ -92,7 +92,7 @@ pub fn compare<'a>(loaded: impl IntoIterator<Item = (&'a str, &'a str)>, listing
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Committed { commit: String, url: String },
+    Committed { commit: String, url: String, blob: String },
     Conflict,
     Failed(Failure),
     Skipped,
@@ -318,7 +318,12 @@ impl ConfigRepoClient {
         }
         #[derive(Deserialize)]
         struct Answer {
+            content: Content,
             commit: Commit,
+        }
+        #[derive(Deserialize)]
+        struct Content {
+            sha: String,
         }
         #[derive(Deserialize)]
         struct Commit {
@@ -344,6 +349,7 @@ impl ConfigRepoClient {
                 Ok(Outcome::Committed {
                     commit: answer.commit.sha,
                     url: answer.commit.html_url,
+                    blob: answer.content.sha,
                 })
             }
             409 => Ok(Outcome::Conflict),

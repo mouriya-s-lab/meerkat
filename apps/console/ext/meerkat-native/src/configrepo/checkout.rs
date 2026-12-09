@@ -102,4 +102,34 @@ mod tests {
         assert!(pull_now(&clone, "no-such-branch").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn git_operations_on_a_checkout_never_overlap() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        let busy = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(AtomicUsize::new(0));
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let busy = busy.clone();
+                let entered = entered.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        serialized(|| {
+                            assert!(!busy.swap(true, Ordering::SeqCst), "two git operations overlapped");
+                            entered.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_micros(200));
+                            busy.store(false, Ordering::SeqCst);
+                        });
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert_eq!(entered.load(Ordering::SeqCst), 100);
+    }
 }

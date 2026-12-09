@@ -1,0 +1,5 @@
+{
+  "message": "council/council.yaml does not match 66e6354b4251fa533057515939f46208a12894e2",
+  "documentation_url": "https://docs.github.com/rest/repos/contents#create-or-update-file-contents",
+  "status": "409"
+}

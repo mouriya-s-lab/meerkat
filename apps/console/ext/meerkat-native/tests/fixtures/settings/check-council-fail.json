@@ -1,0 +1,15 @@
+{
+  "ok": false,
+  "errors": [
+    {
+      "file": "council/council.yaml",
+      "key": "maxConcurrentPanels",
+      "message": "must be a positive integer"
+    },
+    {
+      "file": "council/council.yaml",
+      "key": "",
+      "message": "line 3: a panel limit of 0 stops every session"
+    }
+  ]
+}
