@@ -1,10 +1,11 @@
 # Serves Meerkat's web build and, on the same origin, the Meerkat config it
 # loads, the GitHub API, the two programs it reads and dispatch's Meerkat config
 # check. The browser holds no credential: the GitHub token comes from this
-# process's environment. That
-# token may be able to write, so /gh/* passes reads, passes one kind of
-# write (a PUT of a single file in the config repo), and answers every other
-# write with 403.
+# process's environment. /gh passes only the console's REST reads, GraphQL
+# requests passing the mutation check, and config-repo YAML, JSON and Markdown
+# file PUTs.
+# /config serves only the four files the web build reads at startup.
+# The program proxies allow only the console's reads, config checks and guardian rewarm.
 #
 # Environment:
 #   LISTEN         address to listen on, e.g. :8088
@@ -23,76 +24,135 @@
 	auto_https off
 }
 
-# The one write /gh/* passes: PUT of a single file under CONFIG_REPO's contents.
-# An unset CONFIG_REPO expands to "", which would let the path match
-# /repos//contents/...; the leading guard keeps the matcher empty then.
-# Path hygiene: no "..", "%", "//" or backslash in the decoded path.
-(configWriteMatch) {
-	method PUT
-	path /repos/{$CONFIG_REPO}/contents/*
-	expression `"{$CONFIG_REPO}" != "" && !({http.request.uri.path}.contains("..") || {http.request.uri.path}.contains("%") || {http.request.uri.path}.contains("//") || {http.request.uri.path}.contains("\\"))`
+(noUpstreamCORS) {
+	header_down -Access-Control-Allow-Origin
+	header_down -Access-Control-Allow-Credentials
 }
 
 http://{$LISTEN} {
-	handle_path /gh/* {
-		# Reads go upstream. REST: GET and HEAD. GraphQL: POST /graphql whose
-		# body names no mutation and has no \u escape (an escaped "mutation"
-		# would otherwise pass the text check). Config writes go upstream too
-		# (configWriteMatch). Anything else: 403.
-		@ghWrite {
-			not method GET HEAD
-			not {
+	route {
+		# Check before handle_path normalizes away dot segments and doubled slashes.
+		@unsafeProxy expression `(path('/gh/*', '/council/*', '/guardians/*', '/dispatch/*') || {path}.matches(r'(?i)^/(?:gh|council|guardians|dispatch)/')) && ({path}.contains('..') || {path}.contains('//') || {path}.contains('\\'))`
+		respond @unsafeProxy 403
+
+		@escapedConfig expression `{path}.matches(r'(?i)^/config/') && !path('/config/*')`
+		respond @escapedConfig 404
+
+		@encodedProgram expression `path('/council/*', '/guardians/*', '/dispatch/*') && {http.request.uri}.matches(r'(?i)^[^?]*%2f')`
+		respond @encodedProgram 403
+
+		handle_path /gh/* {
+			request_body {
+				max_size 64KB
+			}
+			@ghEncoded header Content-Encoding *
+			respond @ghEncoded 403
+
+			# A body read by CEL must be complete; do not inspect or proxy an
+			# unknown-length or oversized write (64KB is 64000 bytes).
+			@ghBadSize {
+				method POST PUT
+				not expression `{http.request.header.Content-Length}.matches(r'^[0-9]+$') && int({http.request.header.Content-Length}) <= 64000`
+			}
+			respond @ghBadSize 403
+
+			@ghDenied {
+				not {
+					method GET HEAD
+					expression `{http.request.uri}.matches(r'^/(?:rate_limit|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:branches/(?:[A-Za-z0-9_.~-]|%2[Ff])+|git/trees/[0-9a-f]{40,40}\?recursive=1|git/blobs/[0-9a-f]{40,40}|issues/[0-9]+/comments(?:\?[A-Za-z0-9_=&]*)?))$')`
+				}
+				not {
+					method POST
+					expression `{http.request.uri}.matches(r'^/graphql$')`
+				}
+				not {
+					method PUT
+					expression `"{$CONFIG_REPO}" != "" && {http.request.uri}.startsWith("/repos/{$CONFIG_REPO}/contents/") && {http.request.uri}.matches(r'^/repos/[^/]+/[^/]+/contents/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:ya?ml|json|md)$')`
+				}
+			}
+			respond @ghDenied 403
+			@ghMutation {
 				method POST
 				path /graphql
+				expression `{http.request.body}.matches(r"(?i)mutation|\\u")`
 			}
-			not {
-				import configWriteMatch
+			respond @ghMutation 403
+
+			reverse_proxy https://api.github.com {
+				header_up Host api.github.com
+				header_up Authorization "Bearer {env.GH_TOKEN}"
+				header_up -Cookie
+				import noUpstreamCORS
 			}
 		}
-		respond @ghWrite 403
-		@ghMutation {
-			method POST
-			path /graphql
-			expression `{http.request.body}.matches(r"(?i)mutation|\\u")`
+
+		handle_path /config/* {
+			@notRead not method GET HEAD
+			respond @notRead 405
+			@noDir expression `"{$CONFIG_DIR}" == ""`
+			respond @noDir 404
+			@otherFile not path /meerkat/meerkat.yaml /meerkat/theme.json /shared/repos.yaml /shared/project.yaml
+			respond @otherFile 404
+			# path is case-insensitive; only the exact filenames are public.
+			@configAlias not expression `{http.request.orig_uri}.matches(r'^/config/(?:meerkat/(?:meerkat\.yaml|theme\.json)|shared/(?:repos|project)\.yaml)(?:\?.*)?$')`
+			respond @configAlias 404
+			header Cache-Control "no-store"
+			root * "{$CONFIG_DIR}"
+			file_server
 		}
-		respond @ghMutation 403
 
-		reverse_proxy https://api.github.com {
-			header_up Host api.github.com
-			header_up Authorization "Bearer {env.GH_TOKEN}"
-			header_up -Cookie
+		handle_path /council/* {
+			@councilDenied {
+				not {
+					method GET HEAD
+					path_regexp ^/v1/(?:health|sessions|queue|config|sessions/[^/]+/log)$
+				}
+				not {
+					method POST
+					path_regexp ^/v1/config/check$
+				}
+			}
+			respond @councilDenied 403
+			reverse_proxy {$COUNCIL_URL} {
+				import noUpstreamCORS
+			}
 		}
-	}
 
-	# The Meerkat config directory, as the web build fetches it when it starts:
-	# reads only, and never cached, so an edit shows on the next reload.
-	# An empty CONFIG_DIR would serve the working directory: refuse it.
-	handle_path /config/* {
-		@notRead {
-			not method GET HEAD
+		handle_path /guardians/* {
+			@guardiansDenied {
+				not {
+					method GET HEAD
+					path_regexp ^/v1/(?:health|sessions|bases|config|sessions/[^/]+/log)$
+				}
+				not {
+					method POST
+					path_regexp ^/v1/(?:config/check|bases/[^/]+/rewarm)$
+				}
+			}
+			respond @guardiansDenied 403
+			reverse_proxy {$GUARDIANS_URL} {
+				import noUpstreamCORS
+			}
 		}
-		respond @notRead 405
-		@noDir expression `"{$CONFIG_DIR}" == ""`
-		respond @noDir 404
-		header Cache-Control "no-store"
-		root * "{$CONFIG_DIR}"
-		file_server
-	}
 
-	handle_path /council/* {
-		reverse_proxy {$COUNCIL_URL}
-	}
+		handle_path /dispatch/* {
+			@dispatchDenied {
+				not {
+					method POST
+					path_regexp ^/meerkat-config/check$
+				}
+			}
+			respond @dispatchDenied 403
+			reverse_proxy {$DISPATCH_URL} {
+				import noUpstreamCORS
+			}
+		}
 
-	handle_path /guardians/* {
-		reverse_proxy {$GUARDIANS_URL}
-	}
-
-	handle_path /dispatch/* {
-		reverse_proxy {$DISPATCH_URL}
-	}
-
-	handle {
-		root * "{$SITE_DIR}"
-		file_server
+		handle {
+			@noSite expression `"{$SITE_DIR}" == ""`
+			respond @noSite 404
+			root * "{$SITE_DIR}"
+			file_server
+		}
 	}
 }
