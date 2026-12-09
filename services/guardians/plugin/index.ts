@@ -174,8 +174,7 @@ export function insertBeforeMarker(body: string, line: string): string {
 	if (i < 0) {
 		let from = 0;
 		while (from < end && isSpace(body.charCodeAt(from))) from++;
-		const head = end <= 1 ? 0 : textEnd(body, end - 1);
-		return `${body.slice(0, head)}\n\n${line}\n\n${body.slice(from, end)}`;
+		return from === end ? line : `${line}\n\n${body.slice(from, end)}`;
 	}
 	let head = i;
 	while (head > 0 && isSpace(body.charCodeAt(head - 1))) head--;
@@ -233,6 +232,16 @@ function dispatchLink(launch: LaunchLink, ref: Ref, cwd: string): string {
 	return `${launch.base.replace(/\/+$/, "")}/${ref.owner}/${ref.name}/issues/${ref.number}?spec=${spec}`;
 }
 
+function sameRepo(a: string, b: string): boolean {
+	return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+function sameRef(value: unknown, ref: Ref): boolean {
+	if (typeof value !== "string") return false;
+	const hash = value.lastIndexOf("#");
+	return hash > 0 && value.slice(hash + 1) === String(ref.number) && sameRepo(value.slice(0, hash), ref.repo);
+}
+
 function firstParagraph(text: string): string {
 	return text.trim().split(/\r?\n\s*\r?\n/)[0].trim();
 }
@@ -268,174 +277,178 @@ export default function meerkatGuardians(pi: ExtensionAPI): void {
 
 	// --- gh --------------------------------------------------------------------------------
 
-	/** Runs `gh <args>`; a JSON body goes through a temp file and `--input`. Returns the raw stdout. */
-	async function run(args: string[], body?: unknown): Promise<string> {
-		const argv = [...args];
-		let file: string | undefined;
-		if (body !== undefined) {
-			file = path.join(os.tmpdir(), `meerkat-guardians-${randomUUID()}.json`);
-			await fs.writeFile(file, JSON.stringify(body));
-			argv.push("--input", file);
-		}
-		try {
-			const r = await pi.exec("gh", argv);
-			if (r.code !== 0) throw new Error(`gh ${argv.join(" ")} exited ${r.code}: ${(r.stderr || r.stdout).trim()}`);
-			return r.stdout;
-		} finally {
-			if (file) await fs.rm(file, { force: true });
-		}
-	}
-
-	/** `gh <args>` decoded as one JSON value; whitespace-only output is null. */
-	async function gh(args: string[], body?: unknown): Promise<unknown> {
-		const out = await run(args, body);
-		return isBlankText(out) ? null : JSON.parse(out);
-	}
-
-	/** The endpoint's elements as `jq` projects them: one compact JSON object per line. */
-	async function scan<T>(jq: string, endpoint: string): Promise<T[]> {
-		const out = await run(["api", "--paginate", "--jq", jq, endpoint]);
-		const rows: T[] = [];
-		for (let at = 0; at < out.length; ) {
-			const nl = out.indexOf("\n", at);
-			const stop = nl < 0 ? out.length : nl;
-			if (stop > at) rows.push(JSON.parse(out.slice(at, stop)) as T);
-			if (nl < 0) break;
-			at = nl + 1;
-		}
-		return rows;
-	}
-
-	const rest = <T>(method: "GET" | "POST" | "PATCH", endpoint: string, body?: unknown) =>
-		gh(["api", "-X", method, endpoint], body) as Promise<T>;
-
-	async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-		const res = (await gh(["api", "graphql"], { query, variables })) as { data?: T; errors?: { message: string }[] };
-		if (res.errors?.length || !res.data) {
-			throw new Error(`GraphQL: ${res.errors?.map(e => e.message).join("; ") ?? "no data"}`);
-		}
-		return res.data;
-	}
-
-	/** Comments on ref whose last line carries a marker for ask; nothing else leaves `gh`. */
-	const markers = (ref: Ref, ask: number) =>
-		scan<MarkerComment>(
-			`${MARKER_SCAN}
-.[]
-| select(type == "object")
-| (mdata) as $d
-| select($d != null and $d.v == 1 and $d.ask == ${ask})
-| {url: .html_url, line: bodyline}`,
-			`repos/${ref.repo}/issues/${ref.number}/comments?per_page=100`,
-		);
-
-	// --- Project ids, resolved by name once per process ----------------------------------------
-
 	interface ProjectIds {
 		id: string;
 		fields: Map<string, { id: string; options: Map<string, string> }>;
 	}
 	let projectIds: Promise<ProjectIds> | undefined;
 
-	async function resolveProject(): Promise<ProjectIds> {
-		const env = github();
-		type Node = { id?: string; name?: string; options?: { id: string; name: string }[] };
-		const data = await graphql<{
-			repositoryOwner: { projectV2: { id: string; fields: { nodes: Node[] } } | null } | null;
-		}>(
-			`query($owner: String!, $number: Int!) {
-				repositoryOwner(login: $owner) {
-					... on ProjectV2Owner {
-						projectV2(number: $number) {
-							id
-							fields(first: 100) {
-								nodes {
-									... on ProjectV2FieldCommon { id name }
-									... on ProjectV2SingleSelectField { options { id name } }
+	function client(signal: AbortSignal | undefined) {
+		/** Runs `gh <args>`; a JSON body goes through a temp file and `--input`. Returns the raw stdout. */
+		async function run(args: string[], body?: unknown): Promise<string> {
+			const argv = [...args];
+			let file: string | undefined;
+			if (body !== undefined) {
+				file = path.join(os.tmpdir(), `meerkat-guardians-${randomUUID()}.json`);
+				await fs.writeFile(file, JSON.stringify(body));
+				argv.push("--input", file);
+			}
+			try {
+				const r = await pi.exec("gh", argv, { signal });
+				if (r.code !== 0) throw new Error(`gh ${argv.join(" ")} exited ${r.code}: ${(r.stderr || r.stdout).trim()}`);
+				return r.stdout;
+			} finally {
+				if (file) await fs.rm(file, { force: true });
+			}
+		}
+
+		/** `gh <args>` decoded as one JSON value; whitespace-only output is null. */
+		async function gh(args: string[], body?: unknown): Promise<unknown> {
+			const out = await run(args, body);
+			return isBlankText(out) ? null : JSON.parse(out);
+		}
+
+		/** The endpoint's elements as `jq` projects them: one compact JSON object per line. */
+		async function scan<T>(jq: string, endpoint: string): Promise<T[]> {
+			const out = await run(["api", "--paginate", "--jq", jq, endpoint]);
+			const rows: T[] = [];
+			for (let at = 0; at < out.length; ) {
+				const nl = out.indexOf("\n", at);
+				const stop = nl < 0 ? out.length : nl;
+				if (stop > at) rows.push(JSON.parse(out.slice(at, stop)) as T);
+				if (nl < 0) break;
+				at = nl + 1;
+			}
+			return rows;
+		}
+
+		const rest = <T>(method: "GET" | "POST" | "PATCH", endpoint: string, body?: unknown) =>
+			gh(["api", "-X", method, endpoint], body) as Promise<T>;
+
+		async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+			const res = (await gh(["api", "graphql"], { query, variables })) as { data?: T; errors?: { message: string }[] };
+			if (res.errors?.length || !res.data) {
+				throw new Error(`GraphQL: ${res.errors?.map(e => e.message).join("; ") ?? "no data"}`);
+			}
+			return res.data;
+		}
+
+		/** Comments on ref whose last line carries a marker for ask; nothing else leaves `gh`. */
+		const markers = (ref: Ref, ask: number) =>
+			scan<MarkerComment>(
+				`${MARKER_SCAN}
+.[]
+| select(type == "object")
+| (mdata) as $d
+| select($d != null and $d.v == 1 and $d.ask == ${ask})
+| {url: .html_url, line: bodyline}`,
+				`repos/${ref.repo}/issues/${ref.number}/comments?per_page=100`,
+			);
+
+		// --- Project ids, resolved by name once per process ----------------------------------------
+
+		async function resolveProject(): Promise<ProjectIds> {
+			const env = github();
+			type Node = { id?: string; name?: string; options?: { id: string; name: string }[] };
+			const data = await graphql<{
+				repositoryOwner: { projectV2: { id: string; fields: { nodes: Node[] } } | null } | null;
+			}>(
+				`query($owner: String!, $number: Int!) {
+					repositoryOwner(login: $owner) {
+						... on ProjectV2Owner {
+							projectV2(number: $number) {
+								id
+								fields(first: 100) {
+									nodes {
+										... on ProjectV2FieldCommon { id name }
+										... on ProjectV2SingleSelectField { options { id name } }
+									}
 								}
 							}
 						}
 					}
+				}`,
+				{ owner: env.project.owner, number: env.project.number },
+			);
+			const project = data.repositoryOwner?.projectV2;
+			if (!project) throw new Error(`Project ${env.project.owner} #${env.project.number} not found`);
+			const fields = new Map<string, { id: string; options: Map<string, string> }>();
+			for (const n of project.fields.nodes) {
+				if (n.id && n.name) fields.set(n.name, { id: n.id, options: new Map((n.options ?? []).map(o => [o.name, o.id])) });
+			}
+			const f = env.fields;
+			for (const sel of [f.status, f.kind, f.proposer] as SelectField<string>[]) {
+				const field = fields.get(sel.name);
+				if (!field) throw new Error(`Project field ${sel.name} not found`);
+				for (const option of Object.values(sel.options)) {
+					if (!field.options.has(option)) throw new Error(`Project field ${sel.name} has no option ${option}`);
 				}
-			}`,
-			{ owner: env.project.owner, number: env.project.number },
-		);
-		const project = data.repositoryOwner?.projectV2;
-		if (!project) throw new Error(`Project ${env.project.owner} #${env.project.number} not found`);
-		const fields = new Map<string, { id: string; options: Map<string, string> }>();
-		for (const n of project.fields.nodes) {
-			if (n.id && n.name) fields.set(n.name, { id: n.id, options: new Map((n.options ?? []).map(o => [o.name, o.id])) });
+			}
+			if (!fields.has(f.agenda.name)) throw new Error(`Project field ${f.agenda.name} not found`);
+			return { id: project.id, fields };
 		}
-		const f = env.fields;
-		for (const sel of [f.status, f.kind, f.proposer] as SelectField<string>[]) {
-			const field = fields.get(sel.name);
-			if (!field) throw new Error(`Project field ${sel.name} not found`);
-			for (const option of Object.values(sel.options)) {
-				if (!field.options.has(option)) throw new Error(`Project field ${sel.name} has no option ${option}`);
+
+		const project = (): Promise<ProjectIds> => {
+			projectIds ??= resolveProject().catch(err => {
+				projectIds = undefined;
+				throw err;
+			});
+			return projectIds;
+		};
+
+		/** The issue's item in the Project, if it has one. */
+		async function existingItem(contentId: string): Promise<string | undefined> {
+			const p = await project();
+			const data = await graphql<{ node: { projectItems: { nodes: { id: string; project: { id: string } }[] } } | null }>(
+				`query($contentId: ID!) {
+					node(id: $contentId) { ... on Issue { projectItems(first: 50) { nodes { id project { id } } } } }
+				}`,
+				{ contentId },
+			);
+			return data.node?.projectItems.nodes.find(n => n.project.id === p.id)?.id;
+		}
+
+		/**
+		 * Adds content (an issue node id) to the Project, or returns its existing item. Another writer (dispatch, a Project
+		 * workflow, an interrupted run of this tool) may have added it already or add it concurrently: GitHub then rejects
+		 * the add with "Content already exists in this project", and the item is read back.
+		 */
+		async function projectItem(contentId: string): Promise<string> {
+			const found = await existingItem(contentId);
+			if (found) return found;
+			const p = await project();
+			try {
+				const data = await graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
+					`mutation($projectId: ID!, $contentId: ID!) {
+						addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) { item { id } }
+					}`,
+					{ projectId: p.id, contentId },
+				);
+				return data.addProjectV2ItemById.item.id;
+			} catch (err) {
+				if (!String(err).includes("Content already exists in this project")) throw err;
+				const raced = await existingItem(contentId);
+				if (!raced) throw err;
+				return raced;
 			}
 		}
-		if (!fields.has(f.agenda.name)) throw new Error(`Project field ${f.agenda.name} not found`);
-		return { id: project.id, fields };
-	}
 
-	const project = (): Promise<ProjectIds> => {
-		projectIds ??= resolveProject().catch(err => {
-			projectIds = undefined;
-			throw err;
-		});
-		return projectIds;
-	};
-
-	/** The issue's item in the Project, if it has one. */
-	async function existingItem(contentId: string): Promise<string | undefined> {
-		const p = await project();
-		const data = await graphql<{ node: { projectItems: { nodes: { id: string; project: { id: string } }[] } } | null }>(
-			`query($contentId: ID!) {
-				node(id: $contentId) { ... on Issue { projectItems(first: 50) { nodes { id project { id } } } } }
-			}`,
-			{ contentId },
-		);
-		return data.node?.projectItems.nodes.find(n => n.project.id === p.id)?.id;
-	}
-
-	/**
-	 * Adds content (an issue node id) to the Project, or returns its existing item. Another writer (dispatch, a Project
-	 * workflow, an interrupted run of this tool) may have added it already or add it concurrently: GitHub then rejects
-	 * the add with "Content already exists in this project", and the item is read back.
-	 */
-	async function projectItem(contentId: string): Promise<string> {
-		const found = await existingItem(contentId);
-		if (found) return found;
-		const p = await project();
-		try {
-			const data = await graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
-				`mutation($projectId: ID!, $contentId: ID!) {
-					addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) { item { id } }
+		async function setOption(itemId: string, fieldName: string, optionName: string): Promise<void> {
+			const p = await project();
+			const field = p.fields.get(fieldName);
+			const optionId = field?.options.get(optionName);
+			if (!field || !optionId) throw new Error(`Project field ${fieldName} option ${optionName} not resolved`);
+			await graphql(
+				`mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+					updateProjectV2ItemFieldValue(input: {
+						projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: { singleSelectOptionId: $optionId }
+					}) { projectV2Item { id } }
 				}`,
-				{ projectId: p.id, contentId },
+				{ projectId: p.id, itemId, fieldId: field.id, optionId },
 			);
-			return data.addProjectV2ItemById.item.id;
-		} catch (err) {
-			if (!String(err).includes("Content already exists in this project")) throw err;
-			const raced = await existingItem(contentId);
-			if (!raced) throw err;
-			return raced;
 		}
-	}
 
-	async function setOption(itemId: string, fieldName: string, optionName: string): Promise<void> {
-		const p = await project();
-		const field = p.fields.get(fieldName);
-		const optionId = field?.options.get(optionName);
-		if (!field || !optionId) throw new Error(`Project field ${fieldName} option ${optionName} not resolved`);
-		await graphql(
-			`mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
-				updateProjectV2ItemFieldValue(input: {
-					projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: { singleSelectOptionId: $optionId }
-				}) { projectV2Item { id } }
-			}`,
-			{ projectId: p.id, itemId, fieldId: field.id, optionId },
-		);
+		return { scan, rest, graphql, markers, projectItem, setOption };
 	}
 
 	const alreadyRecorded = (name: string, q: QueryMeta, s: Settlement) =>
@@ -496,7 +509,8 @@ export default function meerkatGuardians(pi: ExtensionAPI): void {
 		}),
 		loadMode: "essential",
 		approval: "write",
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, signal) {
+			const { rest, markers } = client(signal);
 			const q = parseQueryMeta(meta);
 			const existing = settlement(await markers(q.ref, q.ask), q.ask);
 			if (existing) return alreadyRecorded("meerkat_reply", q, existing);
@@ -520,11 +534,12 @@ export default function meerkatGuardians(pi: ExtensionAPI): void {
 		}),
 		loadMode: "essential",
 		approval: "write",
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, signal) {
+			const { scan, rest, graphql, markers, projectItem, setOption } = client(signal);
 			const q = parseQueryMeta(meta);
 			const env = github();
 			const launch = launchLink();
-			const code = env.code.find(c => c.repo === q.ref.repo);
+			const code = env.code.find(c => sameRepo(c.repo, q.ref.repo));
 			if (!code) throw new Error(`${q.ref.repo} is not a code repository in MEERKAT_GITHUB`);
 			const existing = settlement(await markers(q.ref, q.ask), q.ask);
 			if (existing && existing.kind !== "replaced") return alreadyRecorded("meerkat_replace", q, existing);
@@ -540,13 +555,13 @@ export default function meerkatGuardians(pi: ExtensionAPI): void {
 | select($m != null and $m.kind == "replaces")
 | (mdata) as $d
 | select($d != null and $d.v == 1)
-| select($d.old == ${JSON.stringify(q.ref.text)} and $d.ask == ${q.ask})
+| select($d.ask == ${q.ask})
 | {number: .number, line: bodyline}`,
 				`repos/${q.ref.repo}/issues?state=all&since=${encodeURIComponent(ask.created_at)}&per_page=100`,
 			);
 			const reused = candidates.find(c => {
 				const m = parseMarker(c.line);
-				return m?.kind === "replaces" && m.data.old === q.ref.text && m.data.ask === q.ask;
+				return m?.kind === "replaces" && sameRef(m.data.old, q.ref) && m.data.ask === q.ask;
 			});
 			// b. Create it, or read the body of the one an interrupted run left.
 			let created: RestIssueBody;
@@ -643,7 +658,8 @@ export default function meerkatGuardians(pi: ExtensionAPI): void {
 		}),
 		loadMode: "essential",
 		approval: "write",
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, signal) {
+			const { scan, rest, markers, projectItem, setOption } = client(signal);
 			const q = parseQueryMeta(meta);
 			const env = github();
 			const existing = settlement(await markers(q.ref, q.ask), q.ask);
@@ -658,13 +674,13 @@ export default function meerkatGuardians(pi: ExtensionAPI): void {
 | select($m != null and $m.kind == "escalation")
 | (mdata) as $d
 | select($d != null and $d.v == 1)
-| select($d.issue == ${JSON.stringify(q.ref.text)} and $d.ask == ${q.ask})
+| select($d.ask == ${q.ask})
 | {number: .number, node_id: .node_id, url: .html_url, line: bodyline}`,
 				`repos/${env.agendaRepo}/issues?state=all&per_page=100`,
 			);
 			const reused = agendas.find(a => {
 				const m = parseMarker(a.line);
-				return m?.kind === "escalation" && m.data.issue === q.ref.text && m.data.ask === q.ask;
+				return m?.kind === "escalation" && sameRef(m.data.issue, q.ref) && m.data.ask === q.ask;
 			});
 			let agenda: RestIssue;
 			if (reused) {
