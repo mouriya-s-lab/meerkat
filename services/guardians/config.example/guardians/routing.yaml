@@ -1,0 +1,7 @@
+routes:
+  - repo: mouriya-s-lab/meerkat-e2e-code
+    guardian: product-opus
+    tiers: { simple: futureppo-pool/minimax-m3.1-flash, complex: futureppo-pool/minimax-m3.1-flash }
+  - repo: mouriya-s-lab/meerkat-e2e-design
+    guardian: product-opus
+    tiers: { simple: futureppo-pool/minimax-m3.1-flash, complex: futureppo-pool/minimax-m3.1-flash }
