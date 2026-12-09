@@ -1,6 +1,8 @@
 import { batch, computed, setColorScheme, setTheme, signal } from "nsh";
 import { Console, type ConfigErrorView, type ConsoleSettings, Env, type RewarmView, Shell, type SourceId } from "meerkat-native";
 
+import type { OpenSession } from "./nav";
+
 export const meerkat = new Console(Env.target());
 
 export const revision = signal(0);
@@ -99,4 +101,23 @@ export async function start(): Promise<void> {
     polling = true;
     setInterval(refresh, loaded.refreshSeconds * 1000);
   }
+}
+
+export async function loadComments(issue: string): Promise<void> {
+  const pending = meerkat.loadComments(issue);
+  bump();
+  await pending;
+  bump();
+}
+
+export function commentsState(issue: string) {
+  revision();
+  return meerkat.commentsState(issue);
+}
+
+export async function loadLog(session: OpenSession): Promise<void> {
+  const pending = meerkat.loadLog(session.program, session.id);
+  bump();
+  await pending;
+  bump();
 }

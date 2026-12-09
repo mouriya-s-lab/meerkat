@@ -60,3 +60,15 @@ export function showSession(session: OpenSession): void {
     page.set("sessions");
   });
 }
+
+export type SessionFilter = { program: ProgramId | null; kind: string | null; state: "running" | "done" | "failed" | null };
+export const sessionFilter = signal<SessionFilter>({ program: null, kind: null, state: null });
+
+export function focusFailed(program: ProgramId, kind: string): void {
+  batch(() => {
+    paletteOpen.set(false);
+    sessionFilter.set({ program, kind, state: "failed" });
+    openSession.set(null);
+    page.set("sessions");
+  });
+}
