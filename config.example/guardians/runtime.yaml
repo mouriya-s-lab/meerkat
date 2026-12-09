@@ -4,7 +4,7 @@ checkoutsDir: /Users/mouriya/Ext/work/meerkat-guardians-local/checkouts
 omp:
   bin: omp
   agentDir: /Users/mouriya/Ext/work/meerkat-guardians-local/omp
-  extension: /Users/mouriya/Ext/code/meerkat-guardians/plugin/index.ts
+  extension: /Users/mouriya/Ext/code/meerkat/services/guardians/plugin/index.ts
   readyTimeoutSeconds: 120
   exitGraceSeconds: 30
 maxContinuePrompts: 50
