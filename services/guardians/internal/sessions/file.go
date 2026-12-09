@@ -64,6 +64,25 @@ type File struct {
 	LastError     string               // errorMessage of the latest assistant message that failed
 	Failure       string               // why the program's run of this session failed; see FailurePath
 	FailedAt      time.Time            // when the program decided it failed; zero for records without it
+	Usage         *Usage
+}
+
+type Usage struct {
+	InputTokens      int64   `json:"inputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens"`
+	CacheHitRatio    float64 `json:"cacheHitRatio"`
+}
+
+func usageOf(input, cacheRead, cacheWrite int64) *Usage {
+	total := input + cacheRead + cacheWrite
+	if total == 0 {
+		return nil
+	}
+	return &Usage{
+		InputTokens: input, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite,
+		CacheHitRatio: float64(cacheRead) / float64(total),
+	}
 }
 
 // failureRecord is the file at FailurePath. It carries what Registry.Run knew from its Spec
@@ -139,6 +158,11 @@ type entry struct {
 		ToolName     string `json:"toolName"`
 		IsError      bool   `json:"isError"`
 		ErrorMessage string `json:"errorMessage"`
+		Usage        struct {
+			Input      int64 `json:"input"`
+			CacheRead  int64 `json:"cacheRead"`
+			CacheWrite int64 `json:"cacheWrite"`
+		} `json:"usage"`
 	} `json:"message"`
 }
 
@@ -327,6 +351,7 @@ func ParseFile(path string) (*File, error) {
 		Path: path, ID: h.id, ParentSession: h.parentSession, StartedAt: h.startedAt, LastAt: h.startedAt,
 		ToolOK: map[string]time.Time{},
 	}
+	var input, cacheRead, cacheWrite int64
 	for l.scan() {
 		var e entry
 		if json.Unmarshal(l.bytes(), &e) != nil {
@@ -357,11 +382,16 @@ func ParseFile(path string) (*File, error) {
 			if e.Message.ErrorMessage != "" {
 				f.LastError = e.Message.ErrorMessage
 			}
+			u := &e.Message.Usage
+			input += max(u.Input, 0)
+			cacheRead += max(u.CacheRead, 0)
+			cacheWrite += max(u.CacheWrite, 0)
 		}
 	}
 	if err := l.failed(); err != nil {
 		return nil, err
 	}
+	f.Usage = usageOf(input, cacheRead, cacheWrite)
 	switch b, err := os.ReadFile(FailurePath(path)); {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:

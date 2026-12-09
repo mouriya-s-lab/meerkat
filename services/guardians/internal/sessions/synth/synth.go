@@ -165,12 +165,26 @@ func turn(line func(any), ts string, i int, tool string, size int) {
 	line(map[string]any{"type": "message", "id": fmt.Sprintf("a%d", i), "timestamp": ts, "message": map[string]any{
 		"role": "assistant", "stopReason": "toolUse",
 		"content": []any{map[string]any{"type": "toolCall", "id": call, "name": tool, "arguments": map[string]any{"path": "f.go"}}},
+		"usage":   usage(i),
 	}})
 	line(map[string]any{"type": "custom", "customType": "tool_execution_start", "id": fmt.Sprintf("x%d", i), "timestamp": ts, "data": map[string]any{
 		"toolCallId": call, "toolName": tool, "startedAt": ts,
 		"args": map[string]any{"path": "f.go", "content": payload}, "intent": "edit",
 	}})
 	line(toolResult(ts, call, tool, false, size))
+}
+
+func usage(i int) map[string]any {
+	input, output, cacheRead, cacheWrite := 2+i%3, 100+i, 1000*i, 500+i%7
+	return map[string]any{
+		"input": input, "output": output, "cacheRead": cacheRead, "cacheWrite": cacheWrite,
+		"totalTokens": input + output + cacheRead + cacheWrite,
+		"cost": map[string]any{
+			"input": 4.0000000000000003e-7, "output": 0.0001395, "cacheRead": 0.00003809,
+			"cacheWrite": 0.0007618000000000001, "total": 0.0009017000000000001,
+		},
+		"cttl": map[string]any{"ephemeral1h": cacheWrite},
+	}
 }
 
 func toolResult(ts, call, tool string, isError bool, size int) map[string]any {

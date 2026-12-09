@@ -33,6 +33,11 @@ type oracleEntry struct {
 		ToolName     string `json:"toolName"`
 		IsError      bool   `json:"isError"`
 		ErrorMessage string `json:"errorMessage"`
+		Usage        struct {
+			Input      int64 `json:"input"`
+			CacheRead  int64 `json:"cacheRead"`
+			CacheWrite int64 `json:"cacheWrite"`
+		} `json:"usage"`
 	} `json:"message"`
 }
 
@@ -45,6 +50,7 @@ func oracleParseFile(path string) (*File, error) {
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(make([]byte, 64<<10), maxLineBytes)
 	f := &File{Path: path, ToolOK: map[string]time.Time{}}
+	var input, cacheRead, cacheWrite int64
 	for sc.Scan() {
 		var e oracleEntry
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
@@ -87,6 +93,15 @@ func oracleParseFile(path string) (*File, error) {
 			if e.Message.ErrorMessage != "" {
 				f.LastError = e.Message.ErrorMessage
 			}
+			if n := e.Message.Usage.Input; n > 0 {
+				input += n
+			}
+			if n := e.Message.Usage.CacheRead; n > 0 {
+				cacheRead += n
+			}
+			if n := e.Message.Usage.CacheWrite; n > 0 {
+				cacheWrite += n
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -94,6 +109,9 @@ func oracleParseFile(path string) (*File, error) {
 	}
 	if f.ID == "" {
 		return nil, ErrNotSession
+	}
+	if total := input + cacheRead + cacheWrite; total > 0 {
+		f.Usage = &Usage{InputTokens: input, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite, CacheHitRatio: float64(cacheRead) / float64(total)}
 	}
 	switch b, err := os.ReadFile(FailurePath(path)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -209,6 +227,9 @@ func edgeDir(t *testing.T) string {
 	ok := func(tool, ts string) string {
 		return `{"type":"message","id":"r","timestamp":"` + ts + `","message":{"role":"toolResult","toolName":"` + tool + `","isError":false}}`
 	}
+	usageLine := func(role, ts, usage string) string {
+		return `{"type":"message","id":"u","timestamp":"` + ts + `","message":{"role":"` + role + `","usage":` + usage + `}}`
+	}
 	const t0 = "2026-11-07T01:00:00.000Z"
 	for _, name := range []string{"testdata/base.jsonl", "testdata/proxy.jsonl", "testdata/other.jsonl", "fixtures/parent/base.jsonl", "fixtures/parent/fork.jsonl"} {
 		b, err := os.ReadFile(name)
@@ -240,6 +261,21 @@ func edgeDir(t *testing.T) string {
 		`{"type":"custom","customType":"meerkat-meta","data":null,"id":"x","timestamp":"2026-11-07T03:00:11.000Z"}`,
 		`{"type":"custom","customType":"other","data":{"note":"\"meerkat-meta\""},"id":"x","timestamp":"2026-11-07T03:00:12.000Z"}`,
 		`{"type":"message","id":"m","timestamp":"2026-11-07T03:00:13`)
+	put("d/usage.jsonl", hdr("usage", "2026-11-07T03:10:00.000Z"),
+		usageLine("assistant", "2026-11-07T03:09:59.999Z", `{"input":1000,"output":1,"cacheRead":1000,"cacheWrite":1000}`),
+		usageLine("assistant", "2026-11-07T03:10:00.000Z", `{"input":100,"output":9,"cacheRead":300,"cacheWrite":100,"totalTokens":509,"cost":{"input":0.1,"total":0.2}}`),
+		usageLine("assistant", "2026-11-07T03:10:01.000Z", `{"input":10,"cacheRead":20,"cacheWrite":30}`),
+		usageLine("assistant", "2026-11-07T03:10:02.000Z", `null`),
+		usageLine("assistant", "2026-11-07T03:10:03.000Z", `{"input":-5,"cacheRead":4,"cacheWrite":-1}`),
+		usageLine("assistant", "2026-11-07T03:10:04.000Z", `{"input":"many","cacheRead":9999}`),
+		usageLine("assistant", "2026-11-07T03:10:05.000Z", `{"input":2.5,"cacheRead":9999}`),
+		usageLine("toolResult", "2026-11-07T03:10:06.000Z", `{"input":7777,"cacheRead":7777,"cacheWrite":7777}`),
+		usageLine("user", "2026-11-07T03:10:07.000Z", `{"input":7777,"cacheRead":7777,"cacheWrite":7777}`),
+		`{"type":"custom","customType":"other","id":"x","timestamp":"2026-11-07T03:10:08.000Z","message":{"role":"assistant","usage":{"input":7777}}}`,
+		`{"type":"message","id":"m","timestamp":"2026-11-07T03:10:09.000Z","message":{"role":"assistant"}}`)
+	put("d/usage-zero.jsonl", hdr("usagezero", "2026-11-07T03:20:00.000Z"),
+		usageLine("assistant", "2026-11-07T03:20:01.000Z", `{"input":0,"output":50,"cacheRead":0,"cacheWrite":0}`),
+		usageLine("assistant", "2026-11-07T03:20:02.000Z", `{"output":50}`))
 	put("d/null-meta-last.jsonl", hdr("nullmeta", "2026-11-07T03:30:00.000Z"),
 		meta("query", 4, "2026-11-07T03:30:01.000Z"),
 		`{"type":"custom","customType":"meerkat-meta","data":null,"id":"x","timestamp":"2026-11-07T03:30:02.000Z"}`)

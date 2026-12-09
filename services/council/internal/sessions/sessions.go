@@ -47,6 +47,10 @@ type File struct {
 	LastError     string               // errorMessage of the latest assistant message that failed
 	Failure       string               // why the program's run of this session failed; see FailurePath
 	FailedAt      time.Time            // when the program decided it failed; zero for records without it
+
+	InputTokens      int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 }
 
 // failureRecord is the file at FailurePath. Records written before the metadata existed carry
@@ -141,6 +145,11 @@ type entry struct {
 		ToolName     string `json:"toolName"`
 		IsError      bool   `json:"isError"`
 		ErrorMessage string `json:"errorMessage"`
+		Usage        *struct {
+			Input      int64 `json:"input"`
+			CacheRead  int64 `json:"cacheRead"`
+			CacheWrite int64 `json:"cacheWrite"`
+		} `json:"usage"`
 	} `json:"message"`
 }
 
@@ -195,6 +204,11 @@ func ParseFile(path string) (*File, error) {
 		case "assistant":
 			if e.Message.ErrorMessage != "" {
 				f.LastError = e.Message.ErrorMessage
+			}
+			if u := e.Message.Usage; u != nil {
+				f.InputTokens += u.Input
+				f.CacheReadTokens += u.CacheRead
+				f.CacheWriteTokens += u.CacheWrite
 			}
 		}
 	}
@@ -460,6 +474,27 @@ type Summary struct {
 	Error     *string            `json:"error"`
 	Ref       *string            `json:"ref"`
 	Parent    *string            `json:"parent"`
+	Usage     *Usage             `json:"usage,omitempty"`
+}
+
+type Usage struct {
+	InputTokens      int64   `json:"inputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens"`
+	CacheHitRatio    float64 `json:"cacheHitRatio"`
+}
+
+func usageOf(f *File) *Usage {
+	total := f.InputTokens + f.CacheReadTokens + f.CacheWriteTokens
+	if total == 0 {
+		return nil
+	}
+	return &Usage{
+		InputTokens:      f.InputTokens,
+		CacheReadTokens:  f.CacheReadTokens,
+		CacheWriteTokens: f.CacheWriteTokens,
+		CacheHitRatio:    float64(f.CacheReadTokens) / float64(total),
+	}
 }
 
 // List derives session rows from every session file under dir, newest first, at most limit rows.
@@ -479,7 +514,7 @@ func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, e
 	defer r.mu.Unlock()
 	out := make([]Summary, 0, len(files))
 	for _, f := range files {
-		s := Summary{ID: f.ID, StartedAt: f.StartedAt}
+		s := Summary{ID: f.ID, StartedAt: f.StartedAt, Usage: usageOf(f)}
 		var label []string
 		var goalTools []string
 		if m := f.Meta; m != nil {

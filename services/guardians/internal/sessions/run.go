@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
 )
 
 // Spec is one omp session to run until one of its goal tools succeeds.
@@ -157,6 +157,7 @@ type Summary struct {
 	Error     *string    `json:"error"`
 	Ref       *string    `json:"ref"`
 	Parent    *string    `json:"parent"`
+	Usage     *Usage     `json:"usage,omitempty"`
 }
 
 // List derives session rows from the session files under dir, newest first, at most limit rows.
@@ -189,7 +190,7 @@ func (r *Registry) summaries(files []*File, goalTools map[Kind][]string) []Summa
 	defer r.mu.Unlock()
 	out := make([]Summary, 0, len(files))
 	for _, f := range files {
-		s := Summary{ID: f.ID, StartedAt: f.StartedAt}
+		s := Summary{ID: f.ID, StartedAt: f.StartedAt, Usage: f.Usage}
 		if f.ParentSession != "" {
 			parent := f.ParentSession
 			s.Parent = &parent
