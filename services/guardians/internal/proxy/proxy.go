@@ -22,6 +22,7 @@ type Request struct {
 	Repo     string `json:"repo"`
 	Question string `json:"question"`
 	Agenda   string `json:"agenda"`
+	Guardian string `json:"guardian"`
 }
 
 // Result is the success body of POST /v1/proxy-reads.
@@ -60,10 +61,24 @@ type Runner struct {
 	cfg   *config.Config
 	reg   *sessions.Registry
 	bases *bases.Manager
+	sem   chan struct{}
 }
 
 func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager) *Runner {
-	return &Runner{cfg: cfg, reg: reg, bases: b}
+	return &Runner{cfg: cfg, reg: reg, bases: b, sem: make(chan struct{}, cfg.Runtime.MaxConcurrentProxies)}
+}
+
+func (r *Runner) acquire(ctx context.Context) (func(), error) {
+	select {
+	case r.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		<-r.sem
+		return nil, err
+	}
+	return func() { <-r.sem }, nil
 }
 
 // Read validates req, forks the ready base and waits for the facts.
@@ -75,8 +90,11 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 			return Result{}, reject(Invalid, "%s is required", f.name)
 		}
 	}
-	route, ok := r.cfg.Route(req.Repo)
-	if !ok {
+	route, ok := r.cfg.ResolveRoute(req.Repo, req.Guardian, func(config.Route) string { return req.Model })
+	switch {
+	case !ok && req.Guardian != "":
+		return Result{}, reject(NoGuardian, "routing.yaml does not route %s to guardian %s", req.Repo, req.Guardian)
+	case !ok:
 		return Result{}, reject(NoGuardian, "routing.yaml has no guardian for %s", req.Repo)
 	}
 	baseID := config.BaseID(route.Guardian, route.Repo, req.Model)
@@ -96,6 +114,11 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	releaseSlot, err := r.acquire(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer releaseSlot()
 	cwd, release, err := r.bases.ForkDir(ctx, base, source)
 	if err != nil {
 		return Result{}, err

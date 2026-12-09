@@ -3,19 +3,33 @@ package proxy
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout/origintest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config/configtest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_OMP_PLAN") != "" {
+		os.Exit(fakeomp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
 
 func TestReadResolvesTheConfiguredRepoName(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
-		Runtime:   config.Runtime{SessionsDir: dir},
+		Runtime:   config.Runtime{SessionsDir: dir, MaxConcurrentProxies: 1},
 		Guardians: []config.Guardian{{ID: "g", Prompt: "/p", Tools: []string{"read"}}},
 		Bases:     []config.Base{{ID: config.BaseID("g", "o/code", "m1"), Guardian: "g", Repo: "o/code", Model: "m1"}},
 		Routes:    []config.Route{{Repo: "o/code", Guardian: "g", Tiers: config.Tiers{Simple: "m1", Complex: "m1"}}},
@@ -29,4 +43,311 @@ func TestReadResolvesTheConfiguredRepoName(t *testing.T) {
 	if !errors.As(err, &rejected) || rejected.Reason != BaseNotReady {
 		t.Fatalf("err = %v, want the configured base of o/code found and not ready", err)
 	}
+}
+
+const header = `{"type":"session","version":3,"id":"%s","timestamp":"2026-11-07T01:00:00.000Z","cwd":"/c"}`
+
+func writeSession(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var b []byte
+	for _, l := range lines {
+		b = append(b, l+"\n"...)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func toolResult(name string) string {
+	return `{"type":"message","id":"m","timestamp":"2026-11-07T01:00:05.000Z","message":{"role":"toolResult","toolName":"` + name + `","isError":false}}`
+}
+
+type readOutcome struct {
+	res Result
+	err error
+}
+
+type snapshot struct {
+	seats map[string]bool
+	bases map[string]bool
+	live  int
+}
+
+type rig struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	r       *Runner
+	cfg     *config.Config
+	reg     *sessions.Registry
+	dir     string
+	req     Request
+	maxLive int
+}
+
+func newRig(t *testing.T, limit int) *rig {
+	t.Helper()
+	return newRigFrom(t, limit, configtest.Example)
+}
+
+func newRigFrom(t *testing.T, limit int, build func(testing.TB, string) *config.Config) *rig {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", "stall")
+	cfg := build(t, exe)
+	cfg.Runtime.MaxConcurrentProxies = limit
+	route := cfg.Routes[0]
+	base, ok := cfg.Base(config.BaseID(route.Guardian, route.Repo, route.Tiers.Simple))
+	if !ok {
+		t.Fatalf("no simple-tier base for %s", route.Repo)
+	}
+	o := origintest.New(t, origintest.Redirect(t), base.Repo)
+	commit := o.Commit(t, base.Branch, "README.md", "v1")
+	ctx, cancel := context.WithCancel(context.Background())
+	reg := sessions.NewRegistry(cfg.LaunchLink)
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	for _, b := range cfg.Bases {
+		if b.Repo != route.Repo {
+			continue
+		}
+		writeSession(t, filepath.Join(bm.Dir(b.ID), "b.jsonl"),
+			fmt.Sprintf(header, "base-"+b.ID),
+			`{"type":"custom","customType":"meerkat-meta","data":{"kind":"base","base":"`+b.ID+`","model":"`+b.Model+`","fingerprint":{"commit":"`+commit+`"}},"id":"x","timestamp":"2026-11-07T01:00:01.000Z"}`,
+			toolResult("meerkat_base_ready"))
+	}
+	g := &rig{
+		ctx: ctx, cancel: cancel, r: New(cfg, reg, bm), cfg: cfg, reg: reg,
+		dir: filepath.Join(cfg.Runtime.SessionsDir, "proxy"),
+		req: Request{Model: base.Model, Repo: route.Repo, Question: "q", Agenda: "o/a#1"},
+	}
+	t.Cleanup(func() {
+		cancel()
+		g.wg.Wait()
+	})
+	return g
+}
+
+func (g *rig) read(ctx context.Context, req Request) <-chan readOutcome {
+	out := make(chan readOutcome, 1)
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		res, err := g.r.Read(ctx, req)
+		out <- readOutcome{res, err}
+	}()
+	return out
+}
+
+func (g *rig) seat(seat string) Request {
+	req := g.req
+	req.Seat = seat
+	return req
+}
+
+func (g *rig) snapshot() (snapshot, bool) {
+	files, err := sessions.Matching(g.dir, func(*sessions.Meta) bool { return true })
+	if err != nil {
+		return snapshot{}, false
+	}
+	s := snapshot{seats: map[string]bool{}, bases: map[string]bool{}}
+	for _, f := range files {
+		if f.Meta != nil {
+			s.seats[f.Meta.Seat] = true
+			s.bases[f.Meta.Base] = true
+		}
+		if g.reg.Live(f.ID) {
+			s.live++
+		}
+	}
+	g.maxLive = max(g.maxLive, s.live)
+	return s, true
+}
+
+func (g *rig) waitFor(t *testing.T, what string, cond func(snapshot) bool) snapshot {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if s, ok := g.snapshot(); ok && cond(s) {
+			return s
+		}
+		if time.Now().After(deadline) {
+			s, _ := g.snapshot()
+			t.Fatalf("never saw %s; last seen seats %v, live %d", what, s.seats, s.live)
+		}
+	}
+}
+
+func (g *rig) holds(t *testing.T, what string, cond func(snapshot) bool) {
+	t.Helper()
+	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if s, ok := g.snapshot(); ok && !cond(s) {
+			t.Fatalf("%s violated; seats %v, live %d", what, s.seats, s.live)
+		}
+	}
+}
+
+func outcome(t *testing.T, ch <-chan readOutcome) readOutcome {
+	t.Helper()
+	select {
+	case o := <-ch:
+		return o
+	case <-time.After(30 * time.Second):
+		t.Fatal("read did not return")
+		return readOutcome{}
+	}
+}
+
+func TestReadsInFlightNeverExceedMaxConcurrentProxies(t *testing.T) {
+	g := newRig(t, 2)
+	seats := []string{"s0", "s1", "s2"}
+	stop := map[string]context.CancelFunc{}
+	outs := map[string]<-chan readOutcome{}
+	for _, seat := range seats {
+		ctx, cancel := context.WithCancel(g.ctx)
+		stop[seat] = cancel
+		outs[seat] = g.read(ctx, g.seat(seat))
+	}
+	first := g.waitFor(t, "two proxy sessions live", func(s snapshot) bool { return s.live >= 2 })
+	g.holds(t, "two sessions started and live while the third read waits", func(s snapshot) bool {
+		return len(s.seats) == 2 && s.live == 2
+	})
+	var holder, waiter string
+	for _, seat := range seats {
+		if first.seats[seat] {
+			holder = seat
+		} else {
+			waiter = seat
+		}
+	}
+	stop[holder]()
+	var failed *SessionFailed
+	if o := outcome(t, outs[holder]); !errors.As(o.err, &failed) {
+		t.Fatalf("cancelled holder returned %v, want a failed session", o.err)
+	}
+	after := g.waitFor(t, "the waiting read to start after a release", func(s snapshot) bool { return s.seats[waiter] })
+	if len(after.seats) != 3 {
+		t.Fatalf("started seats = %v, want all three", after.seats)
+	}
+	if g.maxLive > 2 {
+		t.Fatalf("saw %d proxy sessions live at once, limit is 2", g.maxLive)
+	}
+}
+
+func TestReadChoosesTheGuardianFromTheRoutes(t *testing.T) {
+	dir := t.TempDir()
+	tiers := config.Tiers{Simple: "m1", Complex: "m1"}
+	cfg := &config.Config{
+		Runtime: config.Runtime{SessionsDir: dir, MaxConcurrentProxies: 1},
+		Guardians: []config.Guardian{
+			{ID: "product-opus", Prompt: "/p", Tools: []string{"read"}},
+			{ID: "product-gpt", Prompt: "/p", Tools: []string{"read"}},
+		},
+		Bases: []config.Base{
+			{ID: config.BaseID("product-opus", "o/code", "m1"), Guardian: "product-opus", Repo: "o/code", Model: "m1"},
+			{ID: config.BaseID("product-gpt", "o/code", "m1"), Guardian: "product-gpt", Repo: "o/code", Model: "m1"},
+			{ID: config.BaseID("product-gpt", "o/code", "m2"), Guardian: "product-gpt", Repo: "o/code", Model: "m2"},
+			{ID: config.BaseID("product-opus", "o/solo", "m1"), Guardian: "product-opus", Repo: "o/solo", Model: "m1"},
+		},
+		Routes: []config.Route{
+			{Repo: "o/code", Guardian: "product-opus", Tiers: tiers},
+			{Repo: "o/code", Guardian: "product-gpt", Tiers: tiers},
+			{Repo: "o/solo", Guardian: "product-opus", Tiers: tiers},
+		},
+		Goals: config.Goals{Base: config.Goal{Tools: []string{"meerkat_base_ready"}}},
+		Repos: config.Repos{Code: []config.CodeRepo{{Repo: "o/code", Cwd: "/w"}, {Repo: "o/solo", Cwd: "/s"}}},
+	}
+	reg := sessions.NewRegistry(cfg.LaunchLink)
+	r := New(cfg, reg, bases.New(context.Background(), cfg, reg, checkout.New(filepath.Join(dir, "checkouts"))))
+	notReady := func(guardian, repo, model string) string {
+		return "base " + config.BaseID(guardian, repo, model) + " is not ready"
+	}
+	cases := []struct {
+		name      string
+		repo      string
+		model     string
+		guardian  string
+		reason    Rejection
+		wantError string
+	}{
+		{"explicit second guardian", "o/code", "m1", "product-gpt", BaseNotReady, notReady("product-gpt", "o/code", "m1")},
+		{"explicit first guardian", "o/code", "m1", "product-opus", BaseNotReady, notReady("product-opus", "o/code", "m1")},
+		{"explicit guardian without a base for the model", "o/code", "m2", "product-opus", BaseNotReady, "guardian product-opus has no base for o/code with model m2"},
+		{"explicit guardian that does not route the repo", "o/solo", "m1", "product-gpt", NoGuardian, "routing.yaml does not route o/solo to guardian product-gpt"},
+		{"explicit unknown guardian", "o/code", "m1", "ghost", NoGuardian, "routing.yaml does not route o/code to guardian ghost"},
+		{"explicit guardian for an unrouted repo", "o/none", "m1", "product-opus", NoGuardian, "routing.yaml does not route o/none to guardian product-opus"},
+		{"model match picks the first guardian with a base", "o/code", "m1", "", BaseNotReady, notReady("product-opus", "o/code", "m1")},
+		{"model match skips a guardian without a base for it", "o/code", "m2", "", BaseNotReady, notReady("product-gpt", "o/code", "m2")},
+		{"no model match falls back to the first guardian", "o/code", "m9", "", BaseNotReady, "guardian product-opus has no base for o/code with model m9"},
+		{"a single routed guardian", "o/solo", "m1", "", BaseNotReady, notReady("product-opus", "o/solo", "m1")},
+		{"unrouted repo", "o/none", "m1", "", NoGuardian, "routing.yaml has no guardian for o/none"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := r.Read(context.Background(), Request{Seat: "s", Model: c.model, Repo: c.repo, Question: "q", Agenda: "o/a#1", Guardian: c.guardian})
+			var rejected *RejectedError
+			if !errors.As(err, &rejected) || rejected.Reason != c.reason || rejected.Message != c.wantError {
+				t.Fatalf("err = %v, want rejection %d %q", err, c.reason, c.wantError)
+			}
+		})
+	}
+}
+
+func TestReadForksTheBaseOfTheGuardianItRoutesTo(t *testing.T) {
+	g := newRigFrom(t, 4, configtest.TwoGuardians)
+	repo := g.req.Repo
+	first := config.BaseID(configtest.FirstGuardian, repo, g.req.Model)
+	second := config.BaseID(configtest.SecondGuardian, repo, g.req.Model)
+	if _, ok := g.cfg.Base(second); !ok {
+		t.Fatalf("no base %s; bases = %+v", second, g.cfg.Bases)
+	}
+	explicit := g.seat("explicit")
+	explicit.Guardian = configtest.SecondGuardian
+	g.read(g.ctx, explicit)
+	s := g.waitFor(t, "the second guardian's proxy session", func(s snapshot) bool { return s.bases[second] })
+	if s.bases[first] {
+		t.Fatalf("a session of %s started for a request naming %s", first, second)
+	}
+	g.read(g.ctx, g.seat("default"))
+	g.waitFor(t, "the first guardian's proxy session for a request naming no guardian", func(s snapshot) bool { return s.bases[first] && s.seats["default"] })
+}
+
+func TestReadWaitingForASlotEndsWithItsContext(t *testing.T) {
+	g := newRig(t, 1)
+	holderCtx, stopHolder := context.WithCancel(g.ctx)
+	holder := g.read(holderCtx, g.seat("holder"))
+	g.waitFor(t, "the holder live", func(s snapshot) bool { return s.live == 1 })
+
+	invalid := g.seat("invalid")
+	invalid.Model = "no-such-model"
+	var rejected *RejectedError
+	if o := outcome(t, g.read(g.ctx, invalid)); !errors.As(o.err, &rejected) || rejected.Reason != BaseNotReady {
+		t.Fatalf("invalid read while the slot is taken returned %v, want a base-not-ready rejection", o.err)
+	}
+
+	waiterCtx, stopWaiter := context.WithCancel(g.ctx)
+	waiter := g.read(waiterCtx, g.seat("waiter"))
+	g.holds(t, "only the holder started while the waiter waits", func(s snapshot) bool {
+		return len(s.seats) == 1 && s.seats["holder"] && s.live == 1
+	})
+	stopWaiter()
+	o := outcome(t, waiter)
+	var failed *SessionFailed
+	if !errors.Is(o.err, context.Canceled) || errors.As(o.err, &failed) {
+		t.Fatalf("cancelled waiter returned %v, want context.Canceled and no session", o.err)
+	}
+	g.holds(t, "no session for the cancelled waiter", func(s snapshot) bool {
+		return len(s.seats) == 1 && s.live == 1
+	})
+
+	stopHolder()
+	if o := outcome(t, holder); !errors.As(o.err, &failed) {
+		t.Fatalf("cancelled holder returned %v, want a failed session", o.err)
+	}
+	g.read(g.ctx, g.seat("next"))
+	g.waitFor(t, "a later read to start on the freed slot", func(s snapshot) bool { return s.seats["next"] && s.live == 1 })
 }
