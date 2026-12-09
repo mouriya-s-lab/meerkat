@@ -17,6 +17,7 @@ import (
 
 	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
+	"github.com/mouriya-s-lab/meerkat/packages/authbridge"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/api"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
@@ -78,8 +79,24 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
+	auth := authbridge.Config{
+		AuthDir: cfg.Runtime.OMP.AgentDir,
+		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Bin, AgentDir: cfg.Runtime.OMP.AgentDir},
+		HasActiveSessions: func(rt authbridge.Runtime) bool {
+			return s.reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
+		},
+		OperatorToken: os.Getenv("MEERKAT_AUTH_TOKEN"),
+	}
+	if a := cfg.Runtime.Agy; a != nil {
+		auth.Agy = &authbridge.AgyConfig{Bin: a.Bin, DataDir: a.DataDir}
+	}
+	bridge, err := authbridge.New(auth)
+	if err != nil {
+		return err
+	}
+	defer bridge.Close()
 	srv := &http.Server{
-		Handler:           api.New(cfg, s.reg, s.bases, s.proxy, s.asks, startedAt).Handler(),
+		Handler:           api.New(cfg, s.reg, s.bases, s.proxy, s.asks, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken}).Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}

@@ -19,7 +19,7 @@ import (
 )
 
 func TestOversizedRequestBodiesAreRefused(t *testing.T) {
-	h := New(nil, nil, nil, nil, nil, time.Now()).Handler()
+	h := New(nil, nil, nil, nil, nil, time.Now(), Auth{}).Handler()
 	huge := `{"seat":"s","model":"m","repo":"o/r","agenda":"o/a#1","issue":"o/r#1","comment":1,"tier":"simple","question":"` +
 		strings.Repeat("x", 2<<20) + `"}`
 	for _, path := range []string{"/v1/proxy-reads", "/v1/asks"} {
@@ -71,7 +71,7 @@ func twoGuardianHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(cfg, reg, bm, proxy.New(cfg, reg, bm), ar, time.Now()).Handler()
+	return New(cfg, reg, bm, proxy.New(cfg, reg, bm), ar, time.Now(), Auth{}).Handler()
 }
 
 func TestGuardianFieldSelectsTheGuardianOfARequest(t *testing.T) {

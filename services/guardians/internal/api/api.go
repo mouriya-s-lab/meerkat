@@ -1,4 +1,4 @@
-// Package api serves the guardians HTTP API.
+// Package api serves the guardians HTTP API, including the runtime login routes under /v1/auth.
 package api
 
 import (
@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/authbridge"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
@@ -27,10 +28,16 @@ type Server struct {
 	proxy     *proxy.Runner
 	asks      *asks.Runner
 	startedAt time.Time
+	auth      Auth
 }
 
-func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager, p *proxy.Runner, a *asks.Runner, startedAt time.Time) *Server {
-	return &Server{cfg: cfg, reg: reg, bases: b, proxy: p, asks: a, startedAt: startedAt}
+type Auth struct {
+	Bridge        *authbridge.Bridge
+	OperatorToken string
+}
+
+func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager, p *proxy.Runner, a *asks.Runner, startedAt time.Time, auth Auth) *Server {
+	return &Server{cfg: cfg, reg: reg, bases: b, proxy: p, asks: a, startedAt: startedAt, auth: auth}
 }
 
 // Handler returns the API routes wrapped with CORS headers.
@@ -38,16 +45,19 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/bases", s.listBases)
-	mux.HandleFunc("POST /v1/bases/{id}/rewarm", s.rewarm)
+	mux.Handle("POST /v1/bases/{id}/rewarm", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.rewarm)))
 	mux.HandleFunc("POST /v1/proxy-reads", s.proxyRead)
 	mux.HandleFunc("POST /v1/asks", s.submitAsk)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)
 	mux.HandleFunc("GET /v1/sessions/{id}/log", s.sessionLog)
 	mux.HandleFunc("GET /v1/config", s.showConfig)
 	mux.HandleFunc("POST /v1/config/check", s.checkConfig)
+	if s.auth.Bridge != nil {
+		s.auth.Bridge.Register(mux)
+	}
 	mux.HandleFunc("OPTIONS /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

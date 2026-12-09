@@ -7,6 +7,7 @@ require (
 	github.com/goccy/go-yaml v1.19.2
 	github.com/mouriya-s-lab/meerkat/packages/acprpc v0.0.0
 	github.com/mouriya-s-lab/meerkat/packages/agentrpc v0.0.0
+	github.com/mouriya-s-lab/meerkat/packages/authbridge v0.0.0
 	github.com/mouriya-s-lab/meerkat/packages/omprpc v0.0.0
 )
 
@@ -40,3 +41,5 @@ replace github.com/mouriya-s-lab/meerkat/packages/acprpc => ../../packages/acprp
 replace github.com/mouriya-s-lab/meerkat/packages/agentrpc => ../../packages/agentrpc
 
 replace github.com/mouriya-s-lab/meerkat/packages/omprpc => ../../packages/omprpc
+
+replace github.com/mouriya-s-lab/meerkat/packages/authbridge => ../../packages/authbridge
