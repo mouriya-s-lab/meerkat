@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -283,6 +284,16 @@ func TestLoadErrorsNameKeyPath(t *testing.T) {
 			"unknown launch link key",
 			map[string][2]string{"guardians/guardians.yaml": {"{ kind: tern }", "{ kind: tern, port: 1 }"}},
 			"guardians/guardians.yaml: launchLink.frontend.port: unknown field",
+		},
+		{
+			"empty omp extension item",
+			map[string][2]string{"guardians/runtime.yaml": {"  readyTimeoutSeconds: 120\n", "  extensions: [\"  \"]\n  readyTimeoutSeconds: 120\n"}},
+			"guardians/runtime.yaml: omp.extensions[0]: missing",
+		},
+		{
+			"missing omp extension file",
+			map[string][2]string{"guardians/runtime.yaml": {"  readyTimeoutSeconds: 120\n", "  extensions: [omp/missing-ext.ts]\n  readyTimeoutSeconds: 120\n"}},
+			"guardians/runtime.yaml: omp.extensions[0]: file does not exist",
 		},
 	}
 	for _, c := range cases {
@@ -582,5 +593,41 @@ func TestBaseID(t *testing.T) {
 	got := BaseID("product-opus", "owner/name", "ollama/qwen3:8b")
 	if got != "product-opus.owner__name.ollama__qwen3_8b" {
 		t.Fatal(got)
+	}
+}
+
+func TestLoadOMPExtensions(t *testing.T) {
+	omitted, err := Load(exampleRoot(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(omitted.Runtime.OMP.Extensions) != 0 {
+		t.Fatalf("omitted extensions = %q, want empty", omitted.Runtime.OMP.Extensions)
+	}
+
+	hostExt := filepath.Join(t.TempDir(), "omp-pool-router.ts")
+	if err := os.WriteFile(hostExt, []byte("export default () => {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := exampleRoot(t, map[string][2]string{
+		"guardians/runtime.yaml": {
+			"  readyTimeoutSeconds: 120\n",
+			"  extensions:\n    - " + hostExt + "\n    - omp/extra.ts\n  readyTimeoutSeconds: 120\n",
+		},
+	})
+	relExt := filepath.Join(root, "guardians", "omp", "extra.ts")
+	if err := os.MkdirAll(filepath.Dir(relExt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(relExt, []byte("export default () => {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{hostExt, relExt}
+	if !slices.Equal(cfg.Runtime.OMP.Extensions, want) {
+		t.Fatalf("extensions = %q, want %q", cfg.Runtime.OMP.Extensions, want)
 	}
 }

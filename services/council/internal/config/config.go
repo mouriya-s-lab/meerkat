@@ -120,11 +120,12 @@ func (d Daemon) ShutdownTimeout() time.Duration {
 }
 
 type OMP struct {
-	Executable          string `yaml:"executable"`
-	AgentDir            string `yaml:"agentDir"`
-	Extension           string `yaml:"extension"`
-	ReadyTimeoutSeconds int    `yaml:"readyTimeoutSeconds"`
-	ExitGraceSeconds    int    `yaml:"exitGraceSeconds"`
+	Executable          string   `yaml:"executable"`
+	AgentDir            string   `yaml:"agentDir"`
+	Extension           string   `yaml:"extension"`
+	Extensions          []string `yaml:"extensions,omitempty"`
+	ReadyTimeoutSeconds int      `yaml:"readyTimeoutSeconds"`
+	ExitGraceSeconds    int      `yaml:"exitGraceSeconds"`
 }
 
 // ReadyTimeout bounds the wait for an omp child's ready frame.
@@ -649,6 +650,11 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		r.CheckoutDir = resolve(r.CheckoutDir)
 		r.OMP.AgentDir = resolve(r.OMP.AgentDir)
 		r.OMP.Extension = resolve(r.OMP.Extension)
+		for i, ext := range r.OMP.Extensions {
+			if f.str(fmt.Sprintf("omp.extensions[%d]", i), ext) {
+				r.OMP.Extensions[i] = resolve(strings.TrimSpace(ext))
+			}
+		}
 		if a := r.Agy; a != nil {
 			f.str("agy.bin", a.Bin)
 			f.str("agy.dataDir", a.DataDir)

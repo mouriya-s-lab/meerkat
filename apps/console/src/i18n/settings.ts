@@ -52,7 +52,7 @@ const fields: Record<string, Pair> = {
   rebuildIntervalSeconds: ["重建间隔（秒）", "Rebuild interval (seconds)"], shutdownTimeoutSeconds: ["关闭超时（秒）", "Shutdown timeout (seconds)"],
   checkoutDir: ["检出目录", "Checkout directory"], checkoutsDir: ["检出目录", "Checkouts directory"], sessionsDir: ["会话目录", "Sessions directory"],
   cwd: ["工作目录", "Working directory"], agentDir: ["代理目录", "Agent directory"], executable: ["可执行文件", "Executable"], bin: ["程序路径", "Binary path"],
-  extension: ["扩展", "Extension"], guardian: ["守护者", "Guardian"], routes: ["路由规则", "Routes"], simple: ["简单任务模型", "Simple task model"], complex: ["复杂任务模型", "Complex task model"],
+  extension: ["扩展", "Extension"], extensions: ["附加扩展", "Extra extensions"], guardian: ["守护者", "Guardian"], routes: ["路由规则", "Routes"], simple: ["简单任务模型", "Simple task model"], complex: ["复杂任务模型", "Complex task model"],
   maxConcurrentPanels: ["最大并发议事组数", "Maximum concurrent panels"], maxConcurrentWarmups: ["最大并发预热数", "Maximum concurrent warm-ups"],
   maxContinuePrompts: ["最多继续提示次数", "Maximum continuation prompts"], sessionTimeoutSeconds: ["会话超时（秒）", "Session timeout (seconds)"],
   readyTimeoutSeconds: ["就绪超时（秒）", "Ready timeout (seconds)"], exitGraceSeconds: ["退出宽限期（秒）", "Exit grace period (seconds)"],

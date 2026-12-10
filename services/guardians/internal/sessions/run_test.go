@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -95,5 +96,20 @@ func TestRunningCoversASessionFromStartToEnd(t *testing.T) {
 	}
 	if reg.Running(omp) {
 		t.Fatal("a finished session is still reported as running")
+	}
+}
+
+func TestOMPRunnerPassesExtraExtensions(t *testing.T) {
+	r := OMPRunner(config.OMP{
+		Bin:                 "omp",
+		AgentDir:            "/agent",
+		Extension:           "/ext/guardians.ts",
+		Extensions:          []string{"/ext/pool-router.ts", "/ext/audit.ts"},
+		ReadyTimeoutSeconds: 60,
+		ExitGraceSeconds:    15,
+	})
+	want := []string{"/ext/pool-router.ts", "/ext/audit.ts"}
+	if !slices.Equal(r.ExtraExtensions, want) {
+		t.Fatalf("ExtraExtensions = %q, want %q", r.ExtraExtensions, want)
 	}
 }

@@ -10,11 +10,12 @@ import (
 )
 
 type Runner struct {
-	Bin          string
-	AgentDir     string
-	Extension    string
-	ReadyTimeout time.Duration
-	ExitGrace    time.Duration
+	Bin             string
+	AgentDir        string
+	Extension       string
+	ExtraExtensions []string
+	ReadyTimeout    time.Duration
+	ExitGrace       time.Duration
 }
 
 var _ agentrpc.Runner = Runner{}
@@ -28,8 +29,13 @@ func (r Runner) Args(s agentrpc.SessionSpec) []string {
 		"--system-prompt", s.SystemPromptFile,
 		"--tools", strings.Join(tools, ","),
 		"--trusted-extension", r.Extension,
-		"--no-skills", "--no-rules", "--no-lsp",
 	}
+	for _, ext := range r.ExtraExtensions {
+		if ext = strings.TrimSpace(ext); ext != "" {
+			args = append(args, "--trusted-extension", ext)
+		}
+	}
+	args = append(args, "--no-skills", "--no-rules", "--no-lsp")
 	if s.ForkFrom != "" {
 		args = append(args, "--fork", s.ForkFrom)
 	}

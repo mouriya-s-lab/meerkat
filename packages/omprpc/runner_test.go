@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,5 +66,47 @@ func TestRunnerRunsAFreshSessionAndAForkThroughOmp(t *testing.T) {
 	var f *agentrpc.SessionFailure
 	if !errors.As(err, &f) || f.Reason != "continue limit reached" {
 		t.Fatalf("err = %v, want the agentrpc continue-limit failure", err)
+	}
+}
+
+func TestRunnerArgsExtraExtensions(t *testing.T) {
+	spec := agentrpc.SessionSpec{
+		SessionDir:       "/sessions",
+		Model:            "p/m",
+		SystemPromptFile: "/prompt.md",
+		Tools:            []string{"read", "grep"},
+	}
+	baseWant := []string{
+		"--mode", "rpc",
+		"--session-dir", "/sessions",
+		"--model", "p/m",
+		"--system-prompt", "/prompt.md",
+		"--tools", "read,grep",
+		"--trusted-extension", "/ext/main.ts",
+		"--no-skills", "--no-rules", "--no-lsp",
+	}
+	if got := (Runner{Extension: "/ext/main.ts"}).Args(spec); !slices.Equal(got, baseWant) {
+		t.Fatalf("empty ExtraExtensions args = %q, want %q", got, baseWant)
+	}
+	if got := (Runner{Extension: "/ext/main.ts", ExtraExtensions: []string{"", "   "}}).Args(spec); !slices.Equal(got, baseWant) {
+		t.Fatalf("blank ExtraExtensions args = %q, want %q", got, baseWant)
+	}
+	withExtra := Runner{
+		Extension:       "/ext/main.ts",
+		ExtraExtensions: []string{" /ext/pool-router.ts ", "", "   ", "/ext/audit"},
+	}
+	wantExtra := []string{
+		"--mode", "rpc",
+		"--session-dir", "/sessions",
+		"--model", "p/m",
+		"--system-prompt", "/prompt.md",
+		"--tools", "read,grep",
+		"--trusted-extension", "/ext/main.ts",
+		"--trusted-extension", "/ext/pool-router.ts",
+		"--trusted-extension", "/ext/audit",
+		"--no-skills", "--no-rules", "--no-lsp",
+	}
+	if got := withExtra.Args(spec); !slices.Equal(got, wantExtra) {
+		t.Fatalf("populated ExtraExtensions args = %q, want %q", got, wantExtra)
 	}
 }

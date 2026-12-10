@@ -101,6 +101,7 @@ pub fn spec(path: &str) -> Option<FileSpec> {
                         text("bin", true),
                         text("agentDir", true),
                         text("extension", true),
+                        chips("extensions"),
                         positive("readyTimeoutSeconds"),
                         positive("exitGraceSeconds"),
                     ],
@@ -414,6 +415,21 @@ mod tests {
             SettingsEdit::Set { path: p.into(), value: SettingsScalar::Number { value: 6.0 } },
             count(6.0),
             |_| {},
+        );
+        let p = "omp.extensions";
+        exercise(
+            "guardians/runtime.yaml",
+            p,
+            SettingsEdit::SetList {
+                path: p.into(),
+                values: vec!["/opt/omp-pool-router/index.ts".into()],
+            },
+            C::Chips {
+                values: vec!["/opt/omp-pool-router/index.ts".into()],
+            },
+            |f| {
+                assert_eq!(f[p], &C::Chips { values: Vec::new() });
+            },
         );
     }
 

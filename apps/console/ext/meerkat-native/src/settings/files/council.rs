@@ -170,6 +170,7 @@ fn runtime() -> FileSpec {
                     text("omp.executable", true),
                     text("omp.agentDir", true),
                     text("omp.extension", true),
+                    chips("omp.extensions"),
                     positive("omp.readyTimeoutSeconds"),
                     positive("omp.exitGraceSeconds"),
                 ],
@@ -450,6 +451,22 @@ mod tests {
         assert_eq!(fields["app.listen"].control, txt("127.0.0.1:7420", true));
         assert_eq!(fields["daemon.rebuildIntervalSeconds"].control, count(60.0));
         assert_eq!(fields["omp.exitGraceSeconds"].control, count(30.0));
+        assert!(!fields["omp.extensions"].present);
+        assert_eq!(fields["omp.extensions"].control, C::Chips { values: Vec::new() });
+        let with_ext = render(
+            "runtime",
+            Some(E::SetList {
+                path: "omp.extensions".into(),
+                values: vec!["/opt/omp-pool-router/index.ts".into()],
+            }),
+        );
+        assert!(with_ext["omp.extensions"].present);
+        assert_eq!(
+            with_ext["omp.extensions"].control,
+            C::Chips {
+                values: vec!["/opt/omp-pool-router/index.ts".into()]
+            }
+        );
         let changed = render(
             "runtime",
             set("sessionTimeoutSeconds", S::Number { value: 600.0 }),

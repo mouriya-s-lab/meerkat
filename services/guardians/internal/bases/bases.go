@@ -226,7 +226,18 @@ func (m *Manager) runtimeSettings(b config.Base, g config.Guardian, agyVersion f
 		if err != nil {
 			return "", fmt.Errorf("omp settings: %w", err)
 		}
-		return settings, nil
+		if len(m.cfg.Runtime.OMP.Extensions) == 0 {
+			return settings, nil
+		}
+		canonical, err := json.Marshal(struct {
+			ConfigSha256 string   `json:"configSha256"`
+			Extensions   []string `json:"extensions"`
+		}{settings, m.cfg.Runtime.OMP.Extensions})
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256(canonical)
+		return hex.EncodeToString(sum[:]), nil
 	}
 	_, effort, err := acprpc.ParseModel(b.Model)
 	if err != nil {
