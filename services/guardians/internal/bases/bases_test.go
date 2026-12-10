@@ -141,6 +141,28 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 	if stale, reason := compare(rewarmed); stale || reason != "" {
 		t.Fatalf("after rewarm: got (%v, %q), want (false, \"\")", stale, reason)
 	}
+
+	m.cfg.Runtime.OMP.Extensions = []string{"/ext/omp-pool-router.ts"}
+	if stale, reason := compare(rewarmed); !stale || !strings.Contains(reason, "omp settings changed") {
+		t.Fatalf("added extension: got (%v, %q), want stale with %q", stale, reason, "omp settings changed")
+	}
+	withExt := warm()
+	if stale, reason := compare(withExt); stale || reason != "" {
+		t.Fatalf("after rewarm with extension: got (%v, %q), want (false, \"\")", stale, reason)
+	}
+
+	m.cfg.Runtime.OMP.Extensions = []string{"/ext/omp-pool-router.ts", "/ext/audit.ts"}
+	if stale, reason := compare(withExt); !stale || !strings.Contains(reason, "omp settings changed") {
+		t.Fatalf("changed extensions: got (%v, %q), want stale with %q", stale, reason, "omp settings changed")
+	}
+
+	m.cfg.Runtime.OMP.Extensions = nil
+	if stale, reason := compare(withExt); !stale || !strings.Contains(reason, "omp settings changed") {
+		t.Fatalf("removed extensions: got (%v, %q), want stale with %q", stale, reason, "omp settings changed")
+	}
+	if stale, reason := compare(rewarmed); stale || reason != "" {
+		t.Fatalf("restored no extensions: got (%v, %q), want (false, \"\")", stale, reason)
+	}
 }
 
 func TestCurrentFingerprintWithoutOMPSettings(t *testing.T) {

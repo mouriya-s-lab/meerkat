@@ -3,6 +3,7 @@ package sessions
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -255,5 +256,20 @@ func TestListOldFormatFailureRecord(t *testing.T) {
 	}
 	if len(list) != 0 {
 		t.Fatalf("old format orphan = %+v", list)
+	}
+}
+
+func TestOMPRunnerPassesExtraExtensions(t *testing.T) {
+	r := OMPRunner(config.OMP{
+		Executable:          "omp",
+		AgentDir:            "/agent",
+		Extension:           "/ext/council.ts",
+		Extensions:          []string{"/ext/pool-router.ts", "/ext/audit.ts"},
+		ReadyTimeoutSeconds: 60,
+		ExitGraceSeconds:    15,
+	})
+	want := []string{"/ext/pool-router.ts", "/ext/audit.ts"}
+	if !slices.Equal(r.ExtraExtensions, want) {
+		t.Fatalf("ExtraExtensions = %q, want %q", r.ExtraExtensions, want)
 	}
 }

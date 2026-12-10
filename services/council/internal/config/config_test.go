@@ -182,6 +182,7 @@ func TestLoadErrors(t *testing.T) {
 		{"agy seat with a write tool", "council/seats.yaml", "tools: [read, grep, glob]\n    model: futureppo-pool/minimax-m3.1-flash\n    rights: [vote, veto]", "tools: [read, bash]\n    model: agy/gemini-4-neon\n    rights: [vote, veto]", `council/seats.yaml: seats[2].tools[1]: "bash" is not a read-only built-in an agy seat may use`},
 		{"bad agy model", "council/seats.yaml", "model: futureppo-pool/minimax-m3.1-flash\n    rights: [vote, veto]", "model: agy/gemini:a:b\n    rights: [vote, veto]", `council/seats.yaml: seats[2].model: model "agy/gemini:a:b" is not agy/<modelId>`},
 		{"agy runtime without dataDir", "council/runtime.yaml", "maxContinuePrompts: 50", "agy: { bin: agy, readyTimeoutSeconds: 60, exitGraceSeconds: 10 }\nmaxContinuePrompts: 50", "council/runtime.yaml: agy.dataDir: missing"},
+		{"empty omp extension item", "council/runtime.yaml", "  readyTimeoutSeconds: 120", "  extensions: [/ext/pool.ts, \"  \"]\n  readyTimeoutSeconds: 120", "council/runtime.yaml: omp.extensions[1]: missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := copyExample(t)
@@ -226,6 +227,35 @@ func TestLoadAgySeat(t *testing.T) {
 	a := cfg.Runtime.Agy
 	if a == nil || a.DataDir != filepath.Join(root, "council", "agy-data") || a.ReadyTimeout() != 60*time.Second || a.ExitGrace() != 10*time.Second || a.AllowSummaryFallback {
 		t.Fatalf("agy runtime = %+v", a)
+	}
+}
+
+func TestLoadOMPExtensions(t *testing.T) {
+	omitted, err := Load(copyExample(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(omitted.Runtime.OMP.Extensions) != 0 {
+		t.Fatalf("omitted extensions = %q, want empty", omitted.Runtime.OMP.Extensions)
+	}
+
+	root := copyExample(t)
+	runtimePath := filepath.Join(root, "council", "runtime.yaml")
+	b, err := os.ReadFile(runtimePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(b), "  readyTimeoutSeconds: 120", "  extensions:\n    - /opt/omp-pool-router/index.ts\n    - extra/local.ts\n  readyTimeoutSeconds: 120", 1)
+	if err := os.WriteFile(runtimePath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/opt/omp-pool-router/index.ts", filepath.Join(root, "council", "extra", "local.ts")}
+	if !slices.Equal(cfg.Runtime.OMP.Extensions, want) {
+		t.Fatalf("extensions = %q, want %q", cfg.Runtime.OMP.Extensions, want)
 	}
 }
 

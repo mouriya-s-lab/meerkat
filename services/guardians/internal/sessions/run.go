@@ -69,7 +69,14 @@ type Runners struct {
 }
 
 func OMPRunner(o config.OMP) omprpc.Runner {
-	return omprpc.Runner{Bin: o.Bin, AgentDir: o.AgentDir, Extension: o.Extension, ReadyTimeout: o.ReadyTimeout(), ExitGrace: o.ExitGrace()}
+	return omprpc.Runner{
+		Bin:             o.Bin,
+		AgentDir:        o.AgentDir,
+		Extension:       o.Extension,
+		ExtraExtensions: o.Extensions,
+		ReadyTimeout:    o.ReadyTimeout(),
+		ExitGrace:       o.ExitGrace(),
+	}
 }
 
 func NewRegistry(launchLink config.LaunchLink, r Runners) *Registry {

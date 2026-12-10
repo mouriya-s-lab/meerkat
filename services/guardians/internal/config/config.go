@@ -96,11 +96,12 @@ func (r Runtime) SessionTimeout() time.Duration {
 }
 
 type OMP struct {
-	Bin                 string `yaml:"bin"`
-	AgentDir            string `yaml:"agentDir"`
-	Extension           string `yaml:"extension"`
-	ReadyTimeoutSeconds int    `yaml:"readyTimeoutSeconds"`
-	ExitGraceSeconds    int    `yaml:"exitGraceSeconds"`
+	Bin                 string   `yaml:"bin"`
+	AgentDir            string   `yaml:"agentDir"`
+	Extension           string   `yaml:"extension"`
+	Extensions          []string `yaml:"extensions,omitempty"`
+	ReadyTimeoutSeconds int      `yaml:"readyTimeoutSeconds"`
+	ExitGraceSeconds    int      `yaml:"exitGraceSeconds"`
 }
 
 // ReadyTimeout bounds how long an omp child may take to emit its ready frame.
@@ -518,6 +519,14 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 		r.OMP.Extension = resolve(r.OMP.Extension)
 		if r.OMP.Extension != "" {
 			f.reference("omp.extension", r.OMP.Extension)
+		}
+		for i, ext := range r.OMP.Extensions {
+			key := fmt.Sprintf("omp.extensions[%d]", i)
+			if !f.str(key, ext) {
+				continue
+			}
+			r.OMP.Extensions[i] = resolve(strings.TrimSpace(ext))
+			f.reference(key, r.OMP.Extensions[i])
 		}
 		if a := r.Agy; a != nil {
 			f.str("agy.bin", a.Bin)
