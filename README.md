@@ -83,7 +83,9 @@ flowchart LR
 | `packages/acprpc` | Go | **`agy acp` 运行时**：通过 ACP 驱动 Antigravity `agy` 会话，并以 MCP 提供 Meerkat 工具。 |
 | `packages/authbridge` | Go | **远程认证桥**：驱动 `omp` 与 `agy` 的登录、登出与 API 密钥存储，为议会与意图守护群提供 `/v1/auth` 路由。 |
 | `config.example/` | YAML | 各组件共用的本地运行示例配置：`shared/`、`meerkat/`、`council/`、`guardians/`，对接 `meerkat-e2e-*` 测试仓库。 |
-| `scripts/prepare-omp-dir.sh` | sh | 按议会或意图守护群的 `runtime.yaml` 建立本地 `omp` 运行目录：`scripts/prepare-omp-dir.sh <council\|guardians> <config-root>`。 |
+| `scripts/prepare-omp-dir.sh` | sh | 按议会或意图守护群的 `runtime.yaml` 建立 `omp` 运行目录：`scripts/prepare-omp-dir.sh <council\|guardians> <config-root>`；登录凭据（`agent.db`、`models.yml`）取自 `MEERKAT_OMP_CRED_DIR`，默认 `~/.omp/agent`。 |
+| `deploy/` | Docker / Compose | 三个公共镜像 `meerkat-council`、`meerkat-guardians`、`meerkat-web` 的 Dockerfile 与入口脚本（`deploy/images/`），以及自托管示例 `deploy/compose.yaml`。 |
+| `mise.toml`、`scripts/ci.ts`、`.github/workflows/` | TOML / TypeScript / YAML | 持续集成与镜像发布：PR 门禁、合入后按变更选择的重检套件，以及 GHCR 发布。 |
 
 ## 相关仓库
 
@@ -105,3 +107,55 @@ go test ./packages/agentrpc/... ./packages/omprpc/... ./packages/acprpc/... ./pa
 ```
 
 议会与意图守护群的本地运行步骤见各自的 README，控制台的构建与运行见 [`apps/console/README.md`](apps/console/README.md)。
+
+---
+
+## 持续集成
+
+工具链由 [`mise`](https://mise.jdx.dev) 提供（`go`、`bun`、`yq`），所有任务都在 GitHub 托管的 runner 上运行：
+
+| 任务 | 内容 | 运行时机 |
+|---|---|---|
+| `mise run check:pr` | CI 策略自测、Go 工作区 `-race` 测试、两个插件的 `bun test`、脚本语法检查 | 每个 PR 的唯一必过检查 `test`（`.github/workflows/pr.yml`，`ubuntu-24.04`） |
+| `mise run check:go` | `check:pr` 加六个 Go 模块各自 `GOWORK=off` 的测试 | 合入后的 `go` 套件 |
+| `mise run check:console` | `apps/console` 的 `nsh check` 与 `nsh test`，需要 `nsh` 与 Rust | 合入后的 `console` 套件（`macos-latest`） |
+| `mise run check:containers` | 构建三个镜像，以真实容器验证凭据读取、持久认证目录、`/v1/health`、`/v1/auth/status` 与 web 路由，需要 Docker | 合入后的 `containers` 套件 |
+| `mise run check` | `check:pr` 加独立模块测试与容器冒烟 | 本地完整重检 |
+
+合入 `main` 或 `tree/**` 后，`.github/workflows/ci.yml` 用 `bun scripts/ci.ts plan` 按变更路径选择套件：只改文档时不跑重型套件，改动共享配置或未登记的路径时全部运行；`gate` 在任一被选套件未成功时失败。容器冒烟默认打包一页占位站点；`MEERKAT_WEB_SITE` 指向 `nsh package --target web` 的输出目录时打包真实站点。
+
+## 容器镜像与自托管
+
+`main` 的每次推送（只改 Markdown 的除外）由 `.github/workflows/release.yml` 构建并推送 `ghcr.io/mouriya-s-lab/meerkat-council`、`ghcr.io/mouriya-s-lab/meerkat-guardians` 与 `ghcr.io/mouriya-s-lab/meerkat-web`，标签为提交的 7 位短 SHA 与 `latest`。三个镜像都推送后，它在环境 `meerkat` 上创建一个 GitHub Deployment，payload 列出三个镜像的短 SHA 引用，部署方订阅仓库的 `deployment` 事件即可跟随发布。
+
+镜像不含凭据。每个凭据依次取自环境变量、`<变量>_FILE` 指向的文件、`/run/secrets` 下的同名 secret（Docker Compose 与 Swarm 的 `secrets` 即挂在这里）；变量与 `_FILE` 同时设置时容器拒绝启动。
+
+| 变量 | 默认 secret | 使用者 |
+|---|---|---|
+| `GH_TOKEN` | `/run/secrets/meerkat_gh_token` | 议会 `daemon`、意图守护群、web（必需；须能读写议题与代码仓库和议题 Project，`gh` 的 token 用 `gh auth refresh -s project` 加上 Project 权限） |
+| `MEERKAT_AUTH_TOKEN` | `/run/secrets/meerkat_auth_token` | 议会 `daemon`、意图守护群、web（操作员令牌，可选） |
+| `COUNCIL_WEBHOOK_SECRET` | `/run/secrets/meerkat_council_webhook_secret` | 议会 `app`；写入 `council/runtime.yaml` 的 `app.webhookSecretFile` 所指路径 |
+
+议会 `daemon` 与意图守护群把 `omp` 与 `agy` 的登录状态放在 `MEERKAT_AUTH_DIR`（默认 `/var/lib/meerkat-auth`）下的 `omp/` 与 `agy/`；把它挂成两者共用的持久卷，重建容器后登录仍在。登录、登出与 API 密钥在控制台的运行状况页完成。`runtime.yaml` 启用 `agy` 时，`agy.dataDir` 设为 `/var/lib/meerkat-auth/agy`。
+
+配置目录挂在 `/config`，用 [`meerkat-config-template`](https://github.com/mouriya-s-lab/meerkat-config-template) 生成：模板的 `runtime.yaml` 已是容器内路径；`config.example/` 面向本机运行，不能直接挂进容器。[`deploy/compose.yaml`](deploy/compose.yaml) 在一台 Docker 主机上运行全部组件：`guardians`（7410）、`council-daemon`（7421，网络别名 `daemon`）、`council-app`（7420，GitHub webhook 的 `POST /webhook`）与 `web`（8088）。相对路径以 `deploy/` 为基准：
+
+```sh
+git clone https://github.com/<owner>/<config-repo> deploy/meerkat-config
+mkdir -p deploy/secrets
+gh auth token > deploy/secrets/gh_token
+openssl rand -hex 32 > deploy/secrets/auth_token
+openssl rand -hex 32 > deploy/secrets/council_webhook_secret
+MEERKAT_CONFIG_REPO=<owner>/<config-repo> docker compose -f deploy/compose.yaml up -d
+```
+
+`MEERKAT_CONFIG_DIR`、`MEERKAT_SECRETS_DIR` 改配置与凭据目录，`MEERKAT_CONFIG_REPO` 是 web 允许提交配置的仓库，`MEERKAT_DISPATCH_URL` 是 omp-dispatch 配置校验监听器的地址（默认 Docker 主机的 47593 端口）。
+
+在本地构建镜像（构建上下文都是仓库根目录；web 镜像只打包已编译的站点）：
+
+```sh
+docker build -f deploy/images/meerkat-council/Dockerfile -t meerkat-council .
+docker build -f deploy/images/meerkat-guardians/Dockerfile -t meerkat-guardians .
+(cd apps/console && nsh package --target web -o /tmp/meerkat-web)
+docker build -f deploy/images/meerkat-web/Dockerfile --build-context site=/tmp/meerkat-web/Meerkat -t meerkat-web .
+```
