@@ -118,7 +118,7 @@ func runDaemon(ctx context.Context, root string) error {
 	}
 	reg := sessions.NewRegistry(runners)
 	auth := authbridge.Config{
-		AuthDir: cfg.Runtime.OMP.AgentDir,
+		AuthDir: resolveAuthDir(cfg.Runtime.OMP.AgentDir),
 		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Executable, AgentDir: cfg.Runtime.OMP.AgentDir},
 		HasActiveSessions: func(rt authbridge.Runtime) bool {
 			return reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
@@ -153,6 +153,13 @@ func runDaemon(ctx context.Context, root string) error {
 	srv := api.New(d, reg, cfg.Goals, cfg.Loaded, cfg.Repos.Agenda.Repo, cfg.Runtime.SessionsDir, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken})
 	slog.Info("daemon listening", "addr", cfg.Runtime.Daemon.Listen, "project", project.ID, "issues", len(d.Queue()))
 	return serve(ctx, cfg.Runtime.Daemon.Listen, srv.Handler())
+}
+
+func resolveAuthDir(fallback string) string {
+	if dir := strings.TrimSpace(os.Getenv("MEERKAT_AUTH_DIR")); dir != "" {
+		return dir
+	}
+	return fallback
 }
 
 func serve(ctx context.Context, addr string, h http.Handler) error {

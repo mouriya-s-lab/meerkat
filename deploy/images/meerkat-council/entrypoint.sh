@@ -35,6 +35,7 @@ daemon)
 	fi
 	mkdir -p "$auth_dir/omp" "$auth_dir/agy"
 	MEERKAT_OMP_CRED_DIR=$auth_dir/omp /opt/meerkat-council/scripts/prepare-omp-dir.sh council "$config_root"
+	export MEERKAT_AUTH_DIR="$auth_dir"
 	;;
 app)
 	load_secret COUNCIL_WEBHOOK_SECRET /run/secrets/meerkat_council_webhook_secret
