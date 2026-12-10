@@ -1,0 +1,87 @@
+name: meerkat
+
+services:
+  guardians:
+    image: ghcr.io/mouriya-s-lab/meerkat-guardians:latest
+    restart: unless-stopped
+    init: true
+    ports:
+      - "7410:7410"
+    secrets:
+      - meerkat_gh_token
+      - meerkat_auth_token
+    volumes:
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/guardians:/config/guardians:ro
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
+      - meerkat_auth:/var/lib/meerkat-auth
+      - guardians_state:/var/lib/meerkat-guardians
+
+  council-daemon:
+    image: ghcr.io/mouriya-s-lab/meerkat-council:latest
+    restart: unless-stopped
+    init: true
+    command: ["daemon"]
+    stop_grace_period: 30s
+    ports:
+      - "7421:7421"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      default:
+        aliases:
+          - daemon
+    secrets:
+      - meerkat_gh_token
+      - meerkat_auth_token
+    volumes:
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/council:/config/council:ro
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
+      - meerkat_auth:/var/lib/meerkat-auth
+      - council_state:/var/lib/meerkat-council
+
+  council-app:
+    image: ghcr.io/mouriya-s-lab/meerkat-council:latest
+    restart: unless-stopped
+    init: true
+    command: ["app"]
+    depends_on:
+      - council-daemon
+    ports:
+      - "7420:7420"
+    secrets:
+      - meerkat_council_webhook_secret
+    volumes:
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/council:/config/council:ro
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
+
+  web:
+    image: ghcr.io/mouriya-s-lab/meerkat-web:latest
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      CONFIG_REPO: ${MEERKAT_CONFIG_REPO:-}
+      COUNCIL_URL: http://council-daemon:7421
+      GUARDIANS_URL: http://guardians:7410
+      DISPATCH_URL: ${MEERKAT_DISPATCH_URL:-http://host.docker.internal:47593}
+    secrets:
+      - meerkat_gh_token
+      - meerkat_auth_token
+    volumes:
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/meerkat:/config/meerkat:ro
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
+
+secrets:
+  meerkat_gh_token:
+    file: ${MEERKAT_SECRETS_DIR:-./secrets}/gh_token
+  meerkat_auth_token:
+    file: ${MEERKAT_SECRETS_DIR:-./secrets}/auth_token
+  meerkat_council_webhook_secret:
+    file: ${MEERKAT_SECRETS_DIR:-./secrets}/council_webhook_secret
+
+volumes:
+  meerkat_auth:
+  council_state:
+  guardians_state:
