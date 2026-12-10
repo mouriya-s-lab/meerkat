@@ -1,0 +1,36 @@
+[tools]
+go = "latest"
+bun = "latest"
+yq = "latest"
+
+[tasks."check:pr"]
+description = "PR gate on a hosted runner: CI policy tests, Go workspace tests with -race, both plugin test suites and shell syntax checks"
+run = [
+  "bun scripts/ci.ts check pr",
+]
+
+[tasks."check:go"]
+description = "check:pr plus every Go module tested on its own with GOWORK=off"
+depends = ["check:pr"]
+run = [
+  "bun scripts/ci.ts check go",
+]
+
+[tasks."check:containers"]
+description = "Build the three images and smoke them as real containers"
+run = [
+  "bun scripts/ci.ts check containers",
+]
+
+[tasks."check:console"]
+description = "nsh check and nsh test of apps/console; needs nsh and a Rust toolchain"
+run = [
+  "bun scripts/ci.ts check console",
+]
+
+[tasks.check]
+description = "check:pr plus the standalone Go modules and the container smoke"
+depends = ["check:pr"]
+run = [
+  "bun scripts/ci.ts check full",
+]
