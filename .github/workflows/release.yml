@@ -1,0 +1,144 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-meerkat-images
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  web-site:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@main
+        with:
+          persist-credentials: false
+
+      - name: Install nsh, the wasm32 target, LLVM and wasm-bindgen
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          rustup target add wasm32-unknown-unknown
+          brew install llvm
+          version=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/^version = "|"$/, ""); print; exit }' apps/console/ext/meerkat-native/Cargo.lock)
+          test -n "$version"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Build the web site
+        working-directory: apps/console
+        run: PATH="$(brew --prefix llvm)/bin:$PATH" nsh package --target web -o "$RUNNER_TEMP/web"
+
+      - uses: actions/upload-artifact@main
+        with:
+          name: meerkat-web-site
+          path: ${{ runner.temp }}/web/Meerkat
+          if-no-files-found: error
+
+  images:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        image: [meerkat-council, meerkat-guardians]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@main
+        with:
+          persist-credentials: false
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE"
+          docker buildx build --platform linux/amd64 \
+            -f "deploy/images/$IMAGE/Dockerfile" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$repository:${GITHUB_SHA::7}" -t "$repository:latest" \
+            --push .
+
+  web-image:
+    needs: web-site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@main
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@main
+        with:
+          name: meerkat-web-site
+          path: ${{ runner.temp }}/site
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push meerkat-web
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/meerkat-web"
+          docker buildx build --platform linux/amd64 \
+            -f deploy/images/meerkat-web/Dockerfile \
+            --build-context "site=$RUNNER_TEMP/site" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$repository:${GITHUB_SHA::7}" -t "$repository:latest" \
+            --push .
+
+  deployment:
+    needs: [images, web-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Create the meerkat deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_SHA::7}
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          jq -n --arg ref "$GITHUB_SHA" --arg tag "$tag" --arg registry "$registry" '{
+            ref: $ref,
+            environment: "meerkat",
+            auto_merge: false,
+            required_contexts: [],
+            description: "meerkat images \($tag)",
+            payload: {
+              tag: $tag,
+              images: {
+                "meerkat-council": "\($registry)/meerkat-council:\($tag)",
+                "meerkat-guardians": "\($registry)/meerkat-guardians:\($tag)",
+                "meerkat-web": "\($registry)/meerkat-web:\($tag)"
+              }
+            }
+          }' | gh api "repos/$GITHUB_REPOSITORY/deployments" --input -
