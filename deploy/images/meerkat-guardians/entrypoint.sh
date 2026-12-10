@@ -32,5 +32,6 @@ fi
 auth_dir=${MEERKAT_AUTH_DIR:-/var/lib/meerkat-auth}
 mkdir -p "$auth_dir/omp" "$auth_dir/agy"
 MEERKAT_OMP_CRED_DIR=$auth_dir/omp /opt/meerkat-guardians/scripts/prepare-omp-dir.sh guardians /config
+export MEERKAT_AUTH_DIR="$auth_dir"
 
 exec meerkat-guardians --config-root /config "$@"

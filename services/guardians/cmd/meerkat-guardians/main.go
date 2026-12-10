@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -80,7 +81,7 @@ func run(root string) error {
 		return err
 	}
 	auth := authbridge.Config{
-		AuthDir: cfg.Runtime.OMP.AgentDir,
+		AuthDir: resolveAuthDir(cfg.Runtime.OMP.AgentDir),
 		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Bin, AgentDir: cfg.Runtime.OMP.AgentDir},
 		HasActiveSessions: func(rt authbridge.Runtime) bool {
 			return s.reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
@@ -117,6 +118,13 @@ func run(root string) error {
 		}
 	}
 	return errors.Join(err, shutdown(stop, srv, s))
+}
+
+func resolveAuthDir(fallback string) string {
+	if dir := strings.TrimSpace(os.Getenv("MEERKAT_AUTH_DIR")); dir != "" {
+		return dir
+	}
+	return fallback
 }
 
 type services struct {
