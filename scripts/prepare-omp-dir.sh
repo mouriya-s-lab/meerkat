@@ -13,6 +13,7 @@ council | guardians) component=$1 ;;
 esac
 
 root=$2
+cred_dir=${MEERKAT_OMP_CRED_DIR:-$HOME/.omp/agent}
 runtime="$root/$component/runtime.yaml"
 source_config="$root/$component/omp/config.yml"
 
@@ -29,9 +30,9 @@ esac
 mkdir -p "$agent_dir"
 cp "$source_config" "$agent_dir/config.yml"
 for name in agent.db agent.db-wal agent.db-shm; do
-	ln -sfn "$HOME/.omp/agent/$name" "$agent_dir/$name"
+	ln -sfn "$cred_dir/$name" "$agent_dir/$name"
 done
-if [ -f "$HOME/.omp/agent/models.yml" ]; then
-	ln -sfn "$HOME/.omp/agent/models.yml" "$agent_dir/models.yml"
+if [ -f "$cred_dir/models.yml" ]; then
+	ln -sfn "$cred_dir/models.yml" "$agent_dir/models.yml"
 fi
 echo "prepared $component $agent_dir"
