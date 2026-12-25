@@ -29,15 +29,18 @@ const (
 
 // Meta is the meerkat-meta custom entry the plugin appends from MEERKAT_META at session start.
 type Meta struct {
-	Kind         Kind         `json:"kind"`
-	Ref          string       `json:"ref,omitempty"`
-	Ask          int64        `json:"ask,omitempty"` // query: the ask comment id
-	Base         string       `json:"base"`
-	Model        string       `json:"model"`
-	Seat         string       `json:"seat,omitempty"`
-	Tier         config.Tier  `json:"tier,omitempty"`
-	Fingerprint  *Fingerprint `json:"fingerprint,omitempty"`
-	ForkDegraded bool         `json:"forkDegraded,omitempty"`
+	Kind             Kind         `json:"kind"`
+	Ref              string       `json:"ref,omitempty"`
+	Ask              int64        `json:"ask,omitempty"`
+	Base             string       `json:"base"`
+	Model            string       `json:"model"`
+	Seat             string       `json:"seat,omitempty"`
+	Tier             config.Tier  `json:"tier,omitempty"`
+	Fingerprint      *Fingerprint `json:"fingerprint,omitempty"`
+	ForkDegraded     bool         `json:"forkDegraded,omitempty"`
+	HeadCommit       string       `json:"headCommit,omitempty"`
+	CommitsBehind    int          `json:"commitsBehind,omitempty"`
+	ChangedFileCount int          `json:"changedFileCount,omitempty"`
 }
 
 // Fingerprint records what a base was warmed with; forks share its prompt cache only while

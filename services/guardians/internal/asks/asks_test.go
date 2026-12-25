@@ -2,13 +2,16 @@ package asks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
@@ -608,5 +611,81 @@ func TestRecoveredAskResumesOnTheGuardianItWasSubmittedTo(t *testing.T) {
 	s := restarted.waitFor(t, "the recovered ask's session live", func(s askSnapshot) bool { return s.live >= 1 })
 	if !s.liveBases[second] || s.bases[first] {
 		t.Fatalf("recovered ask: live bases %v, started bases %v; want it resumed on %s only", s.liveBases, s.bases, second)
+	}
+}
+
+func TestAskQueryInjectsDeltaPromptAndMeta(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", "goal")
+	cfg := configtest.Example(t, exe)
+	route := cfg.Routes[0]
+	base, ok := cfg.Base(config.BaseID(route.Guardian, route.Repo, route.Tiers.Simple))
+	if !ok {
+		t.Fatalf("no simple-tier base for %s", route.Repo)
+	}
+	o := origintest.New(t, origintest.Redirect(t), base.Repo)
+	o.Commit(t, base.Branch, "old.txt", "drop")
+	cBase := o.Commit(t, base.Branch, "README.md", "v1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	defer bm.Wait()
+
+	if err := bm.Rewarm(base.ID); err != nil {
+		t.Fatal(err)
+	}
+	bm.Wait()
+	r, err := New(ctx, cfg, reg, bm, issueReader{github.Issue{Number: 9, Title: "t", Body: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readAskSession := func(comment int64) (*sessions.File, string) {
+		t.Helper()
+		files, err := sessions.Matching(r.Dir(), func(m *sessions.Meta) bool { return m.Kind == sessions.KindQuery && m.Ask == comment })
+		if err != nil || len(files) != 1 {
+			t.Fatalf("ask %d files = %+v, %v", comment, files, err)
+		}
+		info, err := agentrpc.ReadSession(files[0].Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var args struct {
+			Facts string `json:"facts"`
+		}
+		if err := json.Unmarshal(info.ToolArgs["meerkat_reply"], &args); err != nil {
+			t.Fatalf("decode meerkat_reply args %s: %v", info.ToolArgs["meerkat_reply"], err)
+		}
+		return files[0], args.Facts
+	}
+
+	if out, err := r.Submit(ctx, Request{Issue: fmt.Sprintf("%s#9", route.Repo), Comment: 910, Question: "Q clean", Tier: "simple"}); err != nil || out != Started {
+		t.Fatalf("clean Submit = %d, %v", out, err)
+	}
+	r.Wait()
+	cleanFile, cleanOpening := readAskSession(910)
+	if strings.Contains(cleanOpening, "仓库增量提示") || cleanFile.Meta.CommitsBehind != 0 {
+		t.Fatalf("clean ask got delta notice or behind count: meta=%+v opening=%s", cleanFile.Meta, cleanOpening)
+	}
+
+	o.Commit(t, base.Branch, "README.md", "v2")
+	o.Commit(t, base.Branch, "extra.go", "package p\n")
+	cHead := o.Delete(t, base.Branch, "old.txt")
+	if out, err := r.Submit(ctx, Request{Issue: fmt.Sprintf("%s#9", route.Repo), Comment: 911, Question: "Q behind", Tier: "simple"}); err != nil || out != Started {
+		t.Fatalf("behind Submit = %d, %v", out, err)
+	}
+	r.Wait()
+	behindFile, behindOpening := readAskSession(911)
+	for _, want := range []string{cBase[:7], cHead[:7], "滞后 3 个提交", "- M README.md", "- A extra.go", "- D old.txt", "read", "已删除"} {
+		if !strings.Contains(behindOpening, want) {
+			t.Fatalf("behind ask opening missing %q:\n%s", want, behindOpening)
+		}
+	}
+	if behindFile.Meta == nil || behindFile.Meta.HeadCommit != cHead || behindFile.Meta.CommitsBehind != 3 || behindFile.Meta.ChangedFileCount != 3 {
+		t.Fatalf("behind ask meta = %+v, want head %s behind 3 changed 3", behindFile.Meta, cHead)
 	}
 }
