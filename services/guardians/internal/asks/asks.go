@@ -192,12 +192,12 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 	if claimed, err := r.claim(a.Comment); err != nil || !claimed {
 		return Exists, err
 	}
-	cwd, releaseCwd, err := r.bases.ForkDir(ctx, base, source)
+	ws, releaseCwd, err := r.bases.ForkWorkspace(ctx, base, source)
 	if err != nil {
 		r.release(a.Comment)
 		return 0, err
 	}
-	spec, err := r.spec(ctx, a, base, source, cwd)
+	spec, err := r.spec(ctx, a, base, source, ws.Dir)
 	if err != nil {
 		releaseCwd()
 		r.release(a.Comment)

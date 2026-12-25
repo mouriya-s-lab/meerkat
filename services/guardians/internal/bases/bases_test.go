@@ -280,22 +280,22 @@ func (r warmRig) awaitReady(t *testing.T, id string) {
 	}
 }
 
-func (r warmRig) forkDir(t *testing.T, b config.Base) (string, string) {
+func (r warmRig) forkWorkspace(t *testing.T, b config.Base) (ForkWorkspace, func(), string) {
 	t.Helper()
 	src, err := r.m.ForkSource(b.ID)
 	if err != nil || src == nil {
 		t.Fatalf("ForkSource(%s) = %v, %v", b.ID, src, err)
 	}
-	dir, release, err := r.m.ForkDir(context.Background(), b, src)
+	ws, release, err := r.m.ForkWorkspace(context.Background(), b, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
-	readme, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	readme, err := os.ReadFile(filepath.Join(ws.Dir, "README.md"))
 	if err != nil {
+		release()
 		t.Fatal(err)
 	}
-	return dir, string(readme)
+	return ws, release, string(readme)
 }
 
 func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
@@ -316,12 +316,19 @@ func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
 		}
 	}
 	code := rig.cfg.Bases[0]
-	oldDir, readme := rig.forkDir(t, code)
-	if readme != code.Repo+" v1" {
-		t.Fatalf("fork tree README = %q", readme)
+	oldWS, releaseOld, readme := rig.forkWorkspace(t, code)
+	releaseOld()
+	if oldWS.Delta.Kind != checkout.DeltaClean || readme != code.Repo+" v1" {
+		t.Fatalf("clean fork = %+v, readme = %q", oldWS, readme)
 	}
 
 	c2 := rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
+	incWS, releaseInc, incReadme := rig.forkWorkspace(t, code)
+	releaseInc()
+	if incWS.Delta.Kind != checkout.DeltaBehind || incWS.Delta.CommitsBehind != 1 || incWS.Delta.HeadCommit != c2 || incReadme != code.Repo+" v2" {
+		t.Fatalf("incremental fork = %+v, readme = %q", incWS, incReadme)
+	}
+
 	if err := rig.m.Rewarm(code.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -333,12 +340,113 @@ func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
 	if fp := recorded(src); fp == nil || fp.Commit != c2 {
 		t.Fatalf("rewarmed fingerprint = %+v, want commit %s", fp, c2)
 	}
-	newDir, readme := rig.forkDir(t, code)
-	if newDir == oldDir || readme != code.Repo+" v2" {
-		t.Fatalf("fork after rewarm runs in %s reading %q, want a new tree reading v2", newDir, readme)
+	newWS, releaseNew, readme := rig.forkWorkspace(t, code)
+	releaseNew()
+	if newWS.Dir == oldWS.Dir || newWS.Delta.Kind != checkout.DeltaClean || readme != code.Repo+" v2" {
+		t.Fatalf("fork after rewarm = %+v reading %q, want clean tree reading v2", newWS, readme)
 	}
-	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+	if _, err := os.Stat(oldWS.Dir); !os.IsNotExist(err) {
 		t.Fatalf("tree of the replaced base commit still exists (%v)", err)
+	}
+}
+
+func TestForkWorkspaceReturnsSyncFailedWithoutHidingStaleBase(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+	code := rig.cfg.Bases[0]
+	src, err := rig.m.ForkSource(code.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	baseCommit := recorded(src).Commit
+
+	rig.code.RemoveBare(t)
+	ws, release, err := rig.m.ForkWorkspace(context.Background(), code, src)
+	if err != nil {
+		t.Fatalf("ForkWorkspace when remote unreachable = %v, want DeltaSyncFailed", err)
+	}
+	defer release()
+	if ws.Delta.Kind != checkout.DeltaSyncFailed || ws.Delta.BaseCommit != baseCommit || ws.Delta.HeadCommit != "" || ws.Delta.SyncError == "" {
+		t.Fatalf("sync failed delta = %+v", ws.Delta)
+	}
+}
+
+func TestForkWorkspaceReportsDivergedOnForcePush(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+	code := rig.cfg.Bases[0]
+	src, err := rig.m.ForkSource(code.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	cOrphan := rig.code.ForcePushOrphan(t, code.Branch, "README.md", "rewritten")
+	ws, release, err := rig.m.ForkWorkspace(context.Background(), code, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if ws.Delta.Kind != checkout.DeltaDiverged || ws.Delta.HeadCommit != cOrphan || len(ws.Delta.Files) != 0 {
+		t.Fatalf("diverged workspace = %+v", ws)
+	}
+}
+
+func TestForkWorkspacePrunesIdleIntermediateTreesWhileKeepingLeasedAndBase(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+	code := rig.cfg.Bases[0]
+	baseWS, relBase, _ := rig.forkWorkspace(t, code)
+	relBase()
+
+	rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
+	midWS, relMid, _ := rig.forkWorkspace(t, code)
+
+	rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v3")
+	latestWS, relLatest, _ := rig.forkWorkspace(t, code)
+	defer relLatest()
+
+	if _, err := os.Stat(midWS.Dir); err != nil {
+		t.Fatalf("leased intermediate tree %s was removed prematurely: %v", midWS.Dir, err)
+	}
+	if _, err := os.Stat(baseWS.Dir); err != nil {
+		t.Fatalf("ready base tree %s was removed: %v", baseWS.Dir, err)
+	}
+
+	relMid()
+	if _, err := os.Stat(midWS.Dir); !os.IsNotExist(err) {
+		t.Fatalf("released intermediate tree %s still exists (%v)", midWS.Dir, err)
+	}
+	if _, err := os.Stat(baseWS.Dir); err != nil {
+		t.Fatalf("ready base tree %s was removed after release: %v", baseWS.Dir, err)
+	}
+	if _, err := os.Stat(latestWS.Dir); err != nil {
+		t.Fatalf("latest head tree %s was removed after release: %v", latestWS.Dir, err)
 	}
 }
 

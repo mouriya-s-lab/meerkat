@@ -36,13 +36,63 @@ func New(t testing.TB, base, repo string) *Repo {
 func (r *Repo) Commit(t testing.TB, branch, file, content string) string {
 	t.Helper()
 	Git(t, r.work, "checkout", "-B", branch)
-	if err := os.WriteFile(filepath.Join(r.work, file), []byte(content), 0o644); err != nil {
+	full := filepath.Join(r.work, file)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	Git(t, r.work, "add", file)
 	Git(t, r.work, "commit", "-m", content)
 	Git(t, r.work, "push", "--force", "origin", branch)
 	return Git(t, r.work, "rev-parse", "HEAD")
+}
+
+func (r *Repo) Delete(t testing.TB, branch, file string) string {
+	t.Helper()
+	Git(t, r.work, "checkout", "-B", branch)
+	Git(t, r.work, "rm", file)
+	Git(t, r.work, "commit", "-m", "delete "+file)
+	Git(t, r.work, "push", "--force", "origin", branch)
+	return Git(t, r.work, "rev-parse", "HEAD")
+}
+
+func (r *Repo) Rename(t testing.TB, branch, oldFile, newFile string) string {
+	t.Helper()
+	Git(t, r.work, "checkout", "-B", branch)
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(r.work, newFile)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, r.work, "mv", oldFile, newFile)
+	Git(t, r.work, "commit", "-m", "rename "+oldFile+" to "+newFile)
+	Git(t, r.work, "push", "--force", "origin", branch)
+	return Git(t, r.work, "rev-parse", "HEAD")
+}
+
+func (r *Repo) ForcePushOrphan(t testing.TB, branch, file, content string) string {
+	t.Helper()
+	Git(t, r.work, "checkout", "--orphan", branch+"-orphan")
+	Git(t, r.work, "rm", "-rf", ".")
+	full := filepath.Join(r.work, file)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, r.work, "add", file)
+	Git(t, r.work, "commit", "-m", "orphan "+content)
+	Git(t, r.work, "branch", "-M", branch)
+	Git(t, r.work, "push", "--force", "origin", branch)
+	return Git(t, r.work, "rev-parse", "HEAD")
+}
+
+func (r *Repo) RemoveBare(t testing.TB) {
+	t.Helper()
+	if err := os.RemoveAll(r.bare); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func Git(t testing.TB, dir string, args ...string) string {

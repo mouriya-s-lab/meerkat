@@ -30,6 +30,7 @@ type Manager struct {
 	locks  map[string]*sync.Mutex
 	heads  map[string]*remoteHead
 	leases map[string]int
+	synced map[string]string
 }
 
 type remoteHead struct {
@@ -40,7 +41,13 @@ type remoteHead struct {
 }
 
 func New(root string) *Manager {
-	return &Manager{root: root, locks: map[string]*sync.Mutex{}, heads: map[string]*remoteHead{}, leases: map[string]int{}}
+	return &Manager{
+		root:   root,
+		locks:  map[string]*sync.Mutex{},
+		heads:  map[string]*remoteHead{},
+		leases: map[string]int{},
+		synced: map[string]string{},
+	}
 }
 
 func remote(repo string) string { return "https://github.com/" + repo + ".git" }
@@ -75,7 +82,20 @@ func (m *Manager) Sync(ctx context.Context, repo, branch string) (dir, commit st
 	if dir, err = m.ensureWorktree(ctx, repo, commit); err != nil {
 		return "", "", nil, err
 	}
+	m.setLatestSynced(repo, branch, commit)
 	return dir, commit, m.lease(dir), nil
+}
+
+func (m *Manager) setLatestSynced(repo, branch, commit string) {
+	m.mu.Lock()
+	m.synced[repo+"@"+branch] = commit
+	m.mu.Unlock()
+}
+
+func (m *Manager) LatestSynced(repo, branch string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.synced[repo+"@"+branch]
 }
 
 func (m *Manager) Checkout(ctx context.Context, repo, commit string) (dir string, release func(), err error) {
@@ -212,6 +232,14 @@ func (h *remoteHead) read(repo, branch string) {
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitRaw(ctx, dir, args...)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func gitRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
 	}
@@ -220,7 +248,26 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.Bytes(), nil
+}
+
+func gitExit(ctx context.Context, dir string, args ...string) (int, []byte, error) {
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return 0, stdout.Bytes(), nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode(), stdout.Bytes(), nil
+	}
+	return -1, nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 }

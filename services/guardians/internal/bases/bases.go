@@ -176,12 +176,60 @@ func (m *Manager) run(b config.Base) error {
 	return err
 }
 
-func (m *Manager) ForkDir(ctx context.Context, b config.Base, source *sessions.File) (string, func(), error) {
-	if fp := recorded(source); fp != nil && fp.Commit != "" {
-		return m.co.Checkout(ctx, b.Repo, fp.Commit)
+type ForkWorkspace struct {
+	Dir   string
+	Delta checkout.Delta
+}
+
+func (m *Manager) ForkWorkspace(ctx context.Context, b config.Base, source *sessions.File) (ForkWorkspace, func(), error) {
+	var baseCommit string
+	if fp := recorded(source); fp != nil {
+		baseCommit = fp.Commit
 	}
-	dir, _, release, err := m.co.Sync(ctx, b.Repo, b.Branch)
-	return dir, release, err
+	dir, headCommit, release, err := m.co.Sync(ctx, b.Repo, b.Branch)
+	if err != nil {
+		if baseCommit != "" {
+			coDir, coRelease, coErr := m.co.Checkout(ctx, b.Repo, baseCommit)
+			if coErr == nil {
+				return ForkWorkspace{
+					Dir: coDir,
+					Delta: checkout.Delta{
+						Kind:       checkout.DeltaSyncFailed,
+						BaseCommit: baseCommit,
+						SyncError:  err.Error(),
+					},
+				}, coRelease, nil
+			}
+		}
+		return ForkWorkspace{}, nil, err
+	}
+	var delta checkout.Delta
+	if baseCommit == "" || baseCommit == headCommit {
+		delta = checkout.Delta{Kind: checkout.DeltaClean, BaseCommit: baseCommit, HeadCommit: headCommit}
+	} else {
+		delta, err = m.co.Delta(ctx, b.Repo, baseCommit, headCommit, checkout.DefaultMaxDeltaFiles)
+		if err != nil {
+			release()
+			return ForkWorkspace{}, nil, err
+		}
+	}
+	if headCommit != baseCommit {
+		if perr := m.prune(b.Repo); perr != nil {
+			slog.Warn("prune checkouts after fork sync", "repo", b.Repo, "err", perr)
+		}
+	}
+	var once sync.Once
+	wrapped := func() {
+		once.Do(func() {
+			release()
+			if headCommit != baseCommit {
+				if perr := m.prune(b.Repo); perr != nil {
+					slog.Warn("prune checkouts after fork release", "repo", b.Repo, "err", perr)
+				}
+			}
+		})
+	}
+	return ForkWorkspace{Dir: dir, Delta: delta}, wrapped, nil
 }
 
 func (m *Manager) prune(repo string) error {
@@ -189,6 +237,9 @@ func (m *Manager) prune(repo string) error {
 	for _, b := range m.cfg.Bases {
 		if b.Repo != repo {
 			continue
+		}
+		if latest := m.co.LatestSynced(b.Repo, b.Branch); latest != "" {
+			keep = append(keep, latest)
 		}
 		ready, err := m.ForkSource(b.ID)
 		if err != nil {

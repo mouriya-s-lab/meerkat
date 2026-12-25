@@ -119,7 +119,7 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer releaseSlot()
-	cwd, release, err := r.bases.ForkDir(ctx, base, source)
+	ws, release, err := r.bases.ForkWorkspace(ctx, base, source)
 	if err != nil {
 		return Result{}, err
 	}
@@ -127,7 +127,7 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 	rt := r.cfg.Runtime
 	res, err := r.reg.Run(ctx, sessions.Spec{
 		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.Tools,
-		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: cwd,
+		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: ws.Dir,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Proxy.Tools, Opening: opening, Continue: cont,
 		Meta:               sessions.Meta{Kind: sessions.KindProxy, Ref: req.Agenda, Base: baseID, Model: base.Model, Seat: req.Seat},
