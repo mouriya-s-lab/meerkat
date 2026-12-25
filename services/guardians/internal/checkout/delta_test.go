@@ -3,6 +3,7 @@ package checkout
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -123,5 +124,65 @@ func TestLocalDeltaNonBlockingWithoutFetch(t *testing.T) {
 	}
 	if !ok || d.Kind != DeltaBehind || d.CommitsBehind != 1 || len(d.Files) != 1 || d.Files[0].Path != "README.md" {
 		t.Fatalf("LocalDelta after fetch = (%+v, %v)", d, ok)
+	}
+}
+
+func TestStableBranchWorktreeReusesCwdAndOverflowsWhenLeased(t *testing.T) {
+	o := origin(t)
+	o.Commit(t, "main", "AGENTS.md", "rules")
+	o.Commit(t, "main", "stale.txt", "drop me")
+	c1 := o.Commit(t, "main", "README.md", "v1")
+	m := New(t.TempDir())
+
+	warmDir, got1, relWarm, err := m.SyncStable(context.Background(), "o/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got1 != c1 || read(t, filepath.Join(warmDir, "README.md")) != "v1" {
+		t.Fatalf("SyncStable = %s @ %s", warmDir, got1)
+	}
+	relWarm()
+
+	o.Delete(t, "main", "stale.txt")
+	c2 := o.Commit(t, "main", "README.md", "v2")
+	fork1Dir, got2, relFork1, err := m.SyncForFork(context.Background(), "o/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got2 != c2 || fork1Dir != warmDir {
+		t.Fatalf("SyncForFork when idle = %s @ %s, want stable dir %s @ %s", fork1Dir, got2, warmDir, c2)
+	}
+	if read(t, filepath.Join(fork1Dir, "README.md")) != "v2" {
+		t.Fatalf("stable dir README = %q, want v2", read(t, filepath.Join(fork1Dir, "README.md")))
+	}
+	if exists(t, filepath.Join(fork1Dir, "stale.txt")) {
+		t.Fatalf("deleted file stale.txt lingered in stable worktree")
+	}
+
+	c3 := o.Commit(t, "main", "README.md", "v3")
+	fork2Dir, got3, relFork2, err := m.SyncForFork(context.Background(), "o/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got3 != c3 || fork2Dir == warmDir {
+		t.Fatalf("concurrent SyncForFork = %s @ %s, want isolated overflow dir != %s", fork2Dir, got3, warmDir)
+	}
+	if read(t, filepath.Join(fork1Dir, "README.md")) != "v2" {
+		t.Fatalf("leased stable dir mutated to %q", read(t, filepath.Join(fork1Dir, "README.md")))
+	}
+	if read(t, filepath.Join(fork2Dir, "README.md")) != "v3" {
+		t.Fatalf("overflow dir README = %q, want v3", read(t, filepath.Join(fork2Dir, "README.md")))
+	}
+
+	relFork1()
+	relFork2()
+
+	fork3Dir, got3b, relFork3, err := m.SyncForFork(context.Background(), "o/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relFork3()
+	if got3b != c3 || fork3Dir != warmDir || read(t, filepath.Join(fork3Dir, "README.md")) != "v3" {
+		t.Fatalf("SyncForFork after release = %s @ %s, want stable dir %s with v3", fork3Dir, got3b, warmDir)
 	}
 }

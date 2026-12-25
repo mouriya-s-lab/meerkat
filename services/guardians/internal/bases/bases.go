@@ -150,7 +150,7 @@ func (m *Manager) run(b config.Base) error {
 	}
 	defer func() { <-m.sem }()
 	g, _ := m.cfg.Guardian(b.Guardian)
-	dir, commit, release, err := m.co.Sync(m.ctx, b.Repo, b.Branch)
+	dir, commit, release, err := m.co.SyncStable(m.ctx, b.Repo, b.Branch)
 	if err != nil {
 		return err
 	}
@@ -186,10 +186,10 @@ func (m *Manager) ForkWorkspace(ctx context.Context, b config.Base, source *sess
 	if fp := recorded(source); fp != nil {
 		baseCommit = fp.Commit
 	}
-	dir, headCommit, release, err := m.co.Sync(ctx, b.Repo, b.Branch)
+	dir, headCommit, release, err := m.co.SyncForFork(ctx, b.Repo, b.Branch)
 	if err != nil {
 		if baseCommit != "" {
-			coDir, coRelease, coErr := m.co.Checkout(ctx, b.Repo, baseCommit)
+			coDir, coRelease, coErr := m.co.CheckoutForFork(ctx, b.Repo, b.Branch, baseCommit)
 			if coErr == nil {
 				return ForkWorkspace{
 					Dir: coDir,

@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -354,4 +356,80 @@ func TestReadWaitingForASlotEndsWithItsContext(t *testing.T) {
 	}
 	g.read(g.ctx, g.seat("next"))
 	g.waitFor(t, "a later read to start on the freed slot", func(s snapshot) bool { return s.seats["next"] && s.live == 1 })
+}
+
+func sessionCwd(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var h struct {
+			Type string `json:"type"`
+			Cwd  string `json:"cwd"`
+		}
+		if json.Unmarshal(sc.Bytes(), &h) == nil && h.Type == "session" {
+			return h.Cwd
+		}
+	}
+	t.Fatalf("no session header with cwd in %s", path)
+	return ""
+}
+
+func TestOMPIncrementalForkPreservesBaseCwdAndReadsLatestCommit(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", "goal")
+	cfg := configtest.Example(t, exe)
+	route := cfg.Routes[0]
+	base, ok := cfg.Base(config.BaseID(route.Guardian, route.Repo, route.Tiers.Simple))
+	if !ok {
+		t.Fatalf("no base for %s", route.Repo)
+	}
+	o := origintest.New(t, origintest.Redirect(t), base.Repo)
+	o.Commit(t, base.Branch, "AGENTS.md", "project rules")
+	o.Commit(t, base.Branch, "README.md", "v1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	defer bm.Wait()
+
+	if err := bm.Rewarm(base.ID); err != nil {
+		t.Fatal(err)
+	}
+	bm.Wait()
+	src, err := bm.ForkSource(base.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	baseCwd := sessionCwd(t, src.Path)
+
+	o.Commit(t, base.Branch, "README.md", "v2")
+	r := New(cfg, reg, bm)
+	res, err := r.Read(ctx, Request{Seat: "s", Model: base.Model, Repo: route.Repo, Question: "q", Agenda: "o/a#1"})
+	if err != nil {
+		t.Fatalf("Read after branch advance = %v", err)
+	}
+	proxyDir := filepath.Join(cfg.Runtime.SessionsDir, "proxy", base.ID)
+	forks := forksOf(t, proxyDir)
+	if len(forks) != 1 || forks[0].ID != res.Session || forks[0].ParentSession != src.ID {
+		t.Fatalf("omp fork = %+v, want parent %s", forks, src.ID)
+	}
+	forkCwd := sessionCwd(t, forks[0].Path)
+	if forkCwd != baseCwd {
+		t.Fatalf("omp fork cwd = %q, want stable base cwd %q", forkCwd, baseCwd)
+	}
+	gotReadme, err := os.ReadFile(filepath.Join(forkCwd, "README.md"))
+	if err != nil || string(gotReadme) != "v2" {
+		t.Fatalf("omp fork worktree README.md = %q, %v; want v2", gotReadme, err)
+	}
+	if _, err := os.Stat(filepath.Join(forkCwd, "AGENTS.md")); err != nil {
+		t.Fatalf("AGENTS.md missing at stable cwd %s: %v", forkCwd, err)
+	}
 }

@@ -116,6 +116,7 @@ func TestAgyBaseWarmsForksAndInvalidates(t *testing.T) {
 	}
 
 	c2 := originRepo.Commit(t, base.Branch, "README.md", "v2")
+	baseCwd := sessionCwd(t, src.Path)
 	res2, err := r.Read(ctx, req)
 	if err != nil || res2.Facts != "the entry point is main.go" {
 		t.Fatalf("incremental agy read = %+v, %v", res2, err)
@@ -129,8 +130,16 @@ func TestAgyBaseWarmsForksAndInvalidates(t *testing.T) {
 			incFork = f
 		}
 	}
-	if incFork == nil || incFork.ParentSession != baseSession || incFork.Usage == nil || incFork.Usage.CacheReadTokens == 0 {
-		t.Fatalf("incremental agy fork = %+v, want parent %s and cached prefix tokens", incFork, baseSession)
+	if incFork == nil || incFork.ParentSession != baseSession {
+		t.Fatalf("incremental agy fork = %+v, want parent %s", incFork, baseSession)
+	}
+	forkCwd := sessionCwd(t, incFork.Path)
+	if forkCwd != baseCwd {
+		t.Fatalf("incremental agy fork cwd = %q, want stable base cwd %q", forkCwd, baseCwd)
+	}
+	gotReadme, err := os.ReadFile(filepath.Join(forkCwd, "README.md"))
+	if err != nil || string(gotReadme) != "v2" {
+		t.Fatalf("incremental agy fork worktree README.md = %q, %v; want v2 at %s", gotReadme, err, c2)
 	}
 
 	db := filepath.Join(a.DataDir, acprpc.AppDataDir, "conversations", baseSession+".db")

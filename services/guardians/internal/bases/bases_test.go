@@ -325,8 +325,8 @@ func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
 	c2 := rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
 	incWS, releaseInc, incReadme := rig.forkWorkspace(t, code)
 	releaseInc()
-	if incWS.Delta.Kind != checkout.DeltaBehind || incWS.Delta.CommitsBehind != 1 || incWS.Delta.HeadCommit != c2 || incReadme != code.Repo+" v2" {
-		t.Fatalf("incremental fork = %+v, readme = %q", incWS, incReadme)
+	if incWS.Dir != oldWS.Dir || incWS.Delta.Kind != checkout.DeltaBehind || incWS.Delta.CommitsBehind != 1 || incWS.Delta.HeadCommit != c2 || incReadme != code.Repo+" v2" {
+		t.Fatalf("incremental fork = %+v (oldDir %s), readme = %q", incWS, oldWS.Dir, incReadme)
 	}
 
 	if err := rig.m.Rewarm(code.ID); err != nil {
@@ -342,11 +342,8 @@ func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
 	}
 	newWS, releaseNew, readme := rig.forkWorkspace(t, code)
 	releaseNew()
-	if newWS.Dir == oldWS.Dir || newWS.Delta.Kind != checkout.DeltaClean || readme != code.Repo+" v2" {
-		t.Fatalf("fork after rewarm = %+v reading %q, want clean tree reading v2", newWS, readme)
-	}
-	if _, err := os.Stat(oldWS.Dir); !os.IsNotExist(err) {
-		t.Fatalf("tree of the replaced base commit still exists (%v)", err)
+	if newWS.Dir != oldWS.Dir || newWS.Delta.Kind != checkout.DeltaClean || readme != code.Repo+" v2" {
+		t.Fatalf("fork after rewarm = %+v reading %q, want stable clean tree %s reading v2", newWS, readme, oldWS.Dir)
 	}
 }
 
@@ -421,29 +418,35 @@ func TestForkWorkspacePrunesIdleIntermediateTreesWhileKeepingLeasedAndBase(t *te
 		}
 	}
 	code := rig.cfg.Bases[0]
-	baseWS, relBase, _ := rig.forkWorkspace(t, code)
-	relBase()
+	stableWS, relStable, _ := rig.forkWorkspace(t, code)
+	defer relStable()
 
 	rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
-	midWS, relMid, _ := rig.forkWorkspace(t, code)
+	midWS, relMid, midReadme := rig.forkWorkspace(t, code)
+	if midWS.Dir == stableWS.Dir || midReadme != code.Repo+" v2" {
+		t.Fatalf("concurrent mid fork = %+v (%q), want isolated overflow tree reading v2", midWS, midReadme)
+	}
 
 	rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v3")
-	latestWS, relLatest, _ := rig.forkWorkspace(t, code)
+	latestWS, relLatest, latestReadme := rig.forkWorkspace(t, code)
 	defer relLatest()
+	if latestWS.Dir == stableWS.Dir || latestWS.Dir == midWS.Dir || latestReadme != code.Repo+" v3" {
+		t.Fatalf("concurrent latest fork = %+v (%q), want isolated overflow tree reading v3", latestWS, latestReadme)
+	}
 
 	if _, err := os.Stat(midWS.Dir); err != nil {
 		t.Fatalf("leased intermediate tree %s was removed prematurely: %v", midWS.Dir, err)
 	}
-	if _, err := os.Stat(baseWS.Dir); err != nil {
-		t.Fatalf("ready base tree %s was removed: %v", baseWS.Dir, err)
+	if _, err := os.Stat(stableWS.Dir); err != nil {
+		t.Fatalf("stable base tree %s was removed: %v", stableWS.Dir, err)
 	}
 
 	relMid()
 	if _, err := os.Stat(midWS.Dir); !os.IsNotExist(err) {
 		t.Fatalf("released intermediate tree %s still exists (%v)", midWS.Dir, err)
 	}
-	if _, err := os.Stat(baseWS.Dir); err != nil {
-		t.Fatalf("ready base tree %s was removed after release: %v", baseWS.Dir, err)
+	if _, err := os.Stat(stableWS.Dir); err != nil {
+		t.Fatalf("stable base tree %s was removed after release: %v", stableWS.Dir, err)
 	}
 	if _, err := os.Stat(latestWS.Dir); err != nil {
 		t.Fatalf("latest head tree %s was removed after release: %v", latestWS.Dir, err)
