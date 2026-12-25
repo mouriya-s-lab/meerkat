@@ -218,6 +218,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 			return
 		}
 		slog.Info("query session done", "ask", a.Comment, "issue", a.Ref, "session", res.SessionID)
+		r.bases.MaybeAutoRewarm(r.ctx, base.ID)
 	}()
 	return Started, nil
 }
