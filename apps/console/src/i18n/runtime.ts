@@ -1,5 +1,5 @@
 import type { Reach, RewarmView, RuntimeBase, RuntimeDelta, RuntimeReload } from "meerkat-native";
-import { baseState, failure, shell, status } from "./common";
+import { baseState, failure, freshnessLabel, shell, status } from "./common";
 import { plural, say, thousands } from "./index";
 
 function formatBytes(bytes: number): string {
@@ -25,7 +25,18 @@ export const rt = {
   incremental: () => say("增量滞后", "Incremental"),
   lag: () => say("代码滞后", "Code lag"),
   reload: () => say("重读比例", "Reload ratio"),
+  note: () => say("说明", "Note"),
   baseId: () => say("基座", "Base"), sessionId: () => say("基座会话", "Base session"),
+  reasonLabel: (b: RuntimeBase) => {
+    switch (b.freshness) {
+      case "rewarmRecommended": return freshnessLabel("rewarmRecommended");
+      case "stale": return status.stale();
+      case "incremental": return freshnessLabel("incremental");
+      case "fresh": return rt.note();
+      case null: return b.stale ? status.stale() : rt.note();
+    }
+    return b.freshness satisfies never;
+  },
   stateOf: (b: RuntimeBase) => {
     const base = baseState(b.state);
     if (b.state === "ready" && b.freshness) {
@@ -69,8 +80,11 @@ export const rt = {
       ? say(`（${thousands(r.baseContextTokens)} tokens）`, ` (${thousands(r.baseContextTokens)} tokens)`)
       : "";
     const volume = say(`基座 ${formatBytes(r.baseReadBytes)}${tokens}`, `base ${formatBytes(r.baseReadBytes)}${tokens}`);
-    if (r.forkSamples <= 0 || r.baseReadBytes <= 0) {
+    if (r.forkSamples <= 0) {
       return `${volume} · ${say("暂无分叉样本", "no fork samples")}`;
+    }
+    if (r.baseReadBytes <= 0) {
+      return `${volume} · ${say("无基座读入基准", "no base read baseline")}`;
     }
     return `${volume} · ${say(
       `均值 ${formatRatio(r.avgReloadRatio)} · 峰值 ${formatRatio(r.maxReloadRatio)}（${r.forkSamples} 次分叉）`,

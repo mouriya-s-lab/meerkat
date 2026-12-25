@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import type { RuntimeBase, RuntimeView } from "meerkat-native";
 import { cacheDetail, cacheHit, telemetry } from "../../i18n/auth";
-import { baseState, freshnessLabel, sessionState, status } from "../../i18n/common";
+import { baseState, freshnessLabel, sessionState } from "../../i18n/common";
 import { rt } from "../../i18n/runtime";
 import { ago, clock, seconds, took } from "../../i18n/time";
 import { now, sourceState } from "../../state/console";
@@ -75,7 +75,7 @@ export function Inspector(props: { base: RuntimeBase; hours: number; actions: Re
     </If>
     <If when={props.base.usage}>{usage => <Fact label={telemetry.cacheHit()} value={`${cacheHit(usage())} · ${cacheDetail(usage())}`} />}</If>
     <Fact label={rt.warmed()} value={(props.base.warmedAt ? seconds(props.base.warmedAt) : "—") + (props.base.warmedMs === null ? "" : ` · ${ago(props.base.warmedMs, now())}`)} />
-    <If when={props.base.staleReason}><Fact testID={`inspector-stale-reason-${props.base.id}`} label={props.base.freshness === "rewarmRecommended" ? freshnessLabel("rewarmRecommended") : status.stale()} value={props.base.staleReason} /></If>
+    <If when={props.base.staleReason}><Fact testID={`inspector-stale-reason-${props.base.id}`} label={rt.reasonLabel(props.base)} value={props.base.staleReason} /></If>
     <If when={props.base.error}>{error => <Text class="select-text text-fail-text">{error()}</Text>}</If>
     <If when={props.base.lastFailure}>{last => <Fact label={rt.lastFailure()} value={[seconds(last().at),last().error].filter(Boolean).join(" · ")} />}</If>
     <Fact label={rt.baseId()} value={props.base.id} /><Fact label={rt.sessionId()} value={props.base.session ?? "—"} />

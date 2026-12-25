@@ -469,7 +469,7 @@ mod tests {
                 "maxReloadRatio": 0.18
             },
             "stale": false,
-            "staleReason": "",
+            "staleReason": "branch main moved 1111111 -> 2222222",
             "warmedAt": "2026-11-07T10:20:00Z"
         }))
         .unwrap();

@@ -409,7 +409,7 @@ pub fn counts(ready: &Ready, now: f64) -> NavCounts {
         let failed = bases.iter().any(|base| base.state == BaseState::Failed);
         let n = bases
             .iter()
-            .filter(|base| base.state == BaseState::Failed || base.stale)
+            .filter(|base| base.state == BaseState::Failed || base.needs_rewarm())
             .count();
         (n > 0).then(|| Count {
             n: n as u32,

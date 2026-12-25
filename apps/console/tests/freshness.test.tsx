@@ -45,7 +45,7 @@ for (const lang of ["zh", "en"] as const) {
       model: "provider/inc-model",
       freshness: "incremental",
       stale: false,
-      staleReason: "",
+      staleReason: "branch main moved 1111111 -> 2222222",
       delta: {
         baseCommit: "1111111aaaa",
         headCommit: "2222222bbbb",
@@ -159,6 +159,16 @@ for (const lang of ["zh", "en"] as const) {
         `id:inspector-reload-inc-base >> text:${zh ? "基座 16.0 KB（4,200 tokens） · 均值 12% · 峰值 18%（2 次分叉）" : "base 16.0 KB (4,200 tokens) · avg 12% · max 18% (2 forks)"}`,
       ),
     ).toBe(true);
+    expect(
+      app.shows(`id:inspector-stale-reason-inc-base >> text:${zh ? "增量滞后" : "Incremental"}`),
+    ).toBe(true);
+    expect(
+      app.shows(`id:inspector-stale-reason-inc-base >> text:${zh ? "过期" : "Stale"}`),
+    ).toBe(false);
+    expect(
+      app.shows("id:inspector-stale-reason-inc-base >> text:branch main moved 1111111 -> 2222222"),
+    ).toBe(true);
+    expect(app.shows("id:nav-runtime >> text:2")).toBe(true);
 
     await app.press("id:base-stale-base");
     await app.waitFor("id:inspector-reload-stale-base");
