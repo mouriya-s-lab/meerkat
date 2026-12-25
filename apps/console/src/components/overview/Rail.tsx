@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import type { OverviewView } from "meerkat-native";
-import { pageTitle, program, sessionState, status } from "../../i18n/common";
+import { freshnessLabel, pageTitle, program, sessionState, status } from "../../i18n/common";
 import { overview, programLine } from "../../i18n/overview";
 import { ago } from "../../i18n/time";
 import { now } from "../../state/console";
@@ -35,7 +35,8 @@ export function Rail(props: { data: OverviewView }) {
         <View class="px-4 pb-2"><Small class="tabular-nums">{overview.basesNote(b().ready, b().total, b().stale)}</Small>
           <If when={b().oldest !== null}><Small>{`${overview.oldest()} · ${ago(b().oldest!, now())}`}</Small></If></View>
         <Each of={b().rows}>{r => <View><Hairline /><View class="flex-row flex-wrap items-center gap-2 px-4 py-2"><View class="flex-1"><Text>{r().repo}</Text><Small>{r().model}</Small></View>
-          <If when={r().stale}><Chip role="warn">{status.stale()}</Chip></If><Small>{r().warmed === null ? "" : ago(r().warmed!, now())}</Small>
+          <If when={r().stale}><Chip role="warn">{r().freshness === "rewarmRecommended" ? freshnessLabel("rewarmRecommended") : status.stale()}</Chip></If>
+          <If when={!r().stale && r().freshness === "incremental"}><Chip role="neutral">{freshnessLabel("incremental")}</Chip></If><Small>{r().warmed === null ? "" : ago(r().warmed!, now())}</Small>
         </View></View>}</Each><If when={!b().total}><Empty>{overview.noBases()}</Empty></If>
       </View>}</If>
     </Panel>

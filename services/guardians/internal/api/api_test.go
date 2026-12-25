@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +16,9 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout/origintest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config/configtest"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
 	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
 )
@@ -121,4 +126,89 @@ func TestGuardianFieldSelectsTheGuardianOfARequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetBasesReturnsFreshnessDeltaReloadAndConfigCheckValidatesIncremental(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := configtest.Example(t, exe)
+	base := cfg.Bases[0]
+	gitBase := origintest.Redirect(t)
+	o := origintest.New(t, gitBase, base.Repo)
+	c1 := o.Commit(t, base.Branch, "README.md", "v1")
+	origintest.New(t, gitBase, cfg.Bases[1].Repo).Commit(t, cfg.Bases[1].Branch, "README.md", "v1")
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
+	ctx := context.Background()
+	co := checkout.New(cfg.Runtime.CheckoutsDir)
+	bm := bases.New(ctx, cfg, reg, co)
+	if _, _, rel, err := co.SyncStable(ctx, base.Repo, base.Branch); err != nil {
+		t.Fatal(err)
+	} else {
+		rel()
+	}
+	baseDir := bm.Dir(base.ID)
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := cfg.Guardian(base.Guardian)
+	promptBytes, err := os.ReadFile(g.Prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsBytes, err := os.ReadFile(filepath.Join(cfg.Runtime.OMP.AgentDir, "config.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseJSONL := `{"type":"session","version":3,"id":"b1","timestamp":"2026-11-07T10:00:00Z","cwd":"/c"}` + "\n" +
+		`{"type":"custom","customType":"meerkat-meta","data":{"kind":"base","base":"` + base.ID + `","model":"` + base.Model + `","fingerprint":{"model":"` + base.Model + `","promptSha256":"` + sha256Hex(promptBytes) + `","tools":"` + g.ToolsArg() + `","runtimeSettingsSha256":"` + sha256Hex(settingsBytes) + `","commit":"` + c1 + `"}},"id":"m","timestamp":"2026-11-07T10:00:01Z"}` + "\n" +
+		`{"type":"message","id":"r","timestamp":"2026-11-07T10:00:02Z","message":{"role":"toolResult","toolName":"read","isError":false,"content":[{"type":"text","text":"` + strings.Repeat("a", 500) + `"}]}}` + "\n" +
+		`{"type":"message","id":"g","timestamp":"2026-11-07T10:00:03Z","message":{"role":"toolResult","toolName":"meerkat_base_ready","isError":false}}` + "\n"
+	if err := os.WriteFile(filepath.Join(baseDir, "b1.jsonl"), []byte(baseJSONL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o.Commit(t, base.Branch, "README.md", "v2")
+	co = checkout.New(cfg.Runtime.CheckoutsDir)
+	bm = bases.New(ctx, cfg, reg, co)
+	ar, err := asks.New(ctx, cfg, reg, bm, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, reg, bm, proxy.New(cfg, reg, bm), ar, time.Now(), Auth{}).Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/bases", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/bases status = %d %s", rec.Code, rec.Body)
+	}
+	var views []bases.View
+	if err := json.Unmarshal(rec.Body.Bytes(), &views); err != nil || len(views) == 0 {
+		t.Fatalf("GET /v1/bases = %s, err=%v", rec.Body, err)
+	}
+	v := views[0]
+	if v.ID != base.ID || v.Freshness != bases.FreshnessIncremental || v.Stale || v.Delta == nil || v.Delta.Synced || v.Reload == nil || v.Reload.BaseReadBytes != 500 {
+		t.Fatalf("GET /v1/bases view = %+v, delta=%+v, reload=%+v", v, v.Delta, v.Reload)
+	}
+
+	files := map[string]string{}
+	for _, mf := range cfg.Manifest.Files {
+		b, err := os.ReadFile(filepath.Join(cfg.Root, mf.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[mf.Path] = string(b)
+	}
+	files["guardians/runtime.yaml"] += "\nincremental:\n  rewarmPolicy: bad\n"
+	checkBody, _ := json.Marshal(map[string]any{"files": files})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/config/check", strings.NewReader(string(checkBody))))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "incremental.rewarmPolicy") {
+		t.Fatalf("POST /v1/config/check = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

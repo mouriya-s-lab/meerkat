@@ -26,42 +26,49 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestCompare(t *testing.T) {
+func TestEvaluateFreshness(t *testing.T) {
 	rec := &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", RuntimeSettingsSha256: "s1", Commit: "1a2b3c4d5e"}
 	same := sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,meerkat_base_ready,meerkat_return_facts", RuntimeSettingsSha256: "s1"}
 	agyRec := &sessions.Fingerprint{Model: "agy/m:high", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "a1", Commit: "1a2b3c4d5e"}
+	inc := config.Runtime{}.IncrementalConfig()
 	cases := []struct {
-		name       string
-		rec        *sessions.Fingerprint
-		current    sessions.Fingerprint
-		head       string
-		headErr    error
-		wantStale  bool
-		wantReason string
+		name          string
+		rec           *sessions.Fingerprint
+		current       sessions.Fingerprint
+		head          string
+		headErr       error
+		delta         *DeltaView
+		reload        *ReloadView
+		wantFreshness Freshness
+		wantReason    string
 	}{
-		{"unchanged", rec, same, "1a2b3c4d5e", nil, false, ""},
-		{"branch moved", rec, same, "5d6e7f8a9b", nil, true, "branch main moved 1a2b3c4 -> 5d6e7f8"},
+		{"unchanged", rec, same, "1a2b3c4d5e", nil, nil, nil, FreshnessFresh, ""},
+		{"branch moved within threshold", rec, same, "5d6e7f8a9b", nil, &DeltaView{Synced: true, CommitsBehind: 2, ChangedFiles: 3}, &ReloadView{BaseReadBytes: 1000, ForkSamples: 2, AvgReloadRatio: 0.2}, FreshnessIncremental, "branch main moved 1a2b3c4 -> 5d6e7f8"},
+		{"branch moved with zero base read bytes", rec, same, "5d6e7f8a9b", nil, &DeltaView{Synced: true, CommitsBehind: 1, ChangedFiles: 1}, &ReloadView{BaseReadBytes: 0, ForkSamples: 2}, FreshnessIncremental, "branch main moved 1a2b3c4 -> 5d6e7f8"},
+		{"reload ratio reached threshold", rec, same, "5d6e7f8a9b", nil, &DeltaView{Synced: true, CommitsBehind: 2, ChangedFiles: 3}, &ReloadView{BaseReadBytes: 1000, ForkSamples: 2, AvgReloadRatio: 0.4, MaxReloadRatio: 0.5}, FreshnessRewarmRecommended, "read reload ratio 40% reached threshold 35%"},
+		{"branch diverged", rec, same, "5d6e7f8a9b", nil, &DeltaView{Synced: true, Diverged: true}, nil, FreshnessRewarmRecommended, "branch main diverged 1a2b3c4 -> 5d6e7f8"},
+		{"changed files exceed limit", rec, same, "5d6e7f8a9b", nil, &DeltaView{Synced: true, CommitsBehind: 5, ChangedFiles: 250}, nil, FreshnessRewarmRecommended, "changed files 250 exceed limit 200"},
 		{"tools changed and branch moved", rec,
 			sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: "read,grep,meerkat_base_ready,meerkat_return_facts", RuntimeSettingsSha256: "s1"},
-			"5d6e7f8a9b", nil, true,
+			"5d6e7f8a9b", nil, nil, nil, FreshnessStale,
 			"tools changed read,meerkat_base_ready,meerkat_return_facts -> read,grep,meerkat_base_ready,meerkat_return_facts; branch main moved 1a2b3c4 -> 5d6e7f8"},
-		{"prompt changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "1a2b3c4d5e", nil, true, "system prompt changed"},
-		{"model changed", rec, sessions.Fingerprint{Model: "m2", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "1a2b3c4d5e", nil, true, "model changed m1 -> m2"},
-		{"omp settings changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "s2"}, "1a2b3c4d5e", nil, true, "omp settings changed"},
-		{"prompt and omp settings changed, branch moved", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s2"}, "5d6e7f8a9b", nil, true,
+		{"prompt changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "1a2b3c4d5e", nil, nil, nil, FreshnessStale, "system prompt changed"},
+		{"model changed", rec, sessions.Fingerprint{Model: "m2", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "1a2b3c4d5e", nil, nil, nil, FreshnessStale, "model changed m1 -> m2"},
+		{"omp settings changed", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "s2"}, "1a2b3c4d5e", nil, nil, nil, FreshnessStale, "omp settings changed"},
+		{"prompt and omp settings changed, branch moved", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s2"}, "5d6e7f8a9b", nil, nil, nil, FreshnessStale,
 			"system prompt changed; omp settings changed; branch main moved 1a2b3c4 -> 5d6e7f8"},
-		{"record without omp settings", &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, Commit: "1a2b3c4d5e"}, same, "1a2b3c4d5e", nil, true, "omp settings changed"},
-		{"remote check failed alone", rec, same, "", errors.New("exit status 128"), false, "remote check failed: exit status 128"},
-		{"remote failed with prompt change", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "", errors.New("offline"), true,
+		{"record without omp settings", &sessions.Fingerprint{Model: "m1", PromptSha256: "p1", Tools: same.Tools, Commit: "1a2b3c4d5e"}, same, "1a2b3c4d5e", nil, nil, nil, FreshnessStale, "omp settings changed"},
+		{"remote check failed alone", rec, same, "", errors.New("exit status 128"), nil, nil, FreshnessFresh, "remote check failed: exit status 128"},
+		{"remote failed with prompt change", rec, sessions.Fingerprint{Model: "m1", PromptSha256: "p2", Tools: same.Tools, RuntimeSettingsSha256: "s1"}, "", errors.New("offline"), nil, nil, FreshnessStale,
 			"system prompt changed; remote check failed: offline"},
-		{"no fingerprint", nil, same, "1a2b3c4d5e", nil, true, "no fingerprint recorded"},
-		{"agy settings changed", agyRec, sessions.Fingerprint{Model: "agy/m:high", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "a2"}, "1a2b3c4d5e", nil, true, "agy settings changed"},
+		{"no fingerprint", nil, same, "1a2b3c4d5e", nil, nil, nil, FreshnessStale, "no fingerprint recorded"},
+		{"agy settings changed", agyRec, sessions.Fingerprint{Model: "agy/m:high", PromptSha256: "p1", Tools: same.Tools, RuntimeSettingsSha256: "a2"}, "1a2b3c4d5e", nil, nil, nil, FreshnessStale, "agy settings changed"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			stale, reason := Compare(c.rec, c.current, "main", c.head, c.headErr)
-			if stale != c.wantStale || reason != c.wantReason {
-				t.Fatalf("got (%v, %q), want (%v, %q)", stale, reason, c.wantStale, c.wantReason)
+			f, reason := EvaluateFreshness(c.rec, c.current, "main", c.head, c.headErr, c.delta, c.reload, inc)
+			if f != c.wantFreshness || reason != c.wantReason {
+				t.Fatalf("got (%q, %q), want (%q, %q)", f, reason, c.wantFreshness, c.wantReason)
 			}
 		})
 	}
@@ -100,7 +107,8 @@ func TestOMPSettingsFingerprint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Compare(rec, current, b.Branch, commit, nil)
+		f, reason := EvaluateFreshness(rec, current, b.Branch, commit, nil, nil, nil, config.Runtime{}.IncrementalConfig())
+		return f == FreshnessStale || f == FreshnessRewarmRecommended, reason
 	}
 
 	rec := warm()
@@ -280,22 +288,22 @@ func (r warmRig) awaitReady(t *testing.T, id string) {
 	}
 }
 
-func (r warmRig) forkDir(t *testing.T, b config.Base) (string, string) {
+func (r warmRig) forkWorkspace(t *testing.T, b config.Base) (ForkWorkspace, func(), string) {
 	t.Helper()
 	src, err := r.m.ForkSource(b.ID)
 	if err != nil || src == nil {
 		t.Fatalf("ForkSource(%s) = %v, %v", b.ID, src, err)
 	}
-	dir, release, err := r.m.ForkDir(context.Background(), b, src)
+	ws, release, err := r.m.ForkWorkspace(context.Background(), b, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
-	readme, err := os.ReadFile(filepath.Join(dir, "README.md"))
+	readme, err := os.ReadFile(filepath.Join(ws.Dir, "README.md"))
 	if err != nil {
+		release()
 		t.Fatal(err)
 	}
-	return dir, string(readme)
+	return ws, release, string(readme)
 }
 
 func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
@@ -316,12 +324,19 @@ func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
 		}
 	}
 	code := rig.cfg.Bases[0]
-	oldDir, readme := rig.forkDir(t, code)
-	if readme != code.Repo+" v1" {
-		t.Fatalf("fork tree README = %q", readme)
+	oldWS, releaseOld, readme := rig.forkWorkspace(t, code)
+	releaseOld()
+	if oldWS.Delta.Kind != checkout.DeltaClean || readme != code.Repo+" v1" {
+		t.Fatalf("clean fork = %+v, readme = %q", oldWS, readme)
 	}
 
 	c2 := rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
+	incWS, releaseInc, incReadme := rig.forkWorkspace(t, code)
+	releaseInc()
+	if incWS.Dir != oldWS.Dir || incWS.Delta.Kind != checkout.DeltaBehind || incWS.Delta.CommitsBehind != 1 || incWS.Delta.HeadCommit != c2 || incReadme != code.Repo+" v2" {
+		t.Fatalf("incremental fork = %+v (oldDir %s), readme = %q", incWS, oldWS.Dir, incReadme)
+	}
+
 	if err := rig.m.Rewarm(code.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -333,12 +348,116 @@ func TestWarmForksFromTheReadyCommitAndPrunesOldTrees(t *testing.T) {
 	if fp := recorded(src); fp == nil || fp.Commit != c2 {
 		t.Fatalf("rewarmed fingerprint = %+v, want commit %s", fp, c2)
 	}
-	newDir, readme := rig.forkDir(t, code)
-	if newDir == oldDir || readme != code.Repo+" v2" {
-		t.Fatalf("fork after rewarm runs in %s reading %q, want a new tree reading v2", newDir, readme)
+	newWS, releaseNew, readme := rig.forkWorkspace(t, code)
+	releaseNew()
+	if newWS.Dir != oldWS.Dir || newWS.Delta.Kind != checkout.DeltaClean || readme != code.Repo+" v2" {
+		t.Fatalf("fork after rewarm = %+v reading %q, want stable clean tree %s reading v2", newWS, readme, oldWS.Dir)
 	}
-	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
-		t.Fatalf("tree of the replaced base commit still exists (%v)", err)
+}
+
+func TestForkWorkspaceReturnsSyncFailedWithoutHidingStaleBase(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+	code := rig.cfg.Bases[0]
+	src, err := rig.m.ForkSource(code.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	baseCommit := recorded(src).Commit
+
+	rig.code.RemoveBare(t)
+	ws, release, err := rig.m.ForkWorkspace(context.Background(), code, src)
+	if err != nil {
+		t.Fatalf("ForkWorkspace when remote unreachable = %v, want DeltaSyncFailed", err)
+	}
+	defer release()
+	if ws.Delta.Kind != checkout.DeltaSyncFailed || ws.Delta.BaseCommit != baseCommit || ws.Delta.HeadCommit != "" || ws.Delta.SyncError == "" {
+		t.Fatalf("sync failed delta = %+v", ws.Delta)
+	}
+}
+
+func TestForkWorkspaceReportsDivergedOnForcePush(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+	code := rig.cfg.Bases[0]
+	src, err := rig.m.ForkSource(code.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	cOrphan := rig.code.ForcePushOrphan(t, code.Branch, "README.md", "rewritten")
+	ws, release, err := rig.m.ForkWorkspace(context.Background(), code, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if ws.Delta.Kind != checkout.DeltaDiverged || ws.Delta.HeadCommit != cOrphan || len(ws.Delta.Files) != 0 {
+		t.Fatalf("diverged workspace = %+v", ws)
+	}
+}
+
+func TestForkWorkspacePrunesIdleIntermediateTreesWhileKeepingLeasedAndBase(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+	code := rig.cfg.Bases[0]
+	stableWS, relStable, _ := rig.forkWorkspace(t, code)
+	defer relStable()
+
+	rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
+	midWS, relMid, midReadme := rig.forkWorkspace(t, code)
+	if midWS.Dir == stableWS.Dir || midReadme != code.Repo+" v2" {
+		t.Fatalf("concurrent mid fork = %+v (%q), want isolated overflow tree reading v2", midWS, midReadme)
+	}
+
+	rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v3")
+	latestWS, relLatest, latestReadme := rig.forkWorkspace(t, code)
+	defer relLatest()
+	if latestWS.Dir == stableWS.Dir || latestWS.Dir == midWS.Dir || latestReadme != code.Repo+" v3" {
+		t.Fatalf("concurrent latest fork = %+v (%q), want isolated overflow tree reading v3", latestWS, latestReadme)
+	}
+
+	if _, err := os.Stat(midWS.Dir); err != nil {
+		t.Fatalf("leased intermediate tree %s was removed prematurely: %v", midWS.Dir, err)
+	}
+	if _, err := os.Stat(stableWS.Dir); err != nil {
+		t.Fatalf("stable base tree %s was removed: %v", stableWS.Dir, err)
+	}
+
+	relMid()
+	if _, err := os.Stat(midWS.Dir); !os.IsNotExist(err) {
+		t.Fatalf("released intermediate tree %s still exists (%v)", midWS.Dir, err)
+	}
+	if _, err := os.Stat(stableWS.Dir); err != nil {
+		t.Fatalf("stable base tree %s was removed after release: %v", stableWS.Dir, err)
+	}
+	if _, err := os.Stat(latestWS.Dir); err != nil {
+		t.Fatalf("latest head tree %s was removed after release: %v", latestWS.Dir, err)
 	}
 }
 
@@ -517,4 +636,144 @@ func TestLastWarmFailedRewarmAfterRestart(t *testing.T) {
 	writeFailure(t, failed, "session timeout after 300s", time.Date(2026, 11, 7, 16, 51, 58, 0, time.UTC))
 	assertFailedRewarm(t, listOne(t, m))
 	assertFailedRewarm(t, listOne(t, newTestManager(t, root)))
+}
+
+func writeReadSession(t *testing.T, path, id, parent string, started time.Time, metaJSON string, readText string, goalTool string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := func(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
+	parentField := ""
+	if parent != "" {
+		parentField = fmt.Sprintf(`,"parentSession":%q`, parent)
+	}
+	var lines []string
+	lines = append(lines, fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":%q,"cwd":"/c"%s}`, id, ts(started), parentField))
+	if metaJSON != "" {
+		lines = append(lines, fmt.Sprintf(`{"type":"custom","customType":"meerkat-meta","data":%s,"id":"m1","timestamp":%q}`, metaJSON, ts(started.Add(time.Second))))
+	}
+	if readText != "" {
+		lines = append(lines, fmt.Sprintf(`{"type":"message","id":"r1","timestamp":%q,"message":{"role":"toolResult","toolName":"read","isError":false,"content":[{"type":"text","text":%q}]}}`, ts(started.Add(2*time.Second)), readText))
+	}
+	lines = append(lines, fmt.Sprintf(`{"type":"message","id":"a1","timestamp":%q,"message":{"role":"assistant","usage":{"input":10,"cacheRead":90,"cacheWrite":0}}}`, ts(started.Add(3*time.Second))))
+	if goalTool != "" {
+		lines = append(lines, fmt.Sprintf(`{"type":"message","id":"g1","timestamp":%q,"message":{"role":"toolResult","toolName":%q,"isError":false}}`, ts(started.Add(4*time.Second)), goalTool))
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListBasesFreshnessReloadRatioAndAutoRewarm(t *testing.T) {
+	rig := newWarmRig(t, context.Background(), "goal")
+	code := rig.cfg.Bases[0]
+	if err := rig.m.WarmMissing(); err != nil {
+		t.Fatal(err)
+	}
+	for range rig.cfg.Bases {
+		select {
+		case <-rig.ready:
+		case <-time.After(30 * time.Second):
+			t.Fatal("bases not ready")
+		}
+	}
+
+	src, err := rig.m.ForkSource(code.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	baseFP := recorded(src)
+	baseMetaBytes, _ := json.Marshal(sessions.Meta{Kind: sessions.KindBase, Base: code.ID, Model: code.Model, Fingerprint: baseFP})
+	baseID := "base-with-read"
+	writeReadSession(t, filepath.Join(rig.m.Dir(code.ID), "z-base.jsonl"), baseID, "", src.StartedAt.Add(time.Millisecond), string(baseMetaBytes), strings.Repeat("b", 1000), "meerkat_base_ready")
+
+	findCode := func() View {
+		t.Helper()
+		for _, v := range listAll(t, rig.m) {
+			if v.ID == code.ID {
+				return v
+			}
+		}
+		t.Fatalf("missing view for %s", code.ID)
+		return View{}
+	}
+
+	v := findCode()
+	if v.Freshness != FreshnessFresh || v.Stale || v.Reload == nil || v.Reload.BaseReadBytes != 1000 || v.Reload.ForkSamples != 0 {
+		t.Fatalf("fresh view = %+v, reload=%+v", v, v.Reload)
+	}
+
+	c2 := rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v2")
+	rig.m.co = checkout.New(rig.cfg.Runtime.CheckoutsDir)
+	v = findCode()
+	if v.Freshness != FreshnessIncremental || v.Stale || v.Delta == nil || v.Delta.HeadCommit != c2 || v.Delta.Synced {
+		t.Fatalf("unsynced incremental view = %+v, delta=%+v", v, v.Delta)
+	}
+
+	ws, rel, err := rig.m.ForkWorkspace(context.Background(), code, func() *sessions.File { s, _ := rig.m.ForkSource(code.ID); return s }())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel()
+	if ws.Delta.Kind != checkout.DeltaBehind || ws.Delta.CommitsBehind != 1 {
+		t.Fatalf("ws = %+v", ws)
+	}
+
+	proxyDir := filepath.Join(rig.cfg.Runtime.SessionsDir, "proxy", code.ID)
+	writeReadSession(t, filepath.Join(proxyDir, "f1.jsonl"), "f1", baseID, src.StartedAt.Add(2*time.Millisecond), `{"kind":"proxy","base":"`+code.ID+`","model":"`+code.Model+`"}`, strings.Repeat("x", 200), "meerkat_return_facts")
+	v = findCode()
+	if v.Freshness != FreshnessIncremental || v.Stale || v.Delta == nil || !v.Delta.Synced || v.Delta.CommitsBehind != 1 || v.Delta.ChangedFiles != 1 || v.Reload == nil || v.Reload.ForkSamples != 1 || v.Reload.AvgReloadRatio != 0.2 {
+		t.Fatalf("below-threshold incremental view = %+v, delta=%+v, reload=%+v", v, v.Delta, v.Reload)
+	}
+
+	writeReadSession(t, filepath.Join(proxyDir, "f2.jsonl"), "f2", baseID, src.StartedAt.Add(3*time.Millisecond), `{"kind":"proxy","base":"`+code.ID+`","model":"`+code.Model+`"}`, strings.Repeat("y", 600), "meerkat_return_facts")
+	v = findCode()
+	if v.Freshness != FreshnessRewarmRecommended || !v.Stale || v.Reload == nil || v.Reload.ForkSamples != 2 || v.Reload.AvgReloadRatio != 0.4 || v.Reload.MaxReloadRatio != 0.6 {
+		t.Fatalf("above-threshold view = %+v, reload=%+v", v, v.Reload)
+	}
+
+	if rig.m.MaybeAutoRewarm(context.Background(), code.ID) {
+		t.Fatal("manual policy must never auto-rewarm")
+	}
+
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	rig.m.now = func() time.Time { return now }
+	rig.cfg.Runtime.Incremental = &config.Incremental{
+		RewarmPolicy:              config.RewarmAuto,
+		ReloadRatioThreshold:      0.35,
+		ReloadWindowSize:          5,
+		MaxChangedFiles:           200,
+		AutoRewarmCooldownSeconds: 300,
+	}
+	if !rig.m.MaybeAutoRewarm(context.Background(), code.ID) {
+		t.Fatal("auto policy should trigger rewarm when rewarm_recommended")
+	}
+	rig.awaitReady(t, code.ID)
+	v = findCode()
+	if v.Freshness != FreshnessFresh || v.Stale {
+		t.Fatalf("after auto rewarm view = %+v", v)
+	}
+
+	c3 := rig.code.Commit(t, code.Branch, "README.md", code.Repo+" v3")
+	newSrc, _ := rig.m.ForkSource(code.ID)
+	ws3, rel3, err := rig.m.ForkWorkspace(context.Background(), code, newSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel3()
+	if ws3.Delta.HeadCommit != c3 {
+		t.Fatalf("ws3 = %+v", ws3)
+	}
+	newMeta, _ := json.Marshal(sessions.Meta{Kind: sessions.KindBase, Base: code.ID, Model: code.Model, Fingerprint: recorded(newSrc)})
+	writeReadSession(t, filepath.Join(rig.m.Dir(code.ID), "zz-base2.jsonl"), "base-2", "", newSrc.StartedAt.Add(time.Millisecond), string(newMeta), strings.Repeat("b", 1000), "meerkat_base_ready")
+	writeReadSession(t, filepath.Join(proxyDir, "f3.jsonl"), "f3", "base-2", newSrc.StartedAt.Add(2*time.Millisecond), `{"kind":"proxy","base":"`+code.ID+`","model":"`+code.Model+`"}`, strings.Repeat("z", 500), "meerkat_return_facts")
+	if rig.m.MaybeAutoRewarm(context.Background(), code.ID) {
+		t.Fatal("auto rewarm fired within cooldown window")
+	}
+	now = now.Add(301 * time.Second)
+	if !rig.m.MaybeAutoRewarm(context.Background(), code.ID) {
+		t.Fatal("auto rewarm did not fire after cooldown expired")
+	}
+	rig.awaitReady(t, code.ID)
 }

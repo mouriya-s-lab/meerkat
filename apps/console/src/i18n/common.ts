@@ -175,6 +175,21 @@ export function baseState(state: BaseStateName): string {
   }
 }
 
+export type FreshnessName = "fresh" | "incremental" | "rewarmRecommended" | "stale";
+
+export function freshnessLabel(state: FreshnessName): string {
+  switch (state) {
+    case "fresh":
+      return say("最新", "Fresh");
+    case "incremental":
+      return say("增量滞后", "Incremental");
+    case "rewarmRecommended":
+      return say("建议重热", "Rewarm recommended");
+    case "stale":
+      return say("过期", "Stale");
+  }
+}
+
 export const status = {
   stale: () => say("过期", "Stale"),
   online: () => say("在线", "Online"),

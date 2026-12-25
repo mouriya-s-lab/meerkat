@@ -119,18 +119,21 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer releaseSlot()
-	cwd, release, err := r.bases.ForkDir(ctx, base, source)
+	ws, release, err := r.bases.ForkWorkspace(ctx, base, source)
 	if err != nil {
 		return Result{}, err
 	}
 	defer release()
+	opening = bases.AppendDeltaNotice(opening, ws.Delta)
+	meta := sessions.Meta{Kind: sessions.KindProxy, Ref: req.Agenda, Base: baseID, Model: base.Model, Seat: req.Seat}
+	bases.ApplyDeltaMeta(&meta, ws.Delta)
 	rt := r.cfg.Runtime
 	res, err := r.reg.Run(ctx, sessions.Spec{
 		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.Tools,
-		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: cwd,
+		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: ws.Dir,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Proxy.Tools, Opening: opening, Continue: cont,
-		Meta:               sessions.Meta{Kind: sessions.KindProxy, Ref: req.Agenda, Base: baseID, Model: base.Model, Seat: req.Seat},
+		Meta:               meta,
 		MaxContinuePrompts: rt.MaxContinuePrompts,
 		MaxDuration:        rt.SessionTimeout(),
 	})
@@ -147,5 +150,6 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 	if err := json.Unmarshal(res.Args, &args); err != nil {
 		return Result{}, &SessionFailed{Reason: fmt.Sprintf("%s arguments: %v", strings.Join(r.cfg.Goals.Proxy.Tools, "/"), err)}
 	}
+	r.bases.MaybeAutoRewarm(ctx, baseID)
 	return Result{Session: res.SessionID, Facts: args.Facts}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,15 +81,65 @@ type Runtime struct {
 	Agy                   *Agy   `yaml:"agy"`
 	MaxContinuePrompts    int    `yaml:"maxContinuePrompts"`
 	SessionTimeoutSeconds int    `yaml:"sessionTimeoutSeconds"`
-	MaxConcurrentWarmups  int    `yaml:"maxConcurrentWarmups"`
-	MaxConcurrentProxies  int    `yaml:"maxConcurrentProxies"`
-	MaxConcurrentQueries  int    `yaml:"maxConcurrentQueries"`
+	MaxConcurrentWarmups  int          `yaml:"maxConcurrentWarmups"`
+	MaxConcurrentProxies  int          `yaml:"maxConcurrentProxies"`
+	MaxConcurrentQueries  int          `yaml:"maxConcurrentQueries"`
+	Incremental           *Incremental `yaml:"incremental,omitempty"`
+}
+
+type RewarmPolicy string
+
+const (
+	RewarmManual RewarmPolicy = "manual"
+	RewarmAuto   RewarmPolicy = "auto"
+)
+
+type Incremental struct {
+	RewarmPolicy              RewarmPolicy `yaml:"rewarmPolicy"`
+	ReloadRatioThreshold      float64      `yaml:"reloadRatioThreshold"`
+	ReloadWindowSize          int          `yaml:"reloadWindowSize"`
+	MaxChangedFiles           int          `yaml:"maxChangedFiles"`
+	AutoRewarmCooldownSeconds int          `yaml:"autoRewarmCooldownSeconds"`
 }
 
 const (
-	defaultMaxConcurrentProxies = 8
-	defaultMaxConcurrentQueries = 4
+	defaultMaxConcurrentProxies      = 8
+	defaultMaxConcurrentQueries      = 4
+	defaultRewarmPolicy              = RewarmManual
+	defaultReloadRatioThreshold      = 0.35
+	defaultReloadWindowSize          = 5
+	defaultMaxChangedFiles           = 200
+	defaultAutoRewarmCooldownSeconds = 300
 )
+
+func (r Runtime) IncrementalConfig() Incremental {
+	out := Incremental{
+		RewarmPolicy:              defaultRewarmPolicy,
+		ReloadRatioThreshold:      defaultReloadRatioThreshold,
+		ReloadWindowSize:          defaultReloadWindowSize,
+		MaxChangedFiles:           defaultMaxChangedFiles,
+		AutoRewarmCooldownSeconds: defaultAutoRewarmCooldownSeconds,
+	}
+	if r.Incremental == nil {
+		return out
+	}
+	if r.Incremental.RewarmPolicy != "" {
+		out.RewarmPolicy = r.Incremental.RewarmPolicy
+	}
+	if r.Incremental.ReloadRatioThreshold > 0 {
+		out.ReloadRatioThreshold = r.Incremental.ReloadRatioThreshold
+	}
+	if r.Incremental.ReloadWindowSize > 0 {
+		out.ReloadWindowSize = r.Incremental.ReloadWindowSize
+	}
+	if r.Incremental.MaxChangedFiles > 0 {
+		out.MaxChangedFiles = r.Incremental.MaxChangedFiles
+	}
+	if r.Incremental.AutoRewarmCooldownSeconds > 0 {
+		out.AutoRewarmCooldownSeconds = r.Incremental.AutoRewarmCooldownSeconds
+	}
+	return out
+}
 
 // SessionTimeout bounds every omp session (base, proxy, query) from start to its goal tool.
 func (r Runtime) SessionTimeout() time.Duration {
@@ -534,6 +585,27 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 			f.positive("agy.readyTimeoutSeconds", a.ReadyTimeoutSeconds)
 			f.positive("agy.exitGraceSeconds", a.ExitGraceSeconds)
 			a.DataDir = resolve(a.DataDir)
+		}
+		if inc := r.Incremental; inc != nil {
+			if f.has("incremental.rewarmPolicy") {
+				switch inc.RewarmPolicy {
+				case RewarmManual, RewarmAuto:
+				default:
+					f.errorf("incremental.rewarmPolicy", "must be manual or auto, got %q", inc.RewarmPolicy)
+				}
+			} else {
+				inc.RewarmPolicy = defaultRewarmPolicy
+			}
+			if f.has("incremental.reloadRatioThreshold") {
+				if !(inc.ReloadRatioThreshold > 0) || math.IsInf(inc.ReloadRatioThreshold, 0) {
+					f.errorf("incremental.reloadRatioThreshold", "must be a positive number, got %v", inc.ReloadRatioThreshold)
+				}
+			} else {
+				inc.ReloadRatioThreshold = defaultReloadRatioThreshold
+			}
+			f.optionalPositive("incremental.reloadWindowSize", &inc.ReloadWindowSize, defaultReloadWindowSize)
+			f.optionalPositive("incremental.maxChangedFiles", &inc.MaxChangedFiles, defaultMaxChangedFiles)
+			f.optionalPositive("incremental.autoRewarmCooldownSeconds", &inc.AutoRewarmCooldownSeconds, defaultAutoRewarmCooldownSeconds)
 		}
 	}
 

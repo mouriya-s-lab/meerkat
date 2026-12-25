@@ -33,7 +33,11 @@ type oracleEntry struct {
 		ToolName     string `json:"toolName"`
 		IsError      bool   `json:"isError"`
 		ErrorMessage string `json:"errorMessage"`
-		Usage        struct {
+		Content      []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		Usage struct {
 			Input      int64 `json:"input"`
 			CacheRead  int64 `json:"cacheRead"`
 			CacheWrite int64 `json:"cacheWrite"`
@@ -50,7 +54,7 @@ func oracleParseFile(path string) (*File, error) {
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(make([]byte, 64<<10), maxLineBytes)
 	f := &File{Path: path, ToolOK: map[string]time.Time{}}
-	var input, cacheRead, cacheWrite int64
+	var input, cacheRead, cacheWrite, readBytes, lastCtx int64
 	for sc.Scan() {
 		var e oracleEntry
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
@@ -88,19 +92,33 @@ func oracleParseFile(path string) (*File, error) {
 		case "toolResult":
 			if !e.Message.IsError {
 				f.ToolOK[e.Message.ToolName] = ts
+				if e.Message.ToolName == "read" {
+					for _, part := range e.Message.Content {
+						if part.Type == "text" {
+							readBytes += int64(len(part.Text))
+						}
+					}
+				}
 			}
 		case "assistant":
 			if e.Message.ErrorMessage != "" {
 				f.LastError = e.Message.ErrorMessage
 			}
+			var turnCtx int64
 			if n := e.Message.Usage.Input; n > 0 {
 				input += n
+				turnCtx += n
 			}
 			if n := e.Message.Usage.CacheRead; n > 0 {
 				cacheRead += n
+				turnCtx += n
 			}
 			if n := e.Message.Usage.CacheWrite; n > 0 {
 				cacheWrite += n
+				turnCtx += n
+			}
+			if turnCtx > 0 {
+				lastCtx = turnCtx
 			}
 		}
 	}
@@ -113,6 +131,8 @@ func oracleParseFile(path string) (*File, error) {
 	if total := input + cacheRead + cacheWrite; total > 0 {
 		f.Usage = &Usage{InputTokens: input, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite, CacheHitRatio: float64(cacheRead) / float64(total)}
 	}
+	f.ReadBytes = readBytes
+	f.LastContextTokens = lastCtx
 	switch b, err := os.ReadFile(FailurePath(path)); {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:

@@ -1,11 +1,14 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -354,4 +357,169 @@ func TestReadWaitingForASlotEndsWithItsContext(t *testing.T) {
 	}
 	g.read(g.ctx, g.seat("next"))
 	g.waitFor(t, "a later read to start on the freed slot", func(s snapshot) bool { return s.seats["next"] && s.live == 1 })
+}
+
+func sessionCwd(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var h struct {
+			Type string `json:"type"`
+			Cwd  string `json:"cwd"`
+		}
+		if json.Unmarshal(sc.Bytes(), &h) == nil && h.Type == "session" {
+			return h.Cwd
+		}
+	}
+	t.Fatalf("no session header with cwd in %s", path)
+	return ""
+}
+
+func TestOMPIncrementalForkPreservesBaseCwdAndReadsLatestCommit(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", "goal")
+	cfg := configtest.Example(t, exe)
+	route := cfg.Routes[0]
+	base, ok := cfg.Base(config.BaseID(route.Guardian, route.Repo, route.Tiers.Simple))
+	if !ok {
+		t.Fatalf("no base for %s", route.Repo)
+	}
+	o := origintest.New(t, origintest.Redirect(t), base.Repo)
+	o.Commit(t, base.Branch, "AGENTS.md", "project rules")
+	o.Commit(t, base.Branch, "README.md", "v1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	defer bm.Wait()
+
+	if err := bm.Rewarm(base.ID); err != nil {
+		t.Fatal(err)
+	}
+	bm.Wait()
+	src, err := bm.ForkSource(base.ID)
+	if err != nil || src == nil {
+		t.Fatalf("ForkSource = %v, %v", src, err)
+	}
+	baseCwd := sessionCwd(t, src.Path)
+
+	o.Commit(t, base.Branch, "README.md", "v2")
+	r := New(cfg, reg, bm)
+	res, err := r.Read(ctx, Request{Seat: "s", Model: base.Model, Repo: route.Repo, Question: "q", Agenda: "o/a#1"})
+	if err != nil {
+		t.Fatalf("Read after branch advance = %v", err)
+	}
+	proxyDir := filepath.Join(cfg.Runtime.SessionsDir, "proxy", base.ID)
+	forks := forksOf(t, proxyDir)
+	if len(forks) != 1 || forks[0].ID != res.Session || forks[0].ParentSession != src.ID {
+		t.Fatalf("omp fork = %+v, want parent %s", forks, src.ID)
+	}
+	forkCwd := sessionCwd(t, forks[0].Path)
+	if forkCwd != baseCwd {
+		t.Fatalf("omp fork cwd = %q, want stable base cwd %q", forkCwd, baseCwd)
+	}
+	gotReadme, err := os.ReadFile(filepath.Join(forkCwd, "README.md"))
+	if err != nil || string(gotReadme) != "v2" {
+		t.Fatalf("omp fork worktree README.md = %q, %v; want v2", gotReadme, err)
+	}
+	if _, err := os.Stat(filepath.Join(forkCwd, "AGENTS.md")); err != nil {
+		t.Fatalf("AGENTS.md missing at stable cwd %s: %v", forkCwd, err)
+	}
+}
+
+func TestProxyReadInjectsDeltaPromptAndMeta(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OMP_PLAN", "goal")
+	cfg := configtest.Example(t, exe)
+	route := cfg.Routes[0]
+	base, ok := cfg.Base(config.BaseID(route.Guardian, route.Repo, route.Tiers.Simple))
+	if !ok {
+		t.Fatalf("no base for %s", route.Repo)
+	}
+	o := origintest.New(t, origintest.Redirect(t), base.Repo)
+	o.Commit(t, base.Branch, "old.txt", "drop")
+	o.Commit(t, base.Branch, "move.txt", "unique rename body for git rename detection")
+	cBase := o.Commit(t, base.Branch, "README.md", "v1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reg := sessions.NewRegistry(cfg.LaunchLink, sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)})
+	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	defer bm.Wait()
+
+	if err := bm.Rewarm(base.ID); err != nil {
+		t.Fatal(err)
+	}
+	bm.Wait()
+	r := New(cfg, reg, bm)
+	req := Request{Seat: "s", Model: base.Model, Repo: route.Repo, Question: "q", Agenda: "o/a#1"}
+
+	cleanRes, err := r.Read(ctx, req)
+	if err != nil {
+		t.Fatalf("clean read = %v", err)
+	}
+	if strings.Contains(cleanRes.Facts, "仓库增量提示") {
+		t.Fatalf("clean opening unexpectedly carried delta notice:\n%s", cleanRes.Facts)
+	}
+
+	const secretDiffLine = "UNIQUE_DIFF_PAYLOAD_MUST_NOT_APPEAR_IN_OPENING"
+	o.Commit(t, base.Branch, "README.md", secretDiffLine)
+	o.Commit(t, base.Branch, "added.go", "package p\n")
+	o.Rename(t, base.Branch, "move.txt", "moved.txt")
+	cHead := o.Delete(t, base.Branch, "old.txt")
+
+	behindRes, err := r.Read(ctx, req)
+	if err != nil {
+		t.Fatalf("behind read = %v", err)
+	}
+	for _, want := range []string{
+		cBase[:7], cHead[:7], "滞后 4 个提交",
+		"- M README.md", "- A added.go", "- R move.txt -> moved.txt", "- D old.txt",
+		"read", "已删除",
+	} {
+		if !strings.Contains(behindRes.Facts, want) {
+			t.Fatalf("behind opening missing %q:\n%s", want, behindRes.Facts)
+		}
+	}
+	if strings.Contains(behindRes.Facts, secretDiffLine) {
+		t.Fatalf("behind opening leaked file diff content:\n%s", behindRes.Facts)
+	}
+	proxyDir := filepath.Join(cfg.Runtime.SessionsDir, "proxy", base.ID)
+	var behindFile *sessions.File
+	for _, f := range forksOf(t, proxyDir) {
+		if f.ID == behindRes.Session {
+			behindFile = f
+		}
+	}
+	if behindFile == nil || behindFile.Meta == nil || behindFile.Meta.HeadCommit != cHead || behindFile.Meta.CommitsBehind != 4 || behindFile.Meta.ChangedFileCount != 4 {
+		t.Fatalf("behind meta = %+v, want head %s behind 4 changed 4", behindFile, cHead)
+	}
+
+	cOrphan := o.ForcePushOrphan(t, base.Branch, "FRESH.md", "rewritten")
+	divRes, err := r.Read(ctx, req)
+	if err != nil {
+		t.Fatalf("diverged read = %v", err)
+	}
+	if !strings.Contains(divRes.Facts, "分叉") || !strings.Contains(divRes.Facts, cOrphan[:7]) || strings.Contains(divRes.Facts, "变更文件清单") {
+		t.Fatalf("diverged opening = %s", divRes.Facts)
+	}
+
+	o.RemoveBare(t)
+	sfRes, err := r.Read(ctx, req)
+	if err != nil {
+		t.Fatalf("sync_failed read = %v", err)
+	}
+	if !strings.Contains(sfRes.Facts, "同步远端分支失败") || !strings.Contains(sfRes.Facts, cBase[:7]) {
+		t.Fatalf("sync_failed opening = %s", sfRes.Facts)
+	}
 }

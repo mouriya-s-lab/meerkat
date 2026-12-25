@@ -11,7 +11,10 @@ use crate::{
     auth::view::StoreView,
     console::{Console, Ready},
     gh::rate::{Api, Bucket},
-    programs::{Base, BaseState, Program, Session, SessionState, Usage, UsageView},
+    programs::{
+        Base, BaseDelta, BaseReload, BaseState, Freshness, Program, Session, SessionState, Usage,
+        UsageView,
+    },
     time,
 };
 
@@ -41,6 +44,72 @@ pub struct WarmFailure {
     error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeFreshness {
+    Fresh,
+    Incremental,
+    RewarmRecommended,
+    Stale,
+}
+
+impl From<Freshness> for RuntimeFreshness {
+    fn from(freshness: Freshness) -> Self {
+        match freshness {
+            Freshness::Fresh => RuntimeFreshness::Fresh,
+            Freshness::Incremental => RuntimeFreshness::Incremental,
+            Freshness::RewarmRecommended => RuntimeFreshness::RewarmRecommended,
+            Freshness::Stale => RuntimeFreshness::Stale,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeDelta {
+    base_commit: String,
+    head_commit: String,
+    commits_behind: u32,
+    changed_files: u32,
+    synced: bool,
+    diverged: bool,
+}
+
+impl From<&BaseDelta> for RuntimeDelta {
+    fn from(delta: &BaseDelta) -> Self {
+        RuntimeDelta {
+            base_commit: delta.base_commit.clone(),
+            head_commit: delta.head_commit.clone(),
+            commits_behind: delta.commits_behind,
+            changed_files: delta.changed_files,
+            synced: delta.synced,
+            diverged: delta.diverged,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeReload {
+    base_read_bytes: f64,
+    base_context_tokens: f64,
+    fork_samples: u32,
+    avg_reload_ratio: f64,
+    max_reload_ratio: f64,
+}
+
+impl From<BaseReload> for RuntimeReload {
+    fn from(reload: BaseReload) -> Self {
+        RuntimeReload {
+            base_read_bytes: reload.base_read_bytes as f64,
+            base_context_tokens: reload.base_context_tokens as f64,
+            fork_samples: reload.fork_samples,
+            avg_reload_ratio: reload.avg_reload_ratio,
+            max_reload_ratio: reload.max_reload_ratio,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeBase {
@@ -50,6 +119,9 @@ pub struct RuntimeBase {
     model: String,
     session: Option<String>,
     state: RuntimeBaseState,
+    freshness: Option<RuntimeFreshness>,
+    delta: Option<RuntimeDelta>,
+    reload: Option<RuntimeReload>,
     stale: bool,
     stale_reason: String,
     fork_degraded: bool,
@@ -90,6 +162,7 @@ pub struct RuntimeView {
     hours: u32,
     bases: Vec<RuntimeBase>,
     ready: usize,
+    incremental: usize,
     stale: usize,
     oldest_warm: Option<f64>,
     forks: usize,
@@ -151,7 +224,10 @@ fn bases_view(bases: &[Base], sessions: &[Session], since: f64) -> Vec<RuntimeBa
                     BaseState::Ready => RuntimeBaseState::Ready,
                     BaseState::Failed => RuntimeBaseState::Failed,
                 },
-                stale: b.stale,
+                freshness: b.effective_freshness().map(RuntimeFreshness::from),
+                delta: b.delta.as_ref().map(RuntimeDelta::from),
+                reload: b.reload.map(RuntimeReload::from),
+                stale: b.needs_rewarm(),
                 stale_reason: b.stale_reason.clone(),
                 fork_degraded: b.fork_degraded,
                 error: b.error.clone(),
@@ -249,6 +325,10 @@ fn build(ready: &Ready, now: f64) -> RuntimeView {
         ready: bases
             .iter()
             .filter(|b| b.state == RuntimeBaseState::Ready)
+            .count(),
+        incremental: bases
+            .iter()
+            .filter(|b| b.freshness == Some(RuntimeFreshness::Incremental))
             .count(),
         stale: bases.iter().filter(|b| b.stale).count(),
         oldest_warm: bases.iter().filter_map(|b| b.warmed_ms).reduce(f64::min),
@@ -361,5 +441,75 @@ mod tests {
         assert_eq!(usage.cache_hit_ratio, 0.7);
         assert!(rows[0].fork_degraded);
         assert_eq!(bases_view(&[], &sessions, 0.0), []);
+    }
+
+    #[test]
+    fn bases_view_maps_freshness_delta_reload_and_legacy_defaults() {
+        let incremental: Base = serde_json::from_value(json!({
+            "id": "inc",
+            "guardian": "g",
+            "repo": "r",
+            "model": "m",
+            "session": "p1",
+            "state": "ready",
+            "freshness": "incremental",
+            "delta": {
+                "baseCommit": "1111111",
+                "headCommit": "2222222",
+                "commitsBehind": 3,
+                "changedFiles": 4,
+                "synced": true,
+                "diverged": false
+            },
+            "reload": {
+                "baseReadBytes": 16384,
+                "baseContextTokens": 4200,
+                "forkSamples": 2,
+                "avgReloadRatio": 0.12,
+                "maxReloadRatio": 0.18
+            },
+            "stale": false,
+            "staleReason": "branch main moved 1111111 -> 2222222",
+            "warmedAt": "2026-11-07T10:20:00Z"
+        }))
+        .unwrap();
+        let recommended: Base = serde_json::from_value(json!({
+            "id": "rec",
+            "guardian": "g",
+            "repo": "r",
+            "model": "m",
+            "session": "p2",
+            "state": "ready",
+            "freshness": "rewarm_recommended",
+            "stale": true,
+            "staleReason": "reload ratio 42% >= 35%",
+            "warmedAt": "2026-11-07T10:15:00Z"
+        }))
+        .unwrap();
+        let legacy: Base = serde_json::from_value(json!({
+            "id": "old",
+            "guardian": "g",
+            "repo": "r",
+            "model": "m",
+            "session": "p3",
+            "state": "ready",
+            "stale": true,
+            "staleReason": "branch main moved",
+            "warmedAt": "2026-11-07T10:10:00Z"
+        }))
+        .unwrap();
+        let rows = bases_view(&[incremental, recommended, legacy], &[], 0.0);
+        assert_eq!(rows[0].freshness, Some(RuntimeFreshness::Incremental));
+        assert!(!rows[0].stale);
+        assert_eq!(rows[0].delta.as_ref().unwrap().commits_behind, 3);
+        assert_eq!(rows[0].delta.as_ref().unwrap().changed_files, 4);
+        assert_eq!(rows[0].reload.unwrap().base_read_bytes, 16384.0);
+        assert_eq!(rows[0].reload.unwrap().avg_reload_ratio, 0.12);
+        assert_eq!(rows[1].freshness, Some(RuntimeFreshness::RewarmRecommended));
+        assert!(rows[1].stale);
+        assert_eq!(rows[2].freshness, Some(RuntimeFreshness::Stale));
+        assert!(rows[2].stale);
+        assert!(rows[2].delta.is_none());
+        assert!(rows[2].reload.is_none());
     }
 }

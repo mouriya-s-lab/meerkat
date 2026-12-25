@@ -192,12 +192,12 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 	if claimed, err := r.claim(a.Comment); err != nil || !claimed {
 		return Exists, err
 	}
-	cwd, releaseCwd, err := r.bases.ForkDir(ctx, base, source)
+	ws, releaseCwd, err := r.bases.ForkWorkspace(ctx, base, source)
 	if err != nil {
 		r.release(a.Comment)
 		return 0, err
 	}
-	spec, err := r.spec(ctx, a, base, source, cwd)
+	spec, err := r.spec(ctx, a, base, source, ws)
 	if err != nil {
 		releaseCwd()
 		r.release(a.Comment)
@@ -218,6 +218,7 @@ func (r *Runner) Submit(ctx context.Context, req Request) (Outcome, error) {
 			return
 		}
 		slog.Info("query session done", "ask", a.Comment, "issue", a.Ref, "session", res.SessionID)
+		r.bases.MaybeAutoRewarm(r.ctx, base.ID)
 	}()
 	return Started, nil
 }
@@ -312,7 +313,7 @@ func (r *Runner) release(comment int64) {
 	r.wg.Done()
 }
 
-func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sessions.File, cwd string) (sessions.Spec, error) {
+func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sessions.File, ws bases.ForkWorkspace) (sessions.Spec, error) {
 	issue, err := r.gh.Issue(ctx, a.Repo, a.Number)
 	if err != nil {
 		return sessions.Spec{}, fmt.Errorf("read %s: %w", a.Ref, err)
@@ -323,21 +324,24 @@ func (r *Runner) spec(ctx context.Context, a ask, base config.Base, source *sess
 	if err != nil {
 		return sessions.Spec{}, err
 	}
+	opening = bases.AppendDeltaNotice(opening, ws.Delta)
 	var fp *sessions.Fingerprint
 	if source.Meta != nil {
 		fp = source.Meta.Fingerprint
 	}
+	meta := sessions.Meta{
+		Kind: sessions.KindQuery, Ref: a.Ref, Ask: a.Comment, Base: base.ID, Model: base.Model,
+		Tier: a.Tier, Fingerprint: fp,
+	}
+	bases.ApplyDeltaMeta(&meta, ws.Delta)
 	g, _ := r.cfg.Guardian(base.Guardian)
 	rt := r.cfg.Runtime
 	return sessions.Spec{
 		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.Tools,
-		SessionDir: filepath.Join(r.Dir(), base.ID), Cwd: cwd,
+		SessionDir: filepath.Join(r.Dir(), base.ID), Cwd: ws.Dir,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Query.Tools, Opening: opening, Continue: cont,
-		Meta: sessions.Meta{
-			Kind: sessions.KindQuery, Ref: a.Ref, Ask: a.Comment, Base: base.ID, Model: base.Model,
-			Tier: a.Tier, Fingerprint: fp,
-		},
+		Meta:               meta,
 		GitHub:             r.githubEnv,
 		MaxContinuePrompts: rt.MaxContinuePrompts,
 		MaxDuration:        rt.SessionTimeout(),

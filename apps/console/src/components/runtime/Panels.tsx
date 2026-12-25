@@ -17,6 +17,7 @@ function Figure(props: { label: string; value: string | number }) {
 export function Summary(props: { data: RuntimeView }) {
   return <If when={sourceState("bases").loaded}><View class="flex-row flex-wrap gap-5 px-4 py-3">
     <Figure label={baseState("ready")} value={`${props.data.ready}/${props.data.bases.length}`} />
+    <If when={props.data.incremental > 0}><Figure label={rt.incremental()} value={props.data.incremental} /></If>
     <Figure label={status.stale()} value={props.data.stale} />
     <Figure label={rt.oldest()} value={props.data.oldestWarm === null ? "—" : span(agoOf(props.data.oldestWarm, now()))} />
     <Figure label={rt.forks(props.data.hours)} value={props.data.forks} />

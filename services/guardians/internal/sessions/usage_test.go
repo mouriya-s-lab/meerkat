@@ -191,3 +191,41 @@ func TestSummaryOmitsUsageWithoutTokens(t *testing.T) {
 		t.Fatalf("row carries usage: %s", b)
 	}
 }
+
+func TestParseFileCountsReadBytesAndLastContextTokens(t *testing.T) {
+	base, err := ParseFile("testdata/base.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.ReadBytes <= 0 || base.LastContextTokens != 5236 {
+		t.Fatalf("testdata/base.jsonl ReadBytes=%d LastContextTokens=%d, want >0 and 5236", base.ReadBytes, base.LastContextTokens)
+	}
+	proxy, err := ParseFile("testdata/proxy.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxy.ReadBytes <= 0 || proxy.LastContextTokens != 8925 {
+		t.Fatalf("testdata/proxy.jsonl ReadBytes=%d LastContextTokens=%d, want >0 and 8925", proxy.ReadBytes, proxy.LastContextTokens)
+	}
+
+	dir := writeSessionDir(t,
+		sessionHeader("2026-11-07T10:00:00.000Z"),
+		`{"type":"message","id":"old","timestamp":"2026-11-07T09:59:59.000Z","message":{"role":"toolResult","toolName":"read","isError":false,"content":[{"type":"text","text":"inherited-from-base"}]}}`,
+		`{"type":"message","id":"r1","timestamp":"2026-11-07T10:00:01.000Z","message":{"role":"toolResult","toolName":"read","isError":false,"content":[{"type":"text","text":"12345"},{"type":"image","text":"ignored"}]}}`,
+		`{"type":"message","id":"r2","timestamp":"2026-11-07T10:00:02.000Z","message":{"role":"toolResult","toolName":"read","isError":true,"content":[{"type":"text","text":"error-output-not-counted"}]}}`,
+		`{"type":"message","id":"g1","timestamp":"2026-11-07T10:00:03.000Z","message":{"role":"toolResult","toolName":"grep","isError":false,"content":[{"type":"text","text":"grep-not-counted"}]}}`,
+		`{"type":"message","id":"r3","timestamp":"2026-11-07T10:00:04.000Z","message":{"role":"toolResult","toolName":"read","isError":false,"content":[{"type":"text","text":"67890abc"}]}}`,
+		roleLine("assistant", "2026-11-07T10:00:05.000Z", `{"input":100,"cacheRead":900,"cacheWrite":200}`),
+		roleLine("assistant", "2026-11-07T10:00:06.000Z", `{"input":50,"cacheRead":1400,"cacheWrite":50}`),
+	)
+	got, err := ParseFile(filepath.Join(dir, "s.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ReadBytes != int64(len("12345")+len("67890abc")) {
+		t.Fatalf("ReadBytes = %d, want %d", got.ReadBytes, len("12345")+len("67890abc"))
+	}
+	if got.LastContextTokens != 1500 {
+		t.Fatalf("LastContextTokens = %d, want 1500", got.LastContextTokens)
+	}
+}
