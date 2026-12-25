@@ -7,6 +7,7 @@ use ts_rs::TS;
 use super::{
     FailureView,
     histogram::{Histogram, histogram},
+    runtime::RuntimeFreshness,
     shell::{self, ApiId, ProgramId},
 };
 use crate::{
@@ -16,7 +17,7 @@ use crate::{
     console::{Console, Ready, SourceId},
     dag::{Fallback, Graph, Node, NodeKind, NodeState},
     gh::{IssueRef, project::Status},
-    programs::{Base, BaseState, Program, QueueState, Session, SessionState},
+    programs::{Base, BaseState, Freshness, Program, QueueState, Session, SessionState},
     time,
 };
 
@@ -100,6 +101,7 @@ pub enum NeedSubject {
     BaseStale {
         name: String,
         reason: String,
+        freshness: RuntimeFreshness,
     },
     ForkDegraded {
         name: String,
@@ -225,6 +227,7 @@ pub struct OverviewBases {
 pub struct OverviewBase {
     repo: String,
     model: String,
+    freshness: Option<RuntimeFreshness>,
     stale: bool,
     warmed: Option<f64>,
 }
@@ -442,6 +445,10 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
             NeedSubject::BaseStale {
                 name: base_name(&b),
                 reason: b.stale_reason.clone(),
+                freshness: b
+                    .effective_freshness()
+                    .unwrap_or(Freshness::Stale)
+                    .into(),
             },
             base_action(&b),
         ),
@@ -653,14 +660,15 @@ fn build(ready: &Ready, now: f64) -> OverviewView {
             .map(|b| OverviewBase {
                 repo: short(&b.repo).into(),
                 model: short(&b.model).into(),
-                stale: b.stale,
+                freshness: b.effective_freshness().map(RuntimeFreshness::from),
+                stale: b.needs_rewarm(),
                 warmed: b.warmed_at.as_deref().and_then(time::parse_ms),
             })
             .collect();
         OverviewBases {
             ready: bases.iter().filter(|b| b.state == BaseState::Ready).count(),
             total: bases.len(),
-            stale: bases.iter().filter(|b| b.stale).count(),
+            stale: bases.iter().filter(|b| b.needs_rewarm()).count(),
             oldest: rows.iter().filter_map(|b| b.warmed).min_by(f64::total_cmp),
             rows,
         }

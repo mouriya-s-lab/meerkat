@@ -32,7 +32,48 @@ impl Health {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Freshness {
+    Fresh,
+    Incremental,
+    RewarmRecommended,
+    Stale,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseDelta {
+    #[serde(default)]
+    pub base_commit: String,
+    #[serde(default)]
+    pub head_commit: String,
+    #[serde(default)]
+    pub commits_behind: u32,
+    #[serde(default)]
+    pub changed_files: u32,
+    #[serde(default)]
+    pub synced: bool,
+    #[serde(default)]
+    pub diverged: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseReload {
+    #[serde(default)]
+    pub base_read_bytes: u64,
+    #[serde(default)]
+    pub base_context_tokens: u64,
+    #[serde(default)]
+    pub fork_samples: u32,
+    #[serde(default)]
+    pub avg_reload_ratio: f64,
+    #[serde(default)]
+    pub max_reload_ratio: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Base {
     pub id: String,
@@ -43,6 +84,12 @@ pub struct Base {
     pub session: Option<String>,
     pub warmed_at: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub freshness: Option<Freshness>,
+    #[serde(default)]
+    pub delta: Option<BaseDelta>,
+    #[serde(default)]
+    pub reload: Option<BaseReload>,
     pub stale: bool,
     #[serde(default)]
     pub stale_reason: String,
@@ -72,6 +119,24 @@ impl Base {
         self.last_warm
             .as_ref()
             .filter(|last| last.outcome == WarmOutcome::Failed)
+    }
+
+    pub fn effective_freshness(&self) -> Option<Freshness> {
+        self.freshness.or_else(|| {
+            (self.state == BaseState::Ready).then_some(if self.stale {
+                Freshness::Stale
+            } else {
+                Freshness::Fresh
+            })
+        })
+    }
+
+    pub fn needs_rewarm(&self) -> bool {
+        match self.freshness {
+            Some(Freshness::Stale | Freshness::RewarmRecommended) => true,
+            Some(Freshness::Fresh | Freshness::Incremental) => false,
+            None => self.stale,
+        }
     }
 }
 

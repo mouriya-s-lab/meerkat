@@ -53,7 +53,10 @@ export function needTitle(s: NeedSubject): string {
     }
     case "escalation": return say(`询问已提为议题 ${s.agenda}，等你确认`, `Ask escalated to ${s.agenda}, waiting for your confirmation`);
     case "baseFailed": return say(`基座 ${s.name} 预热失败`, `Base ${s.name} failed to warm`);
-    case "baseStale": return say(`基座 ${s.name} 过期`, `Base ${s.name} is stale`);
+    case "baseStale":
+      return s.freshness === "rewarmRecommended"
+        ? say(`基座 ${s.name} 建议重热`, `Base ${s.name}: rewarm recommended`)
+        : say(`基座 ${s.name} 过期`, `Base ${s.name} is stale`);
     case "forkDegraded": return say(`基座 ${s.name} 分叉降级`, `Base ${s.name}: fork degraded`);
     case "signedOut": return say(`${s.name} 未登录`, `${s.name} is signed out`);
     case "authBroken": return say(`${names(s.programs.map(program))}的凭据库无法读取`, `${names(s.programs.map(program))} credential store unreadable`);
