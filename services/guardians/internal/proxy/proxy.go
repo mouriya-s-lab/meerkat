@@ -124,13 +124,16 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer release()
+	opening = bases.AppendDeltaNotice(opening, ws.Delta)
+	meta := sessions.Meta{Kind: sessions.KindProxy, Ref: req.Agenda, Base: baseID, Model: base.Model, Seat: req.Seat}
+	bases.ApplyDeltaMeta(&meta, ws.Delta)
 	rt := r.cfg.Runtime
 	res, err := r.reg.Run(ctx, sessions.Spec{
 		Model: base.Model, SystemPrompt: g.Prompt, Tools: g.Tools,
 		SessionDir: filepath.Join(rt.SessionsDir, "proxy", baseID), Cwd: ws.Dir,
 		ForkFrom:  source.Path,
 		GoalTools: r.cfg.Goals.Proxy.Tools, Opening: opening, Continue: cont,
-		Meta:               sessions.Meta{Kind: sessions.KindProxy, Ref: req.Agenda, Base: baseID, Model: base.Model, Seat: req.Seat},
+		Meta:               meta,
 		MaxContinuePrompts: rt.MaxContinuePrompts,
 		MaxDuration:        rt.SessionTimeout(),
 	})

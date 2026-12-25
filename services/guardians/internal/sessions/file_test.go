@@ -335,3 +335,20 @@ func TestListOldFormatRecord(t *testing.T) {
 		t.Fatalf("FindFile old-format = %v %v", ok, err)
 	}
 }
+
+func TestParseFileReadsDeltaMeta(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fork.jsonl")
+	body := `{"type":"session","version":3,"id":"f1","timestamp":"2026-11-07T14:00:00.000Z","cwd":"/c"}` + "\n" +
+		`{"type":"custom","customType":"meerkat-meta","data":{"kind":"proxy","ref":"o/a#1","base":"b","model":"m","headCommit":"abcdef1234567890","commitsBehind":3,"changedFileCount":7},"id":"x","timestamp":"2026-11-07T14:00:01.000Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Meta == nil || f.Meta.HeadCommit != "abcdef1234567890" || f.Meta.CommitsBehind != 3 || f.Meta.ChangedFileCount != 7 {
+		t.Fatalf("delta meta = %+v", f.Meta)
+	}
+}
