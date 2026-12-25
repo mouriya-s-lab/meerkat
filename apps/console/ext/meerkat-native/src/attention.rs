@@ -75,7 +75,7 @@ pub fn concerns(inputs: Inputs<'_>, settings: &Attention) -> Vec<Concern> {
     concerns.extend(
         bases
             .iter()
-            .filter(|base| base.stale && base.state == BaseState::Ready)
+            .filter(|base| base.needs_rewarm() && base.state == BaseState::Ready)
             .cloned()
             .map(Concern::BaseStale),
     );
@@ -341,7 +341,7 @@ mod tests {
     use crate::{
         auth::AuthRuntime,
         config::RepoName,
-        programs::{AgendaKind, LastWarm, WarmOutcome},
+        programs::{AgendaKind, Freshness, LastWarm, WarmOutcome},
         views::shell::ProgramId,
     };
 
@@ -474,6 +474,9 @@ mod tests {
             session: None,
             warmed_at: Some("2026-11-07T10:00:00Z".to_owned()),
             error: None,
+            freshness: None,
+            delta: None,
+            reload: None,
             stale,
             stale_reason: if stale { "branch moved".to_owned() } else { String::new() },
             last_warm: last_warm.map(|(at, outcome)| LastWarm {
@@ -511,6 +514,27 @@ mod tests {
         assert!(base_concerns(&[base(BaseState::Warming, true, None)]).is_empty());
         assert!(matches!(
             base_concerns(&[base(BaseState::Ready, true, None)]).as_slice(),
+            [Concern::BaseStale(_)]
+        ));
+    }
+
+    #[test]
+    fn freshness_gates_base_stale_concerns() {
+        let with_freshness = |freshness, stale| Base {
+            freshness: Some(freshness),
+            stale,
+            stale_reason: "reload ratio 42% >= 35%".to_owned(),
+            ..base(BaseState::Ready, stale, None)
+        };
+        assert!(base_concerns(&[with_freshness(Freshness::Fresh, false)]).is_empty());
+        assert!(base_concerns(&[with_freshness(Freshness::Incremental, false)]).is_empty());
+        assert!(base_concerns(&[with_freshness(Freshness::Incremental, true)]).is_empty());
+        assert!(matches!(
+            base_concerns(&[with_freshness(Freshness::RewarmRecommended, true)]).as_slice(),
+            [Concern::BaseStale(_)]
+        ));
+        assert!(matches!(
+            base_concerns(&[with_freshness(Freshness::Stale, true)]).as_slice(),
             [Concern::BaseStale(_)]
         ));
     }
