@@ -150,5 +150,6 @@ func (r *Runner) Read(ctx context.Context, req Request) (Result, error) {
 	if err := json.Unmarshal(res.Args, &args); err != nil {
 		return Result{}, &SessionFailed{Reason: fmt.Sprintf("%s arguments: %v", strings.Join(r.cfg.Goals.Proxy.Tools, "/"), err)}
 	}
+	r.bases.MaybeAutoRewarm(ctx, baseID)
 	return Result{Session: res.SessionID, Facts: args.Facts}, nil
 }

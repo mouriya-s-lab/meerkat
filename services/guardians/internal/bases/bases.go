@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,10 +38,12 @@ type Manager struct {
 	sem chan struct{}
 	wg  sync.WaitGroup
 
-	mu      sync.Mutex
-	warming map[string]bool
-	failure map[string]warmFailure
-	onReady func(config.Base)
+	mu           sync.Mutex
+	warming      map[string]bool
+	failure      map[string]warmFailure
+	autoRewarmAt map[string]time.Time
+	now          func() time.Time
+	onReady      func(config.Base)
 }
 
 type warmFailure struct {
@@ -51,9 +54,11 @@ type warmFailure struct {
 func New(ctx context.Context, cfg *config.Config, reg *sessions.Registry, co *checkout.Manager) *Manager {
 	return &Manager{
 		ctx: ctx, cfg: cfg, reg: reg, co: co,
-		sem:     make(chan struct{}, cfg.Runtime.MaxConcurrentWarmups),
-		warming: map[string]bool{},
-		failure: map[string]warmFailure{},
+		sem:          make(chan struct{}, cfg.Runtime.MaxConcurrentWarmups),
+		warming:      map[string]bool{},
+		failure:      map[string]warmFailure{},
+		autoRewarmAt: map[string]time.Time{},
+		now:          time.Now,
 	}
 }
 
@@ -207,7 +212,7 @@ func (m *Manager) ForkWorkspace(ctx context.Context, b config.Base, source *sess
 	if baseCommit == "" || baseCommit == headCommit {
 		delta = checkout.Delta{Kind: checkout.DeltaClean, BaseCommit: baseCommit, HeadCommit: headCommit}
 	} else {
-		delta, err = m.co.Delta(ctx, b.Repo, baseCommit, headCommit, checkout.DefaultMaxDeltaFiles)
+		delta, err = m.co.Delta(ctx, b.Repo, baseCommit, headCommit, m.cfg.Runtime.IncrementalConfig().MaxChangedFiles)
 		if err != nil {
 			release()
 			return ForkWorkspace{}, nil, err
@@ -402,20 +407,48 @@ func (m *Manager) ForkSource(id string) (*sessions.File, error) {
 	return ready, nil
 }
 
-// View is one row of GET /v1/bases.
+type Freshness string
+
+const (
+	FreshnessFresh             Freshness = "fresh"
+	FreshnessIncremental       Freshness = "incremental"
+	FreshnessRewarmRecommended Freshness = "rewarm_recommended"
+	FreshnessStale             Freshness = "stale"
+)
+
+type DeltaView struct {
+	BaseCommit    string `json:"baseCommit,omitempty"`
+	HeadCommit    string `json:"headCommit,omitempty"`
+	CommitsBehind int    `json:"commitsBehind"`
+	ChangedFiles  int    `json:"changedFiles"`
+	Synced        bool   `json:"synced"`
+	Diverged      bool   `json:"diverged"`
+}
+
+type ReloadView struct {
+	BaseReadBytes     int64   `json:"baseReadBytes"`
+	BaseContextTokens int64   `json:"baseContextTokens,omitempty"`
+	ForkSamples       int     `json:"forkSamples"`
+	AvgReloadRatio    float64 `json:"avgReloadRatio"`
+	MaxReloadRatio    float64 `json:"maxReloadRatio"`
+}
+
 type View struct {
-	ID           string     `json:"id"`
-	Guardian     string     `json:"guardian"`
-	Repo         string     `json:"repo"`
-	Model        string     `json:"model"`
-	State        string     `json:"state"`
-	Session      *string    `json:"session"`
-	WarmedAt     *time.Time `json:"warmedAt"`
-	Error        *string    `json:"error"`
-	Stale        bool       `json:"stale"`
-	StaleReason  string     `json:"staleReason"`
-	LastWarm     *LastWarm  `json:"lastWarm"`
-	ForkDegraded bool       `json:"forkDegraded"`
+	ID           string      `json:"id"`
+	Guardian     string      `json:"guardian"`
+	Repo         string      `json:"repo"`
+	Model        string      `json:"model"`
+	State        string      `json:"state"`
+	Session      *string     `json:"session"`
+	WarmedAt     *time.Time  `json:"warmedAt"`
+	Error        *string     `json:"error"`
+	Freshness    Freshness   `json:"freshness,omitempty"`
+	Delta        *DeltaView  `json:"delta,omitempty"`
+	Reload       *ReloadView `json:"reload,omitempty"`
+	Stale        bool        `json:"stale"`
+	StaleReason  string      `json:"staleReason"`
+	LastWarm     *LastWarm   `json:"lastWarm"`
+	ForkDegraded bool        `json:"forkDegraded"`
 }
 
 // WarmOutcome is how a warm attempt ended.
@@ -490,8 +523,21 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 			if err != nil {
 				return nil, err
 			}
+			inc := m.cfg.Runtime.IncrementalConfig()
 			head, headErr := m.co.RemoteHead(ctx, b.Repo, b.Branch)
-			v.Stale, v.StaleReason = Compare(recorded(ready), current, b.Branch, head, headErr)
+			rec := recorded(ready)
+			deltaView, err := m.localDeltaView(ctx, b.Repo, rec, head, headErr, inc.MaxChangedFiles)
+			if err != nil {
+				return nil, err
+			}
+			reloadView, err := m.reloadStats(b, ready, inc.ReloadWindowSize)
+			if err != nil {
+				return nil, err
+			}
+			v.Delta = deltaView
+			v.Reload = reloadView
+			v.Freshness, v.StaleReason = EvaluateFreshness(rec, current, b.Branch, head, headErr, deltaView, reloadView, inc)
+			v.Stale = v.Freshness == FreshnessStale || v.Freshness == FreshnessRewarmRecommended
 		}
 		switch {
 		case warming:
@@ -527,15 +573,153 @@ func recorded(f *sessions.File) *sessions.Fingerprint {
 	return f.Meta.Fingerprint
 }
 
-// Compare decides whether a ready base is stale: forks under the current configuration would
-// not share its prompt cache (model, system prompt or tools differ from those recorded at warm
-// time), would run under other omp settings (a record without the settings hash counts as
-// different), or the branch it read has moved. current carries no commit; remoteHead is the
-// branch head on the remote, or remoteErr when it could not be read (which alone never makes it
-// stale).
-func Compare(rec *sessions.Fingerprint, current sessions.Fingerprint, branch, remoteHead string, remoteErr error) (bool, string) {
+func (m *Manager) localDeltaView(ctx context.Context, repo string, rec *sessions.Fingerprint, head string, headErr error, maxFiles int) (*DeltaView, error) {
+	if headErr != nil || rec == nil || rec.Commit == "" || head == "" {
+		return nil, nil
+	}
+	d, synced, err := m.co.LocalDelta(ctx, repo, rec.Commit, head, maxFiles)
+	if err != nil {
+		return nil, err
+	}
+	view := &DeltaView{
+		BaseCommit: rec.Commit,
+		HeadCommit: head,
+		Synced:     synced,
+		Diverged:   d.Kind == checkout.DeltaDiverged,
+	}
+	if synced && d.Kind == checkout.DeltaBehind {
+		view.CommitsBehind = d.CommitsBehind
+		if d.TotalFiles > 0 {
+			view.ChangedFiles = d.TotalFiles
+		} else {
+			view.ChangedFiles = len(d.Files)
+		}
+	}
+	return view, nil
+}
+
+func (m *Manager) reloadStats(b config.Base, ready *sessions.File, window int) (*ReloadView, error) {
+	if window <= 0 {
+		window = 5
+	}
+	view := &ReloadView{
+		BaseReadBytes:     ready.ReadBytes,
+		BaseContextTokens: ready.LastContextTokens,
+	}
+	var forks []*sessions.File
+	for _, kind := range []sessions.Kind{sessions.KindProxy, sessions.KindQuery} {
+		cands, err := sessions.Newest(filepath.Join(m.cfg.Runtime.SessionsDir, string(kind), b.ID))
+		if err != nil {
+			return nil, err
+		}
+		matched := 0
+		for _, c := range cands {
+			if matched >= window {
+				break
+			}
+			f, ok, err := c.Parse()
+			if err != nil {
+				return nil, err
+			}
+			if !ok || f.ParentSession != ready.ID {
+				continue
+			}
+			forks = append(forks, f)
+			matched++
+		}
+	}
+	if len(forks) == 0 {
+		return view, nil
+	}
+	sort.Slice(forks, func(i, j int) bool { return forks[i].StartedAt.After(forks[j].StartedAt) })
+	if len(forks) > window {
+		forks = forks[:window]
+	}
+	view.ForkSamples = len(forks)
+	if view.BaseReadBytes <= 0 {
+		return view, nil
+	}
+	var sum, maxRatio float64
+	denom := float64(view.BaseReadBytes)
+	for _, f := range forks {
+		ratio := float64(f.ReadBytes) / denom
+		sum += ratio
+		if ratio > maxRatio {
+			maxRatio = ratio
+		}
+	}
+	view.AvgReloadRatio = sum / float64(len(forks))
+	view.MaxReloadRatio = maxRatio
+	return view, nil
+}
+
+func (m *Manager) MaybeAutoRewarm(ctx context.Context, id string) bool {
+	inc := m.cfg.Runtime.IncrementalConfig()
+	if inc.RewarmPolicy != config.RewarmAuto {
+		return false
+	}
+	b, ok := m.cfg.Base(id)
+	if !ok {
+		return false
+	}
+	ready, err := m.ForkSource(id)
+	if err != nil || ready == nil {
+		return false
+	}
+	g, ok := m.cfg.Guardian(b.Guardian)
+	if !ok {
+		return false
+	}
+	current, err := m.currentFingerprint(b, g, m.agyVersion(ctx))
+	if err != nil {
+		return false
+	}
+	head, headErr := m.co.RemoteHead(ctx, b.Repo, b.Branch)
+	rec := recorded(ready)
+	deltaView, err := m.localDeltaView(ctx, b.Repo, rec, head, headErr, inc.MaxChangedFiles)
+	if err != nil {
+		return false
+	}
+	reloadView, err := m.reloadStats(b, ready, inc.ReloadWindowSize)
+	if err != nil {
+		return false
+	}
+	freshness, reason := EvaluateFreshness(rec, current, b.Branch, head, headErr, deltaView, reloadView, inc)
+	if freshness != FreshnessRewarmRecommended {
+		return false
+	}
+	cooldown := time.Duration(inc.AutoRewarmCooldownSeconds) * time.Second
+	now := m.now()
+	m.mu.Lock()
+	if m.warming[id] {
+		m.mu.Unlock()
+		return false
+	}
+	if last, exists := m.autoRewarmAt[id]; exists && now.Sub(last) < cooldown {
+		m.mu.Unlock()
+		return false
+	}
+	m.autoRewarmAt[id] = now
+	m.mu.Unlock()
+	if err := m.warm(b); err != nil {
+		slog.Warn("auto rewarm skipped", "base", id, "reason", reason, "err", err)
+		return false
+	}
+	slog.Info("auto rewarm started", "base", id, "reason", reason)
+	return true
+}
+
+func EvaluateFreshness(
+	rec *sessions.Fingerprint,
+	current sessions.Fingerprint,
+	branch, remoteHead string,
+	remoteErr error,
+	delta *DeltaView,
+	reload *ReloadView,
+	inc config.Incremental,
+) (Freshness, string) {
 	if rec == nil {
-		return true, "no fingerprint recorded"
+		return FreshnessStale, "no fingerprint recorded"
 	}
 	var reasons []string
 	if rec.Model != current.Model {
@@ -554,15 +738,35 @@ func Compare(rec *sessions.Fingerprint, current sessions.Fingerprint, branch, re
 		}
 		reasons = append(reasons, runtime+" settings changed")
 	}
-	stale := len(reasons) > 0
-	switch {
-	case remoteErr != nil:
-		reasons = append(reasons, "remote check failed: "+remoteErr.Error())
-	case remoteHead != rec.Commit:
-		stale = true
-		reasons = append(reasons, fmt.Sprintf("branch %s moved %s -> %s", branch, short(rec.Commit), short(remoteHead)))
+	if len(reasons) > 0 {
+		switch {
+		case remoteErr != nil:
+			reasons = append(reasons, "remote check failed: "+remoteErr.Error())
+		case remoteHead != rec.Commit:
+			reasons = append(reasons, fmt.Sprintf("branch %s moved %s -> %s", branch, short(rec.Commit), short(remoteHead)))
+		}
+		return FreshnessStale, strings.Join(reasons, "; ")
 	}
-	return stale, strings.Join(reasons, "; ")
+	if remoteErr != nil {
+		return FreshnessFresh, "remote check failed: " + remoteErr.Error()
+	}
+	if remoteHead == rec.Commit {
+		return FreshnessFresh, ""
+	}
+	var recReasons []string
+	if delta != nil && delta.Diverged {
+		recReasons = append(recReasons, fmt.Sprintf("branch %s diverged %s -> %s", branch, short(rec.Commit), short(remoteHead)))
+	}
+	if delta != nil && delta.Synced && inc.MaxChangedFiles > 0 && delta.ChangedFiles > inc.MaxChangedFiles {
+		recReasons = append(recReasons, fmt.Sprintf("changed files %d exceed limit %d", delta.ChangedFiles, inc.MaxChangedFiles))
+	}
+	if reload != nil && reload.BaseReadBytes > 0 && reload.ForkSamples > 0 && inc.ReloadRatioThreshold > 0 && reload.AvgReloadRatio >= inc.ReloadRatioThreshold {
+		recReasons = append(recReasons, fmt.Sprintf("read reload ratio %.0f%% reached threshold %.0f%%", reload.AvgReloadRatio*100, inc.ReloadRatioThreshold*100))
+	}
+	if len(recReasons) > 0 {
+		return FreshnessRewarmRecommended, strings.Join(recReasons, "; ")
+	}
+	return FreshnessIncremental, fmt.Sprintf("branch %s moved %s -> %s", branch, short(rec.Commit), short(remoteHead))
 }
 
 func short(commit string) string {

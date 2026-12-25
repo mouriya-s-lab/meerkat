@@ -631,3 +631,56 @@ func TestLoadOMPExtensions(t *testing.T) {
 		t.Fatalf("extensions = %q, want %q", cfg.Runtime.OMP.Extensions, want)
 	}
 }
+
+func TestLoadIncrementalDefaultsAndOverrides(t *testing.T) {
+	omitted, err := Load(exampleRoot(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inc := omitted.Runtime.IncrementalConfig()
+	if inc.RewarmPolicy != RewarmManual || inc.ReloadRatioThreshold != 0.35 || inc.ReloadWindowSize != 5 || inc.MaxChangedFiles != 200 || inc.AutoRewarmCooldownSeconds != 300 {
+		t.Fatalf("omitted incremental = %+v", inc)
+	}
+
+	root := exampleRoot(t, map[string][2]string{
+		"guardians/runtime.yaml": {
+			"maxConcurrentWarmups: 2",
+			"maxConcurrentWarmups: 2\nincremental:\n  rewarmPolicy: auto\n  reloadRatioThreshold: 0.5\n  reloadWindowSize: 8\n  maxChangedFiles: 120\n  autoRewarmCooldownSeconds: 60",
+		},
+	})
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inc = cfg.Runtime.IncrementalConfig()
+	if inc.RewarmPolicy != RewarmAuto || inc.ReloadRatioThreshold != 0.5 || inc.ReloadWindowSize != 8 || inc.MaxChangedFiles != 120 || inc.AutoRewarmCooldownSeconds != 60 {
+		t.Fatalf("configured incremental = %+v", inc)
+	}
+}
+
+func TestLoadIncrementalValidationErrors(t *testing.T) {
+	cases := []struct {
+		name  string
+		block string
+		want  string
+	}{
+		{"invalid rewarm policy", "\nincremental:\n  rewarmPolicy: always", "guardians/runtime.yaml: incremental.rewarmPolicy: must be manual or auto"},
+		{"zero reload ratio threshold", "\nincremental:\n  reloadRatioThreshold: 0", "guardians/runtime.yaml: incremental.reloadRatioThreshold: must be a positive number"},
+		{"negative reload ratio threshold", "\nincremental:\n  reloadRatioThreshold: -0.2", "guardians/runtime.yaml: incremental.reloadRatioThreshold: must be a positive number"},
+		{"zero reload window size", "\nincremental:\n  reloadWindowSize: 0", "guardians/runtime.yaml: incremental.reloadWindowSize: must be a positive integer"},
+		{"zero max changed files", "\nincremental:\n  maxChangedFiles: 0", "guardians/runtime.yaml: incremental.maxChangedFiles: must be a positive integer"},
+		{"zero auto rewarm cooldown", "\nincremental:\n  autoRewarmCooldownSeconds: 0", "guardians/runtime.yaml: incremental.autoRewarmCooldownSeconds: must be a positive integer"},
+		{"unknown incremental key", "\nincremental:\n  bogus: 1", "guardians/runtime.yaml: incremental.bogus: unknown field"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := exampleRoot(t, map[string][2]string{
+				"guardians/runtime.yaml": {"maxConcurrentWarmups: 2", "maxConcurrentWarmups: 2" + c.block},
+			})
+			_, err := Load(root)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want error containing %q, got %v", c.want, err)
+			}
+		})
+	}
+}

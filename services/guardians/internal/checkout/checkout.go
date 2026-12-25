@@ -112,8 +112,12 @@ func (m *Manager) Sync(ctx context.Context, repo, branch string) (dir, commit st
 }
 
 func (m *Manager) setLatestSynced(repo, branch, commit string) {
+	key := repo + "@" + branch
+	done := make(chan struct{})
+	close(done)
 	m.mu.Lock()
-	m.synced[repo+"@"+branch] = commit
+	m.synced[key] = commit
+	m.heads[key] = &remoteHead{done: done, at: time.Now(), commit: commit}
 	m.mu.Unlock()
 }
 
