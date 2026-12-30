@@ -1,8 +1,3 @@
-// Package daemon keeps an in-memory copy of the agenda repository's agenda issues, rebuilt from
-// GitHub at startup, on every forwarded issue event (that one issue) and every rebuild interval
-// (everything). It admits new agenda issues (Agenda number; Status=Todo when unset), publishes the queue and
-// starts, interrupts and resumes panels. GitHub is the only source of issue state; the copy is
-// always replaceable by a rebuild. The live panels are processes of this daemon, not a copy.
 package daemon
 
 import (
@@ -18,33 +13,24 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/review"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 )
 
-// GitHub is the part of the GitHub client the daemon uses.
 type GitHub interface {
 	ProjectItems(ctx context.Context, projectID string) ([]github.Item, error)
 	IssueItem(ctx context.Context, repo string, number int, projectID string) (github.Item, bool, error)
-	// EachComment streams one issue's comments page by page, oldest first,
-	// without retaining the bodies. The daemon's read path uses it; fakes and
-	// wrappers implement it by ranging over their in-memory comments.
 	EachComment(ctx context.Context, repo string, number int, fn func(body string, createdAt time.Time) error) error
 	BlockedBy(ctx context.Context, repo string, number int) ([]github.IssueRef, error)
 	SetText(ctx context.Context, projectID, itemID, fieldID, text string) error
 	SetOption(ctx context.Context, projectID, itemID, fieldID, optionID string) error
 }
 
-// Panels runs one panel until it ends or ctx is cancelled (internal/panel).
-type Panels interface {
-	Run(ctx context.Context, j panel.Job)
+type Reviews interface {
+	Run(ctx context.Context, j review.Job)
 }
 
-// record is one agenda-repository issue in the Project as last read from GitHub. updatedAt is the
-// issue's updatedAt at the time of its last read: an unchanged value on a later ProjectItems
-// means the comments and the issue state are still the ones this record carries (it changes on
-// new and edited comments, close and reopen, not on Project field writes).
 type record struct {
 	itemID      string
 	updatedAt   time.Time
@@ -53,12 +39,10 @@ type record struct {
 	issue       queue.Issue
 }
 
-// livePanel is a panel goroutine started by this daemon. done is closed when it has ended,
-// including its interrupted post.
-type livePanel struct {
+type liveReview struct {
 	number int
 	ref    queue.Ref
-	human  bool
+	user   bool
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 }
@@ -67,28 +51,25 @@ type Daemon struct {
 	cfg      *config.Config
 	gh       GitHub
 	project  github.Project
-	panels   Panels
+	reviews  Reviews
 	started  time.Time
 	events   chan int
 	commands chan command
 	stopped  chan struct{}
-	finished chan *livePanel
+	finished chan *liveReview
 	queue    atomic.Pointer[queue.Queue]
 
-	// owned by the worker goroutine (Run) after New's initial rebuild
 	records map[int]record
-	live    map[int]*livePanel
+	live    map[int]*liveReview
 	dirty   map[int]bool
 	retries map[queue.Ref]bool
 }
 
-// New records the process start time, performs the startup full rebuild (with admission) and
-// returns the daemon ready to Run.
-func New(ctx context.Context, cfg *config.Config, gh GitHub, project github.Project, panels Panels) (*Daemon, error) {
+func New(ctx context.Context, cfg *config.Config, gh GitHub, project github.Project, reviews Reviews) (*Daemon, error) {
 	d := &Daemon{
-		cfg: cfg, gh: gh, project: project, panels: panels, started: time.Now(),
-		events: make(chan int, 64), commands: make(chan command), stopped: make(chan struct{}), finished: make(chan *livePanel),
-		records: map[int]record{}, live: map[int]*livePanel{}, dirty: map[int]bool{}, retries: map[queue.Ref]bool{},
+		cfg: cfg, gh: gh, project: project, reviews: reviews, started: time.Now(),
+		events: make(chan int, 64), commands: make(chan command), stopped: make(chan struct{}), finished: make(chan *liveReview),
+		records: map[int]record{}, live: map[int]*liveReview{}, dirty: map[int]bool{}, retries: map[queue.Ref]bool{},
 	}
 	if err := d.rebuild(ctx); err != nil {
 		return nil, fmt.Errorf("startup rebuild: %w", err)
@@ -97,7 +78,6 @@ func New(ctx context.Context, cfg *config.Config, gh GitHub, project github.Proj
 	return d, nil
 }
 
-// Queue returns the latest computed queue.
 func (d *Daemon) Queue() queue.Queue {
 	if q := d.queue.Load(); q != nil {
 		return *q
@@ -105,7 +85,6 @@ func (d *Daemon) Queue() queue.Queue {
 	return queue.Queue{}
 }
 
-// Notify hands an issue number of the agenda repository to the worker.
 func (d *Daemon) Notify(ctx context.Context, number int) error {
 	select {
 	case d.events <- number:
@@ -115,10 +94,6 @@ func (d *Daemon) Notify(ctx context.Context, number int) error {
 	}
 }
 
-// Run serves events, panel completions and periodic full rebuilds until ctx ends; then it stops the
-// live panels (see shutdown). The startup rebuild done by New counts as a full rebuild. Full rebuilds
-// resume failed and orphaned panels whose latest meerkat:panel predates the process start; refreshes
-// resume none of them.
 func (d *Daemon) Run(ctx context.Context) {
 	tick := time.NewTicker(d.cfg.Runtime.Daemon.RebuildInterval())
 	defer tick.Stop()
@@ -138,13 +113,13 @@ func (d *Daemon) Run(ctx context.Context) {
 			if err := d.refresh(ctx, n); err != nil {
 				slog.Error("issue refresh failed", "issue", n, "err", err)
 			}
-		case lp := <-d.finished:
-			if d.live[lp.number] == lp {
-				delete(d.live, lp.number)
+		case lr := <-d.finished:
+			if d.live[lr.number] == lr {
+				delete(d.live, lr.number)
 			}
-			slog.Info("panel ended", "issue", lp.ref)
-			if err := d.refreshDecided(ctx, lp.number); err != nil {
-				slog.Error("issue refresh failed", "issue", lp.number, "err", err)
+			slog.Info("review ended", "issue", lr.ref)
+			if err := d.refreshDecided(ctx, lr.number); err != nil {
+				slog.Error("issue refresh failed", "issue", lr.number, "err", err)
 			}
 		}
 		if p.skip {
@@ -178,34 +153,27 @@ func (d *Daemon) retryDirty(ctx context.Context) {
 	}
 }
 
-// shutdown stops the live panels: each is cancelled with a sessions.Shutdown cause stamped with the
-// time of the stop, which the panel's sessions record as their end. It waits for the panels to end
-// for at most daemon.shutdownTimeoutSeconds; a panel still running then is left behind and the
-// daemon exits without it.
 func (d *Daemon) shutdown() {
 	at := time.Now().UTC()
-	for _, lp := range d.live {
-		lp.cancel(sessions.Shutdown(at))
+	for _, lr := range d.live {
+		lr.cancel(sessions.Shutdown(at))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), d.cfg.Runtime.Daemon.ShutdownTimeout())
 	defer cancel()
-	for _, lp := range d.live {
+	for _, lr := range d.live {
 		select {
-		case <-lp.done:
+		case <-lr.done:
 			continue
 		case <-ctx.Done():
 		}
 		select {
-		case <-lp.done:
+		case <-lr.done:
 		default:
-			slog.Error("panel still running at shutdown timeout; exiting without it", "issue", lp.ref)
+			slog.Error("review still running at shutdown timeout; exiting without it", "issue", lr.ref)
 		}
 	}
 }
 
-// refreshDecided re-reads an issue whose panel ended and, when it carries a decision, every agenda
-// issue that decision superseded: the panel changed them on GitHub, and scheduling from the old
-// copy would convene an issue that was just superseded.
 func (d *Daemon) refreshDecided(ctx context.Context, number int) error {
 	if err := d.refresh(ctx, number); err != nil {
 		return err
@@ -230,12 +198,6 @@ func (d *Daemon) refreshDecided(ctx context.Context, number int) error {
 	return nil
 }
 
-// schedule applies the panel rule after a published queue: stop the live panel of every issue
-// that left deliberation (closed, done or superseded, and without a meerkat:decision the panel is
-// publishing); while a human issue is undecided,
-// interrupt every other live panel of a non-human issue; wait until each stopped panel has ended;
-// then start panels for the queue's candidates (queue.Candidates with resumeBefore) up to
-// maxConcurrentPanels.
 func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 	q := d.Queue()
 	for ref := range d.retries {
@@ -243,32 +205,32 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 			delete(d.retries, ref)
 		}
 	}
-	humanPending := queue.HumanPending(q)
-	var stopped []*livePanel
-	for n, lp := range d.live {
+	userPending := queue.UserPending(q)
+	var stopped []*liveReview
+	for n, lr := range d.live {
 		r, known := d.records[n]
 		switch {
 		case !known:
-			slog.Info("stopping panel: the issue left the Project", "issue", lp.ref)
-			lp.cancel(panel.ErrLeftDeliberation)
+			slog.Info("stopping review: the issue left the Project", "issue", lr.ref)
+			lr.cancel(review.ErrLeftDeliberation)
 		case r.issue.LeftDeliberation():
-			slog.Info("stopping panel: the issue left deliberation", "issue", lp.ref, "closed", r.issue.Closed, "status", r.issue.StatusName)
-			lp.cancel(panel.ErrLeftDeliberation)
-		case r.issue.Kind != queue.KindAgenda && r.issue.Kind != queue.KindHuman:
-			slog.Info("stopping panel: the issue's Kind is no longer human or agenda", "issue", lp.ref)
-			lp.cancel(panel.ErrLeftDeliberation)
-		case humanPending && !lp.human:
-			slog.Info("interrupting panel for a human issue", "issue", lp.ref)
-			lp.cancel(panel.ErrInterrupted)
+			slog.Info("stopping review: the issue left deliberation", "issue", lr.ref, "closed", r.issue.Closed, "status", r.issue.StatusName)
+			lr.cancel(review.ErrLeftDeliberation)
+		case r.issue.Kind != queue.KindProposal && r.issue.Kind != queue.KindUser:
+			slog.Info("stopping review: the issue's Kind is no longer user or proposal", "issue", lr.ref)
+			lr.cancel(review.ErrLeftDeliberation)
+		case userPending && !lr.user:
+			slog.Info("interrupting review for a user issue", "issue", lr.ref)
+			lr.cancel(review.ErrInterrupted)
 		default:
 			continue
 		}
-		stopped = append(stopped, lp)
+		stopped = append(stopped, lr)
 		delete(d.live, n)
 	}
-	for i, lp := range stopped {
+	for i, lr := range stopped {
 		select {
-		case <-lp.done:
+		case <-lr.done:
 		case <-ctx.Done():
 			for _, running := range stopped[i:] {
 				d.live[running.number] = running
@@ -277,21 +239,21 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 		}
 	}
 	skip := map[queue.Ref]bool{}
-	for _, lp := range d.live {
-		skip[lp.ref] = true
+	for _, lr := range d.live {
+		skip[lr.ref] = true
 	}
 	for n := range d.dirty {
 		if r, ok := d.records[n]; ok {
 			skip[r.issue.Ref] = true
 		}
 	}
-	var humans []panel.HumanIssue
+	var users []review.UserIssue
 	for _, e := range q {
-		if e.Human() {
-			humans = append(humans, panel.HumanIssue{Ref: e.Ref, Decided: e.State == queue.StateDecided})
+		if e.User() {
+			users = append(users, review.UserIssue{Ref: e.Ref, Decided: e.State == queue.StateDecided})
 		}
 	}
-	slots := d.cfg.Council.MaxConcurrentPanels - len(d.live)
+	slots := d.cfg.Council.MaxConcurrentReviews - len(d.live)
 	for _, c := range queue.Candidates(q, skip, resumeBefore, d.retries) {
 		if slots <= 0 {
 			return
@@ -301,38 +263,32 @@ func (d *Daemon) schedule(ctx context.Context, resumeBefore time.Time) {
 		if !ok || !known {
 			continue
 		}
-		d.start(ctx, r, c.Start, humans)
+		d.start(ctx, r, c.Start, users)
 		slots--
 	}
 }
 
-func (d *Daemon) start(ctx context.Context, r record, start queue.Start, humans []panel.HumanIssue) {
-	// A panel outlives ctx's cancel: shutdown cancels it with its own cause, so the stop is recorded.
-	pctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
-	lp := &livePanel{number: r.issue.Number, ref: r.issue.Ref, human: r.issue.Kind == queue.KindHuman, cancel: cancel, done: make(chan struct{})}
-	d.live[lp.number] = lp
+func (d *Daemon) start(ctx context.Context, r record, start queue.Start, users []review.UserIssue) {
+	rctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	lr := &liveReview{number: r.issue.Number, ref: r.issue.Ref, user: r.issue.Kind == queue.KindUser, cancel: cancel, done: make(chan struct{})}
+	d.live[lr.number] = lr
 	delete(d.retries, r.issue.Ref)
-	job := panel.Job{
+	job := review.Job{
 		Ref: r.issue.Ref, ItemID: r.itemID, Agenda: r.issue.Agenda, Start: start,
-		HumanIssues: slices.Clone(humans),
+		UserIssues: slices.Clone(users),
 	}
-	slog.Info("panel starting", "issue", lp.ref, "start", start)
+	slog.Info("review starting", "issue", lr.ref, "start", start)
 	go func() {
 		defer cancel(nil)
-		d.panels.Run(pctx, job)
-		close(lp.done)
+		d.reviews.Run(rctx, job)
+		close(lr.done)
 		select {
-		case d.finished <- lp:
+		case d.finished <- lr:
 		case <-ctx.Done():
 		}
 	}()
 }
 
-// rebuild re-reads the Project and, from the issue's updatedAt, keeps every record whose issue's
-// comments and state have not changed on GitHub since the last read: the REST reads
-// (EachComment, BlockedBy) run only for issues whose updatedAt moved or that the copy has not
-// seen yet. The Project fields (Kind, Status, Agenda) and Closed always come from the fresh
-// ProjectItems: a field or close-state write does not move the issue's updatedAt.
 func (d *Daemon) rebuild(ctx context.Context) error {
 	items, err := d.gh.ProjectItems(ctx, d.project.ID)
 	if err != nil {
@@ -366,8 +322,6 @@ func (d *Daemon) rebuild(ctx context.Context) error {
 	return nil
 }
 
-// reuse reports whether the issue has not changed since its last read and the existing record is
-// fit to keep as is (kind, status, agenda and close state patched from the fresh item).
 func (d *Daemon) reuse(it github.Item) (record, bool) {
 	prev, ok := d.records[it.Number]
 	if !ok || d.dirty[it.Number] || it.UpdatedAt.IsZero() || !it.UpdatedAt.Equal(prev.updatedAt) ||
@@ -377,11 +331,9 @@ func (d *Daemon) reuse(it github.Item) (record, bool) {
 	return d.patchedRecord(prev, it), true
 }
 
-// patchedRecord copies prev and stamps what ProjectItems already knows onto the copy. The issue's
-// field values are the Project's; a field write does not move the issue's updatedAt.
 func (d *Daemon) patchedRecord(prev record, it github.Item) record {
 	p := d.cfg.Project.Fields
-	r := prev // a value copy: the record handed out keeps the previous snapshot
+	r := prev
 	r.itemID = it.ID
 	r.updatedAt = it.UpdatedAt
 	r.issue.Kind = kindOf(p.Kind.Options, it.Fields[p.Kind.Name])
@@ -392,7 +344,6 @@ func (d *Daemon) patchedRecord(prev record, it github.Item) record {
 	return r
 }
 
-// refresh re-reads one issue; an issue no longer in the Project leaves the copy.
 func (d *Daemon) refresh(ctx context.Context, number int) error {
 	if err := d.reread(ctx, number); err != nil {
 		d.dirty[number] = true
@@ -421,7 +372,6 @@ func (d *Daemon) reread(ctx context.Context, number int) error {
 	return nil
 }
 
-// read completes a Project item with the issue's comment markers and Blocked by relations.
 func (d *Daemon) read(ctx context.Context, it github.Item) (record, error) {
 	p := d.cfg.Project.Fields
 	ref := queue.FormatRef(it.Repo, it.Number)
@@ -437,10 +387,6 @@ func (d *Daemon) read(ctx context.Context, it github.Item) (record, error) {
 	if is.Kind == queue.KindNone {
 		slog.Info("issue has no Kind; not on the agenda", "issue", ref, "field", p.Kind.Name, "value", it.Fields[p.Kind.Name])
 	}
-	// The parsed markers, and the time of the comment of the latest meerkat:panel.
-	// EachComment decodes one page at a time and releases it before fetching the
-	// next; only the parsed markers and the PanelAt stamp are retained.
-	// No comment cache or index is kept.
 	err := d.gh.EachComment(ctx, it.Repo, it.Number, func(body string, createdAt time.Time) error {
 		m, err := markers.Parse(body)
 		switch {
@@ -449,8 +395,8 @@ func (d *Daemon) read(ctx context.Context, it github.Item) (record, error) {
 			slog.Error("ignoring malformed marker", "issue", ref, "err", err)
 		default:
 			is.Markers = append(is.Markers, m)
-			if m.Kind() == markers.KindPanel {
-				is.PanelAt = createdAt
+			if m.Kind() == markers.KindReview {
+				is.ReviewAt = createdAt
 			}
 		}
 		return nil
@@ -480,10 +426,10 @@ func kindOf(o config.KindOptions, name string) queue.Kind {
 	switch name {
 	case "":
 		return queue.KindNone
-	case o.Human:
-		return queue.KindHuman
-	case o.Agenda:
-		return queue.KindAgenda
+	case o.User:
+		return queue.KindUser
+	case o.Proposal:
+		return queue.KindProposal
 	case o.Implementation:
 		return queue.KindImplementation
 	}
@@ -506,7 +452,6 @@ func statusOf(o config.StatusOptions, name string) queue.Status {
 	return queue.StatusNone
 }
 
-// admitAndPublish admits agenda issues without an Agenda number, then publishes the queue.
 func (d *Daemon) admitAndPublish(ctx context.Context) {
 	if err := d.admit(ctx); err != nil {
 		slog.Error("admission failed", "err", err)
@@ -522,9 +467,6 @@ func (d *Daemon) admitAndPublish(ctx context.Context) {
 	d.queue.Store(&q)
 }
 
-// admit gives each human or agenda issue without an Agenda number the next number of the
-// configured prefix (at least agenda.first), in issue-number order. It sets Status=Todo only on
-// an issue without a Status; a Status already set (by a human or another writer) is kept.
 func (d *Daemon) admit(ctx context.Context) error {
 	a := d.cfg.Council.Agenda
 	next := a.First
@@ -533,7 +475,7 @@ func (d *Daemon) admit(ctx context.Context) error {
 		if k := queue.AgendaNumber(a.Prefix, r.issue.Agenda); k >= next {
 			next = k + 1
 		}
-		if (r.issue.Kind == queue.KindHuman || r.issue.Kind == queue.KindAgenda) && r.issue.Agenda == "" {
+		if (r.issue.Kind == queue.KindUser || r.issue.Kind == queue.KindProposal) && r.issue.Agenda == "" {
 			pending = append(pending, n)
 		}
 	}
@@ -543,8 +485,6 @@ func (d *Daemon) admit(ctx context.Context) error {
 		r := d.records[n]
 		agenda := fmt.Sprintf("%s%d", a.Prefix, next)
 		if r.issue.Status == queue.StatusNone && r.issue.StatusName == "" {
-			// Status first: an admission cut short before the Agenda write is retried whole, since
-			// only issues without an Agenda number are admitted.
 			if err := d.gh.SetOption(ctx, d.project.ID, r.itemID, d.project.Status.ID, d.project.Status.Options[todoName]); err != nil {
 				return fmt.Errorf("admit %s: set %s: %w", r.issue.Ref, todoName, err)
 			}

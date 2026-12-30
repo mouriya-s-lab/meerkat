@@ -1,9 +1,5 @@
 package daemon
 
-// Rebuild streaming carries exactly the derived state: forcing a full re-read of
-// the same fixture must reproduce every record (markers, PanelAt, BlockedBy)
-// and the derived queue, marker for marker.
-
 import (
 	"context"
 	"fmt"
@@ -20,7 +16,7 @@ import (
 const (
 	rebuildIssues   = 20
 	rebuildComments = 200
-	rebuildPadBytes = 8 << 10 // 8 KiB of chatter per comment before the marker line
+	rebuildPadBytes = 8 << 10
 )
 
 func markerLine(t *testing.T, j int) (string, bool) {
@@ -28,7 +24,7 @@ func markerLine(t *testing.T, j int) (string, bool) {
 	var m markers.Marker
 	switch j % 4 {
 	case 0:
-		m = markers.Panel{Event: markers.PanelStarted, Round: 1, Sessions: []markers.PanelSession{}}
+		m = markers.Review{Event: markers.ReviewStarted, Round: 1, Sessions: []markers.ReviewSession{}}
 	case 1:
 		m = markers.Vote{Seat: "A", Version: 1, Rows: []markers.VoteRow{{Row: "D1-01", Choice: markers.ChoiceApprove}}}
 	case 2:
@@ -48,7 +44,7 @@ func commentBody(t *testing.T, i, j int) string {
 	pad := strings.Repeat(fmt.Sprintf("chatter issue %d comment %d ", i, j), rebuildPadBytes/32)
 	line, ok := markerLine(t, j)
 	if !ok {
-		return pad + "\nplain human discussion, no marker"
+		return pad + "\nplain discussion, no marker"
 	}
 	body := pad + "\n" + line + "\n"
 	if _, err := markers.Parse(body); err != nil {
@@ -70,7 +66,7 @@ func rebuildDaemon(t *testing.T) (*Daemon, *fakeGitHub) {
 		gh.items = append(gh.items, github.Item{
 			ID: fmt.Sprintf("i%d", n), Repo: "o/agenda", Number: n,
 			UpdatedAt: t1,
-			Fields:    map[string]string{"Kind": "Agenda", "Agenda": fmt.Sprintf("D%d", n), "Status": "In Progress"},
+			Fields:    map[string]string{"Kind": "Proposal", "Agenda": fmt.Sprintf("D%d", n), "Status": "In Progress"},
 		})
 		cs := make([]github.Comment, 0, rebuildComments)
 		for j := range rebuildComments {
@@ -78,11 +74,10 @@ func rebuildDaemon(t *testing.T) (*Daemon, *fakeGitHub) {
 		}
 		gh.comments[n] = cs
 	}
-	d, err := New(context.Background(), testConfig(), gh, project, &fakePanels{})
+	d, err := New(context.Background(), testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Sanity: every issue parsed at least one marker, so the load exercises the marker path.
 	for n, r := range d.records {
 		if len(r.issue.Markers) == 0 {
 			t.Fatalf("issue %d parsed zero markers", n)
@@ -120,8 +115,8 @@ func TestRebuildStreamingReproducesRecords(t *testing.T) {
 		if !reflect.DeepEqual(r.issue.Markers, b.issue.Markers) {
 			t.Fatalf("issue %d markers differ:\n got %#v\nwant %#v", n, r.issue.Markers, b.issue.Markers)
 		}
-		if !r.issue.PanelAt.Equal(b.issue.PanelAt) {
-			t.Fatalf("issue %d PanelAt %v, want %v", n, r.issue.PanelAt, b.issue.PanelAt)
+		if !r.issue.ReviewAt.Equal(b.issue.ReviewAt) {
+			t.Fatalf("issue %d ReviewAt %v, want %v", n, r.issue.ReviewAt, b.issue.ReviewAt)
 		}
 		if !reflect.DeepEqual(r.issue.BlockedBy, b.issue.BlockedBy) {
 			t.Fatalf("issue %d BlockedBy %q, want %q", n, r.issue.BlockedBy, b.issue.BlockedBy)

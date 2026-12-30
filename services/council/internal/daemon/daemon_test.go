@@ -11,17 +11,16 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/review"
 )
 
-// fakePanels reports each started job and holds it until its context ends, then reports the cause.
-type fakePanels struct {
-	started chan panel.Job
+type fakeReviews struct {
+	started chan review.Job
 	ended   chan error
 }
 
-func (f *fakePanels) Run(ctx context.Context, j panel.Job) {
+func (f *fakeReviews) Run(ctx context.Context, j review.Job) {
 	f.started <- j
 	<-ctx.Done()
 	f.ended <- context.Cause(ctx)
@@ -30,12 +29,11 @@ func (f *fakePanels) Run(ctx context.Context, j panel.Job) {
 type write struct{ item, field, value string }
 
 type fakeGitHub struct {
-	items        []github.Item
-	comments     map[int][]github.Comment
-	blockers     map[int][]github.IssueRef
-	writes       []write
-	projectCalls int
-	// call counts of the REST reads a rebuild may reuse its way past.
+	items         []github.Item
+	comments      map[int][]github.Comment
+	blockers      map[int][]github.IssueRef
+	writes        []write
+	projectCalls  int
 	commentsCalls map[int]int
 	blockedCalls  map[int]int
 	readErr       map[int]error
@@ -99,7 +97,7 @@ func testConfig() *config.Config {
 	f := &cfg.Project.Fields
 	f.Status.Name, f.Kind.Name, f.Agenda.Name = "Status", "Kind", "Agenda"
 	f.Status.Options = config.StatusOptions{Todo: "Todo", InProgress: "In Progress", Done: "Done", Superseded: "Superseded"}
-	f.Kind.Options = config.KindOptions{Human: "Human", Agenda: "Agenda", Implementation: "Implementation"}
+	f.Kind.Options = config.KindOptions{User: "User", Proposal: "Proposal", Implementation: "Implementation"}
 	cfg.Seats = []config.Seat{{ID: "A", Rights: []config.Right{config.RightVote}}}
 	return cfg
 }
@@ -113,17 +111,17 @@ var project = github.Project{
 func TestAdmission(t *testing.T) {
 	gh := &fakeGitHub{
 		items: []github.Item{
-			{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D3", "Status": "Done"}},
-			{ID: "i4", Repo: "o/agenda", Number: 4, Fields: map[string]string{"Kind": "Human"}},
-			{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Agenda"}},
-			{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{}}, // no Kind: not admitted
+			{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D3", "Status": "Done"}},
+			{ID: "i4", Repo: "o/agenda", Number: 4, Fields: map[string]string{"Kind": "User"}},
+			{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Proposal"}},
+			{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{}},
 			{ID: "i5", Repo: "o/agenda", Number: 5, Fields: map[string]string{"Kind": "Implementation"}},
-			{ID: "x9", Repo: "o/other", Number: 9, Fields: map[string]string{"Kind": "Agenda"}},
-			{ID: "i6", Repo: "o/agenda", Number: 6, Fields: map[string]string{"Kind": "Agenda", "Status": "Done"}}, // closed before admission
+			{ID: "x9", Repo: "o/other", Number: 9, Fields: map[string]string{"Kind": "Proposal"}},
+			{ID: "i6", Repo: "o/agenda", Number: 6, Fields: map[string]string{"Kind": "Proposal", "Status": "Done"}},
 		},
 		blockers: map[int][]github.IssueRef{4: {{Repo: "o/agenda", Number: 1}}},
 	}
-	d, err := New(context.Background(), testConfig(), gh, project, &fakePanels{})
+	d, err := New(context.Background(), testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +143,12 @@ func TestAdmission(t *testing.T) {
 		t.Fatalf("queue = %v, want %v", got, wantQ)
 	}
 	if q[0].Ref != "o/agenda#4" {
-		t.Errorf("human not first: %v", q[0].Ref)
+		t.Errorf("user issue not first: %v", q[0].Ref)
 	}
 
-	// A second rebuild of the now-admitted items writes nothing.
-	gh.items[1].Fields = map[string]string{"Kind": "Human", "Agenda": "D5", "Status": "Todo"}
-	gh.items[2].Fields = map[string]string{"Kind": "Agenda", "Agenda": "D4", "Status": "Todo"}
-	gh.items[6].Fields = map[string]string{"Kind": "Agenda", "Agenda": "D6", "Status": "Done"}
+	gh.items[1].Fields = map[string]string{"Kind": "User", "Agenda": "D5", "Status": "Todo"}
+	gh.items[2].Fields = map[string]string{"Kind": "Proposal", "Agenda": "D4", "Status": "Todo"}
+	gh.items[6].Fields = map[string]string{"Kind": "Proposal", "Agenda": "D6", "Status": "Done"}
 	gh.writes = nil
 	if err := d.rebuild(context.Background()); err != nil {
 		t.Fatal(err)
@@ -161,7 +158,6 @@ func TestAdmission(t *testing.T) {
 		t.Fatalf("second rebuild wrote %v", gh.writes)
 	}
 
-	// Refreshing an issue that left the Project drops it.
 	gh.items = gh.items[1:]
 	if err := d.refresh(context.Background(), 1); err != nil {
 		t.Fatal(err)
@@ -172,18 +168,18 @@ func TestAdmission(t *testing.T) {
 	}
 }
 
-func TestScheduleInterruptsForHumanIssue(t *testing.T) {
+func TestScheduleInterruptsForUserIssue(t *testing.T) {
 	gh := &fakeGitHub{items: []github.Item{
-		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}},
-		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D2", "Status": "Todo"}},
-		{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D3", "Status": "Todo"}},
+		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Todo"}},
+		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D2", "Status": "Todo"}},
+		{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D3", "Status": "Todo"}},
 	}}
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 2
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+	cfg.Council.MaxConcurrentReviews = 2
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, cfg, gh, project, fp)
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +187,7 @@ func TestScheduleInterruptsForHumanIssue(t *testing.T) {
 	d.schedule(ctx, d.started)
 	got := map[queue.Ref]queue.Start{}
 	for range 2 {
-		j := <-fp.started
+		j := <-fr.started
 		got[j.Ref] = j.Start
 	}
 	if want := map[queue.Ref]queue.Start{"o/agenda#1": queue.StartConvene, "o/agenda#2": queue.StartConvene}; !reflect.DeepEqual(got, want) {
@@ -201,49 +197,44 @@ func TestScheduleInterruptsForHumanIssue(t *testing.T) {
 		t.Fatalf("live = %d", len(d.live))
 	}
 
-	// A human issue arrives: both agenda panels are interrupted before the human one starts.
-	gh.items = append(gh.items, github.Item{ID: "i4", Repo: "o/agenda", Number: 4, Fields: map[string]string{"Kind": "Human", "Agenda": "D4", "Status": "Todo"}})
+	gh.items = append(gh.items, github.Item{ID: "i4", Repo: "o/agenda", Number: 4, Fields: map[string]string{"Kind": "User", "Agenda": "D4", "Status": "Todo"}})
 	if err := d.refresh(ctx, 4); err != nil {
 		t.Fatal(err)
 	}
 	d.admitAndPublish(ctx)
 	d.schedule(ctx, time.Time{})
 	for range 2 {
-		if cause := <-fp.ended; !errors.Is(cause, panel.ErrInterrupted) {
+		if cause := <-fr.ended; !errors.Is(cause, review.ErrInterrupted) {
 			t.Errorf("cause = %v", cause)
 		}
 	}
-	j := <-fp.started
-	if j.Ref != "o/agenda#4" || j.Start != queue.StartConvene || len(j.HumanIssues) != 1 || j.HumanIssues[0].Decided {
-		t.Fatalf("human job = %+v", j)
+	j := <-fr.started
+	if j.Ref != "o/agenda#4" || j.Start != queue.StartConvene || len(j.UserIssues) != 1 || j.UserIssues[0].Decided {
+		t.Fatalf("user job = %+v", j)
 	}
-	if len(d.live) != 1 || d.live[4] == nil || !d.live[4].human {
+	if len(d.live) != 1 || d.live[4] == nil || !d.live[4].user {
 		t.Fatalf("live after interrupt = %v", d.live)
 	}
 }
 
-// A human issue's panel ends after superseding an agenda issue: the daemon re-reads the
-// superseded issue before scheduling, so the agenda issue, no longer held, is not convened from
-// the copy read before the supersede.
-func TestPanelEndRefreshesSupersededIssues(t *testing.T) {
+func TestReviewEndRefreshesSupersededIssues(t *testing.T) {
 	gh := &fakeGitHub{items: []github.Item{
-		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}},
-		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Human", "Agenda": "D2", "Status": "In Progress"}},
+		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Todo"}},
+		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "User", "Agenda": "D2", "Status": "In Progress"}},
 	}}
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 1
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+	cfg.Council.MaxConcurrentReviews = 1
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, cfg, gh, project, fp)
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st := entryState(d.Queue(), "o/agenda#1"); st != queue.StateHeld {
-		t.Fatalf("agenda issue before the decision = %q, want held", st)
+		t.Fatalf("proposal issue before the decision = %q, want held", st)
 	}
 
-	// The human panel posts its decision and supersedes #1 on GitHub; the copy still has #1 as Todo.
 	decision, err := markers.Comment("", markers.Decision{
 		Version:    1,
 		Rows:       []markers.DecisionRow{{Row: "r1", Outcome: markers.OutcomePassed, Approve: 1, Threshold: 1, Reason: "approve 1 meets threshold 1"}},
@@ -258,8 +249,8 @@ func TestPanelEndRefreshesSupersededIssues(t *testing.T) {
 		t.Fatal(err)
 	}
 	gh.comments = map[int][]github.Comment{1: {{Body: mark}}, 2: {{Body: decision}}}
-	gh.items[0].Fields = map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Superseded"}
-	gh.items[1].Fields = map[string]string{"Kind": "Human", "Agenda": "D2", "Status": "Done"}
+	gh.items[0].Fields = map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Superseded"}
+	gh.items[1].Fields = map[string]string{"Kind": "User", "Agenda": "D2", "Status": "Done"}
 
 	if err := d.refreshDecided(ctx, 2); err != nil {
 		t.Fatal(err)
@@ -267,10 +258,10 @@ func TestPanelEndRefreshesSupersededIssues(t *testing.T) {
 	d.admitAndPublish(ctx)
 	d.schedule(ctx, time.Time{})
 	if len(d.live) != 0 {
-		t.Fatalf("panels started after the supersede: %v", d.live)
+		t.Fatalf("reviews started after the supersede: %v", d.live)
 	}
 	if st := entryState(d.Queue(), "o/agenda#1"); st != queue.StateSuperseded {
-		t.Fatalf("agenda issue after the decision = %q, want superseded", st)
+		t.Fatalf("proposal issue after the decision = %q, want superseded", st)
 	}
 }
 
@@ -283,30 +274,28 @@ func entryState(q queue.Queue, ref queue.Ref) queue.State {
 	return ""
 }
 
-// A failed panel is resumed by a full rebuild only when its meerkat:panel failed comment predates the
-// daemon process; refreshes resume none.
 func TestFailedResumesOnlyFromAnEarlierProcess(t *testing.T) {
 	reason := "model not found"
-	failed, err := markers.Comment("failed", markers.Panel{Event: markers.PanelFailed, Round: 1, Sessions: []markers.PanelSession{}, Error: &reason})
+	failed, err := markers.Comment("failed", markers.Review{Event: markers.ReviewFailed, Round: 1, Sessions: []markers.ReviewSession{}, Error: &reason})
 	if err != nil {
 		t.Fatal(err)
 	}
 	gh := &fakeGitHub{
 		items: []github.Item{
-			{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "In Progress"}},
-			{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D2", "Status": "In Progress"}},
+			{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "In Progress"}},
+			{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D2", "Status": "In Progress"}},
 		},
 		comments: map[int][]github.Comment{
 			1: {{Body: failed, CreatedAt: time.Now().Add(-time.Hour)}},
 			2: {{Body: "a note"}, {Body: failed, CreatedAt: time.Now().Add(time.Hour)}, {Body: "after the marker"}},
 		},
 	}
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 2
-	d, err := New(ctx, cfg, gh, project, fp)
+	cfg.Council.MaxConcurrentReviews = 2
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +304,7 @@ func TestFailedResumesOnlyFromAnEarlierProcess(t *testing.T) {
 		t.Fatalf("refresh resumed %v", d.live)
 	}
 	d.schedule(ctx, d.started)
-	if j := <-fp.started; j.Ref != "o/agenda#1" || j.Start != queue.StartResume {
+	if j := <-fr.started; j.Ref != "o/agenda#1" || j.Start != queue.StartResume {
 		t.Fatalf("job = %+v", j)
 	}
 	if len(d.live) != 1 || d.live[1] == nil {
@@ -323,24 +312,24 @@ func TestFailedResumesOnlyFromAnEarlierProcess(t *testing.T) {
 	}
 }
 
-func TestScheduleStopsPanelsOfIssuesThatLeftDeliberation(t *testing.T) {
+func TestScheduleStopsReviewsOfIssuesThatLeftDeliberation(t *testing.T) {
 	gh := &fakeGitHub{items: []github.Item{
-		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}},
-		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D2", "Status": "Todo"}},
-		{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D3", "Status": "Todo"}},
+		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Todo"}},
+		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D2", "Status": "Todo"}},
+		{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D3", "Status": "Todo"}},
 	}}
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 2
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+	cfg.Council.MaxConcurrentReviews = 2
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, cfg, gh, project, fp)
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.schedule(ctx, d.started)
 	for range 2 {
-		<-fp.started
+		<-fr.started
 	}
 	step := func(n int, resumeBefore time.Time) {
 		t.Helper()
@@ -352,38 +341,35 @@ func TestScheduleStopsPanelsOfIssuesThatLeftDeliberation(t *testing.T) {
 	}
 	stoppedBecause := func(want error) {
 		t.Helper()
-		if cause := <-fp.ended; !errors.Is(cause, want) {
+		if cause := <-fr.ended; !errors.Is(cause, want) {
 			t.Fatalf("cause = %v, want %v", cause, want)
 		}
 	}
 
-	// Closing #1 stops its panel and frees the slot for #3.
 	gh.items[0].Closed = true
 	step(1, time.Time{})
-	stoppedBecause(panel.ErrLeftDeliberation)
-	if j := <-fp.started; j.Ref != "o/agenda#3" {
+	stoppedBecause(review.ErrLeftDeliberation)
+	if j := <-fr.started; j.Ref != "o/agenda#3" {
 		t.Fatalf("started %v", j.Ref)
 	}
 
-	// Setting #2 to Done stops its panel; a full rebuild convenes neither #1 nor #2 again.
 	gh.items[1].Fields["Status"] = "Done"
 	step(2, d.started)
-	stoppedBecause(panel.ErrLeftDeliberation)
+	stoppedBecause(review.ErrLeftDeliberation)
 	if len(d.live) != 1 || d.live[3] == nil {
 		t.Fatalf("live = %v", d.live)
 	}
 
-	// A human issue interrupts #3; closing it undecided stops its panel and #3 is convened again.
-	gh.items = append(gh.items, github.Item{ID: "i4", Repo: "o/agenda", Number: 4, Fields: map[string]string{"Kind": "Human", "Agenda": "D4", "Status": "Todo"}})
+	gh.items = append(gh.items, github.Item{ID: "i4", Repo: "o/agenda", Number: 4, Fields: map[string]string{"Kind": "User", "Agenda": "D4", "Status": "Todo"}})
 	step(4, time.Time{})
-	stoppedBecause(panel.ErrInterrupted)
-	if j := <-fp.started; j.Ref != "o/agenda#4" {
+	stoppedBecause(review.ErrInterrupted)
+	if j := <-fr.started; j.Ref != "o/agenda#4" {
 		t.Fatalf("started %v", j.Ref)
 	}
 	gh.items[3].Closed = true
 	step(4, time.Time{})
-	stoppedBecause(panel.ErrLeftDeliberation)
-	if j := <-fp.started; j.Ref != "o/agenda#3" {
+	stoppedBecause(review.ErrLeftDeliberation)
+	if j := <-fr.started; j.Ref != "o/agenda#3" {
 		t.Fatalf("started %v", j.Ref)
 	}
 	if len(d.live) != 1 || d.live[3] == nil {
@@ -391,26 +377,23 @@ func TestScheduleStopsPanelsOfIssuesThatLeftDeliberation(t *testing.T) {
 	}
 }
 
-// The panel's own publish closes the issue before setting Status=Done; the issues closed event
-// that follows must not stop the panel that is still publishing, while a closed issue without a
-// meerkat:decision still has its panel stopped.
-func TestScheduleKeepsThePanelPublishingItsDecision(t *testing.T) {
+func TestScheduleKeepsTheReviewPublishingItsDecision(t *testing.T) {
 	gh := &fakeGitHub{items: []github.Item{
-		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}},
-		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D2", "Status": "Todo"}},
+		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Todo"}},
+		{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D2", "Status": "Todo"}},
 	}}
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 2
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+	cfg.Council.MaxConcurrentReviews = 2
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, cfg, gh, project, fp)
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.schedule(ctx, d.started)
 	for range 2 {
-		<-fp.started
+		<-fr.started
 	}
 
 	decision, err := markers.Comment("", markers.Decision{
@@ -433,29 +416,26 @@ func TestScheduleKeepsThePanelPublishingItsDecision(t *testing.T) {
 	}
 	d.admitAndPublish(ctx)
 	d.schedule(ctx, time.Time{})
-	if cause := <-fp.ended; !errors.Is(cause, panel.ErrLeftDeliberation) {
-		t.Fatalf("cause = %v, want %v", cause, panel.ErrLeftDeliberation)
+	if cause := <-fr.ended; !errors.Is(cause, review.ErrLeftDeliberation) {
+		t.Fatalf("cause = %v, want %v", cause, review.ErrLeftDeliberation)
 	}
 	if len(d.live) != 1 || d.live[1] == nil {
-		t.Fatalf("live = %v, want only the publishing panel of o/agenda#1", d.live)
+		t.Fatalf("live = %v, want only the publishing review of o/agenda#1", d.live)
 	}
 	select {
-	case cause := <-fp.ended:
-		t.Fatalf("the publishing panel ended: %v", cause)
+	case cause := <-fr.ended:
+		t.Fatalf("the publishing review ended: %v", cause)
 	default:
 	}
 }
 
-// An issue whose updatedAt did not move since the last copy is not re-read: its record is kept
-// with Kind/Status/Agenda and Closed taken from the fresh ProjectItems values (those writes do
-// not move updatedAt). A moved updatedAt or an issue the copy has not seen is read again.
 func TestRebuildReusesUnchangedIssues(t *testing.T) {
 	t1 := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	item := func(n int, updatedAt time.Time) github.Item {
 		return github.Item{
 			ID: fmt.Sprintf("i%d", n), Repo: "o/agenda", Number: n,
 			UpdatedAt: updatedAt,
-			Fields:    map[string]string{"Kind": "Agenda", "Agenda": fmt.Sprintf("D%d", n), "Status": "Todo"},
+			Fields:    map[string]string{"Kind": "Proposal", "Agenda": fmt.Sprintf("D%d", n), "Status": "Todo"},
 		}
 	}
 	gh := &fakeGitHub{
@@ -465,14 +445,14 @@ func TestRebuildReusesUnchangedIssues(t *testing.T) {
 		commentsCalls: map[int]int{},
 		blockedCalls:  map[int]int{},
 	}
-	d, err := New(context.Background(), testConfig(), gh, project, &fakePanels{})
+	d, err := New(context.Background(), testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	gh.commentsCalls = map[int]int{}
 	gh.blockedCalls = map[int]int{}
 
-	gh.items[0].Fields["Status"] = "Done" // a Project field write does not move updatedAt
+	gh.items[0].Fields["Status"] = "Done"
 	if err := d.rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +464,6 @@ func TestRebuildReusesUnchangedIssues(t *testing.T) {
 		t.Fatalf("reused record not patched from the fresh item: %+v", r)
 	}
 
-	// case 2: updatedAt moved: the issue is read again.
 	gh.items[1].UpdatedAt = t1.Add(time.Minute)
 	gh.comments[2] = []github.Comment{{Body: "hello", CreatedAt: t1}}
 	resetCalls(gh)
@@ -497,17 +476,16 @@ func TestRebuildReusesUnchangedIssues(t *testing.T) {
 	if gh.commentsCalls[1] != 0 || gh.blockedCalls[1] != 0 {
 		t.Fatalf("unchanged issue was reread: comments %v blocked %v", gh.commentsCalls, gh.blockedCalls)
 	}
-	if len(d.records[2].issue.Markers) != 0 { // hello is not a marker
+	if len(d.records[2].issue.Markers) != 0 {
 		t.Fatalf("unexpected markers: %v", d.records[2].issue.Markers)
 	}
 
-	// case 3: a comment marker arrives: the reread record carries it.
-	panelMarker, err := markers.Comment("", markers.Panel{Event: markers.PanelStarted, Round: 1, Sessions: []markers.PanelSession{}})
+	reviewMarker, err := markers.Comment("", markers.Review{Event: markers.ReviewStarted, Round: 1, Sessions: []markers.ReviewSession{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	gh.items[1].UpdatedAt = t1.Add(2 * time.Minute)
-	gh.comments[2] = []github.Comment{{Body: panelMarker, CreatedAt: t1.Add(time.Minute)}}
+	gh.comments[2] = []github.Comment{{Body: reviewMarker, CreatedAt: t1.Add(time.Minute)}}
 	if err := d.rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -520,18 +498,18 @@ func TestRebuildRereadsWhatUpdatedAtMisses(t *testing.T) {
 	t1 := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	gh := &fakeGitHub{
 		items: []github.Item{{ID: "i1", Repo: "o/agenda", Number: 1, UpdatedAt: t1, Comments: 1, LastComment: "IC_1",
-			Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}}},
+			Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Todo"}}},
 		comments:      map[int][]github.Comment{1: {{Body: "first"}}},
 		blockers:      map[int][]github.IssueRef{},
 		commentsCalls: map[int]int{},
 		blockedCalls:  map[int]int{},
 	}
 	ctx := context.Background()
-	d, err := New(ctx, testConfig(), gh, project, &fakePanels{})
+	d, err := New(ctx, testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	panelMarker, err := markers.Comment("", markers.Panel{Event: markers.PanelStarted, Round: 1, Sessions: []markers.PanelSession{}})
+	reviewMarker, err := markers.Comment("", markers.Review{Event: markers.ReviewStarted, Round: 1, Sessions: []markers.ReviewSession{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +521,7 @@ func TestRebuildRereadsWhatUpdatedAtMisses(t *testing.T) {
 		}
 	}
 
-	gh.comments[1] = append(gh.comments[1], github.Comment{Body: panelMarker, CreatedAt: t1})
+	gh.comments[1] = append(gh.comments[1], github.Comment{Body: reviewMarker, CreatedAt: t1})
 	gh.items[0].Comments, gh.items[0].LastComment = 2, "IC_2"
 	rebuild(t)
 	if gh.commentsCalls[1] != 1 || len(d.records[1].issue.Markers) != 1 {
@@ -571,8 +549,6 @@ func TestRebuildRereadsWhatUpdatedAtMisses(t *testing.T) {
 	}
 }
 
-// Startup rebuild (New), refresh and refreshDecided read every issue they touch, whatever the
-// updatedAt: the startup has no copy; a panel has just changed the issue on GitHub.
 func TestFullReadsAreNotIncremental(t *testing.T) {
 	t1 := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	it := func(n int) github.Item {
@@ -581,7 +557,7 @@ func TestFullReadsAreNotIncremental(t *testing.T) {
 			Repo:      "o/agenda",
 			Number:    n,
 			UpdatedAt: t1,
-			Fields:    map[string]string{"Kind": "Agenda", "Agenda": fmt.Sprintf("D%d", n), "Status": "In Progress"},
+			Fields:    map[string]string{"Kind": "Proposal", "Agenda": fmt.Sprintf("D%d", n), "Status": "In Progress"},
 		}
 	}
 	gh := &fakeGitHub{
@@ -591,7 +567,7 @@ func TestFullReadsAreNotIncremental(t *testing.T) {
 		commentsCalls: map[int]int{},
 		blockedCalls:  map[int]int{},
 	}
-	d, err := New(context.Background(), testConfig(), gh, project, &fakePanels{})
+	d, err := New(context.Background(), testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +577,6 @@ func TestFullReadsAreNotIncremental(t *testing.T) {
 	}
 	resetCalls(gh)
 
-	// A single-issue refresh of an issue whose updatedAt is unchanged still reads it fully.
 	if err := d.refresh(context.Background(), 2); err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +585,6 @@ func TestFullReadsAreNotIncremental(t *testing.T) {
 	}
 	resetCalls(gh)
 
-	// refreshDecided reads the issue its panel ended on.
 	if err := d.refreshDecided(context.Background(), 3); err != nil {
 		t.Fatal(err)
 	}

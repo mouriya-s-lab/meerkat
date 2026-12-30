@@ -9,19 +9,19 @@ import (
 
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/review"
 )
 
-type panelRun struct {
-	job panel.Job
+type reviewRun struct {
+	job review.Job
 	end chan struct{}
 }
 
-type heldPanels struct{ started chan panelRun }
+type heldReviews struct{ started chan reviewRun }
 
-func (f *heldPanels) Run(ctx context.Context, j panel.Job) {
-	r := panelRun{job: j, end: make(chan struct{})}
+func (f *heldReviews) Run(ctx context.Context, j review.Job) {
+	r := reviewRun{job: j, end: make(chan struct{})}
 	f.started <- r
 	select {
 	case <-r.end:
@@ -29,31 +29,31 @@ func (f *heldPanels) Run(ctx context.Context, j panel.Job) {
 	}
 }
 
-func nextRun(t *testing.T, started <-chan panelRun) panelRun {
+func nextRun(t *testing.T, started <-chan reviewRun) reviewRun {
 	t.Helper()
 	select {
 	case r := <-started:
 		return r
 	case <-time.After(5 * time.Second):
-		t.Fatal("no panel started")
-		return panelRun{}
+		t.Fatal("no review started")
+		return reviewRun{}
 	}
 }
 
-func noRunWithin(t *testing.T, started <-chan panelRun, d time.Duration) {
+func noRunWithin(t *testing.T, started <-chan reviewRun, d time.Duration) {
 	t.Helper()
 	select {
 	case r := <-started:
-		t.Fatalf("started a panel for %s (%v), want none", r.job.Ref, r.job.Start)
+		t.Fatalf("started a review for %s (%v), want none", r.job.Ref, r.job.Start)
 	case <-time.After(d):
 	}
 }
 
-func noRun(t *testing.T, started <-chan panelRun) {
+func noRun(t *testing.T, started <-chan reviewRun) {
 	t.Helper()
 	select {
 	case r := <-started:
-		t.Fatalf("started a panel for %s (%v), want none", r.job.Ref, r.job.Start)
+		t.Fatalf("started a review for %s (%v), want none", r.job.Ref, r.job.Start)
 	default:
 	}
 }
@@ -61,17 +61,17 @@ func noRun(t *testing.T, started <-chan panelRun) {
 type rig struct {
 	d   *Daemon
 	gh  *fakeGitHub
-	fp  *heldPanels
+	fr  *heldReviews
 	ctx context.Context
 }
 
 func newRig(t *testing.T, gh *fakeGitHub, slots int) *rig {
 	t.Helper()
 	cfg := shutdownConfig(1)
-	cfg.Council.MaxConcurrentPanels = slots
-	fp := &heldPanels{started: make(chan panelRun, 8)}
+	cfg.Council.MaxConcurrentReviews = slots
+	fr := &heldReviews{started: make(chan reviewRun, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
-	d, err := New(ctx, cfg, gh, project, fp)
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -81,10 +81,10 @@ func newRig(t *testing.T, gh *fakeGitHub, slots int) *rig {
 		cancel()
 		<-ran
 	})
-	return &rig{d: d, gh: gh, fp: fp, ctx: ctx}
+	return &rig{d: d, gh: gh, fr: fr, ctx: ctx}
 }
 
-func (r *rig) settle(t *testing.T) {
+func (r *rig) sync(t *testing.T) {
 	t.Helper()
 	var unknown UnknownIssueError
 	if err := r.d.Retry(r.ctx, 1<<30); !errors.As(err, &unknown) {
@@ -97,7 +97,7 @@ func (r *rig) rebuild(t *testing.T) {
 	if err := r.d.Rebuild(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.settle(t)
+	r.sync(t)
 }
 
 func failedItem(n int, kind string) github.Item {
@@ -108,7 +108,7 @@ func failedItem(n int, kind string) github.Item {
 func failedAfterStart(t *testing.T, numbers ...int) map[int][]github.Comment {
 	t.Helper()
 	reason := "model not found"
-	body, err := markers.Comment("failed", markers.Panel{Event: markers.PanelFailed, Round: 1, Sessions: []markers.PanelSession{}, Error: &reason})
+	body, err := markers.Comment("failed", markers.Review{Event: markers.ReviewFailed, Round: 1, Sessions: []markers.ReviewSession{}, Error: &reason})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,64 +120,64 @@ func failedAfterStart(t *testing.T, numbers ...int) map[int][]github.Comment {
 }
 
 func TestRetryResumesAFailedIssueWhoseMarkerPostdatesTheStart(t *testing.T) {
-	for _, kind := range []string{"Agenda", "Human"} {
+	for _, kind := range []string{"Proposal", "User"} {
 		t.Run(kind, func(t *testing.T) {
 			gh := &fakeGitHub{items: []github.Item{failedItem(1, kind)}, comments: failedAfterStart(t, 1)}
 			r := newRig(t, gh, 1)
 			r.rebuild(t)
-			noRun(t, r.fp.started)
+			noRun(t, r.fr.started)
 
 			if err := r.d.Retry(r.ctx, 1); err != nil {
 				t.Fatal(err)
 			}
-			run := nextRun(t, r.fp.started)
+			run := nextRun(t, r.fr.started)
 			if run.job.Ref != "o/agenda#1" || run.job.Start != queue.StartResume {
 				t.Fatalf("job = %+v, want a resume of o/agenda#1", run.job)
 			}
 			var conflict ConflictError
 			if err := r.d.Retry(r.ctx, 1); !errors.As(err, &conflict) || !conflict.Live {
-				t.Fatalf("retry while its panel runs = %v, want a live-panel conflict", err)
+				t.Fatalf("retry while its review runs = %v, want a live-review conflict", err)
 			}
 
 			close(run.end)
-			noRunWithin(t, r.fp.started, 200*time.Millisecond)
+			noRunWithin(t, r.fr.started, 200*time.Millisecond)
 		})
 	}
 }
 
 func TestRetriedIssueWaitsForAFreeSlot(t *testing.T) {
-	gh := &fakeGitHub{items: []github.Item{agendaItem(1, "Todo"), failedItem(2, "Agenda")}, comments: failedAfterStart(t, 2)}
+	gh := &fakeGitHub{items: []github.Item{proposalItem(1, "Todo"), failedItem(2, "Proposal")}, comments: failedAfterStart(t, 2)}
 	r := newRig(t, gh, 1)
-	first := nextRun(t, r.fp.started)
+	first := nextRun(t, r.fr.started)
 	if first.job.Ref != "o/agenda#1" {
-		t.Fatalf("first panel %s, want o/agenda#1", first.job.Ref)
+		t.Fatalf("first review %s, want o/agenda#1", first.job.Ref)
 	}
 
 	if err := r.d.Retry(r.ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	r.settle(t)
-	noRun(t, r.fp.started)
+	r.sync(t)
+	noRun(t, r.fr.started)
 
 	gh.items[0].Fields["Status"] = "Done"
 	close(first.end)
-	second := nextRun(t, r.fp.started)
+	second := nextRun(t, r.fr.started)
 	if second.job.Ref != "o/agenda#2" || second.job.Start != queue.StartResume {
 		t.Fatalf("job = %+v, want a resume of o/agenda#2 once the slot freed", second.job)
 	}
 }
 
 func TestRetryRefusesIssuesThatCannotBeRetried(t *testing.T) {
-	closed := failedItem(5, "Agenda")
+	closed := failedItem(5, "Proposal")
 	closed.Closed = true
-	impl := agendaItem(6, "Todo")
+	impl := proposalItem(6, "Todo")
 	impl.Fields["Kind"] = "Implementation"
 	gh := &fakeGitHub{items: []github.Item{
-		agendaItem(1, "Todo"), agendaItem(2, "Done"), agendaItem(3, "Todo"), agendaItem(4, "Superseded"), closed, impl,
-		{ID: "x9", Repo: "o/other", Number: 9, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D9", "Status": "In Progress"}},
+		proposalItem(1, "Todo"), proposalItem(2, "Done"), proposalItem(3, "Todo"), proposalItem(4, "Superseded"), closed, impl,
+		{ID: "x9", Repo: "o/other", Number: 9, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D9", "Status": "In Progress"}},
 	}}
 	r := newRig(t, gh, 1)
-	nextRun(t, r.fp.started)
+	nextRun(t, r.fr.started)
 
 	for _, tc := range []struct {
 		number int
@@ -202,37 +202,37 @@ func TestRetryRefusesIssuesThatCannotBeRetried(t *testing.T) {
 			t.Errorf("Retry(%d) = %v, want an unknown issue", n, err)
 		}
 	}
-	r.settle(t)
-	noRun(t, r.fp.started)
+	r.sync(t)
+	noRun(t, r.fr.started)
 }
 
 func TestRetryEntryIsDroppedWhenTheIssueBecomesIneligible(t *testing.T) {
-	gh := &fakeGitHub{items: []github.Item{failedItem(1, "Agenda"), agendaItem(2, "Todo")}, comments: failedAfterStart(t, 1)}
+	gh := &fakeGitHub{items: []github.Item{failedItem(1, "Proposal"), proposalItem(2, "Todo")}, comments: failedAfterStart(t, 1)}
 	r := newRig(t, gh, 1)
-	occupier := nextRun(t, r.fp.started)
+	occupier := nextRun(t, r.fr.started)
 	if occupier.job.Ref != "o/agenda#2" {
-		t.Fatalf("first panel %s, want o/agenda#2", occupier.job.Ref)
+		t.Fatalf("first review %s, want o/agenda#2", occupier.job.Ref)
 	}
 
 	if err := r.d.Retry(r.ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	r.settle(t)
-	noRun(t, r.fp.started)
+	r.sync(t)
+	noRun(t, r.fr.started)
 
 	gh.items[0].Fields["Status"] = "Done"
 	r.rebuild(t)
 	gh.items[0].Fields["Status"] = "In Progress"
 	r.rebuild(t)
-	noRun(t, r.fp.started)
+	noRun(t, r.fr.started)
 
 	gh.items[1].Fields["Status"] = "Done"
 	close(occupier.end)
-	noRunWithin(t, r.fp.started, 200*time.Millisecond)
+	noRunWithin(t, r.fr.started, 200*time.Millisecond)
 }
 
-func TestConcurrentRetriesStartOnePanel(t *testing.T) {
-	gh := &fakeGitHub{items: []github.Item{failedItem(1, "Agenda")}, comments: failedAfterStart(t, 1)}
+func TestConcurrentRetriesStartOneReview(t *testing.T) {
+	gh := &fakeGitHub{items: []github.Item{failedItem(1, "Proposal")}, comments: failedAfterStart(t, 1)}
 	r := newRig(t, gh, 1)
 
 	const callers = 20
@@ -254,21 +254,21 @@ func TestConcurrentRetriesStartOnePanel(t *testing.T) {
 		case errors.As(err, &conflict) && conflict.Live:
 			live++
 		default:
-			t.Errorf("Retry = %v, want accepted or a live-panel conflict", err)
+			t.Errorf("Retry = %v, want accepted or a live-review conflict", err)
 		}
 	}
 	if accepted != 1 || live != callers-1 {
-		t.Fatalf("%d accepted and %d live-panel conflicts, want 1 and %d", accepted, live, callers-1)
+		t.Fatalf("%d accepted and %d live-review conflicts, want 1 and %d", accepted, live, callers-1)
 	}
-	nextRun(t, r.fp.started)
-	r.settle(t)
-	noRun(t, r.fp.started)
+	nextRun(t, r.fr.started)
+	r.sync(t)
+	noRun(t, r.fr.started)
 }
 
 func TestRetryIsRefusedWhenTheRequestOrTheDaemonEnds(t *testing.T) {
-	gh := &fakeGitHub{items: []github.Item{failedItem(1, "Agenda")}, comments: failedAfterStart(t, 1)}
+	gh := &fakeGitHub{items: []github.Item{failedItem(1, "Proposal")}, comments: failedAfterStart(t, 1)}
 	ctx, cancel := context.WithCancel(context.Background())
-	d, err := New(ctx, shutdownConfig(1), gh, project, &heldPanels{started: make(chan panelRun, 8)})
+	d, err := New(ctx, shutdownConfig(1), gh, project, &heldReviews{started: make(chan reviewRun, 8)})
 	if err != nil {
 		t.Fatal(err)
 	}
