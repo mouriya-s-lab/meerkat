@@ -1,12 +1,12 @@
 agenda: { prefix: D, first: 1 }
-maxConcurrentPanels: 2
+maxConcurrentReviews: 2
 resume: fork
 implIssue:
   title: "{{.Row.Deliver.Title}}"
   body: |
     依据决策：{{.Ref}}（议程 {{.Agenda}}，第 {{.Row.ID}} 行）
     {{- if .Replaces}}
-    取代：{{.Replaces.Old}}（询问 {{.Replaces.Ask}}）
+    取代：{{.Replaces.Old}}（提问 {{.Replaces.Question}}）
     {{- end}}
 
     ## 要做什么与验收
