@@ -110,3 +110,23 @@ func TestRunnerArgsExtraExtensions(t *testing.T) {
 		t.Fatalf("populated ExtraExtensions args = %q, want %q", got, wantExtra)
 	}
 }
+
+func TestRunnerArgsForkInheritsModelPromptAndTools(t *testing.T) {
+	spec := agentrpc.SessionSpec{
+		SessionDir:       "/sessions",
+		Model:            "p/m",
+		SystemPromptFile: "/prompt.md",
+		Tools:            []string{"read", "grep"},
+		ForkFrom:         "/sessions/prewarm.jsonl",
+	}
+	want := []string{
+		"--mode", "rpc",
+		"--session-dir", "/sessions",
+		"--fork", "/sessions/prewarm.jsonl",
+		"--trusted-extension", "/ext/main.ts",
+		"--no-skills", "--no-rules", "--no-lsp",
+	}
+	if got := (Runner{Extension: "/ext/main.ts"}).Args(spec); !slices.Equal(got, want) {
+		t.Fatalf("fork args = %q, want %q", got, want)
+	}
+}

@@ -21,25 +21,23 @@ type Runner struct {
 var _ agentrpc.Runner = Runner{}
 
 func (r Runner) Args(s agentrpc.SessionSpec) []string {
-	tools := slices.Concat(s.Tools, s.Toolset.Names())
-	args := []string{
-		"--mode", "rpc",
-		"--session-dir", s.SessionDir,
-		"--model", s.Model,
-		"--system-prompt", s.SystemPromptFile,
-		"--tools", strings.Join(tools, ","),
-		"--trusted-extension", r.Extension,
+	args := []string{"--mode", "rpc", "--session-dir", s.SessionDir}
+	if s.ForkFrom != "" {
+		args = append(args, "--fork", s.ForkFrom)
+	} else {
+		args = append(args,
+			"--model", s.Model,
+			"--system-prompt", s.SystemPromptFile,
+			"--tools", strings.Join(slices.Concat(s.Tools, s.Toolset.Names()), ","),
+		)
 	}
+	args = append(args, "--trusted-extension", r.Extension)
 	for _, ext := range r.ExtraExtensions {
 		if ext = strings.TrimSpace(ext); ext != "" {
 			args = append(args, "--trusted-extension", ext)
 		}
 	}
-	args = append(args, "--no-skills", "--no-rules", "--no-lsp")
-	if s.ForkFrom != "" {
-		args = append(args, "--fork", s.ForkFrom)
-	}
-	return args
+	return append(args, "--no-skills", "--no-rules", "--no-lsp")
 }
 
 func (r Runner) Run(ctx context.Context, s agentrpc.SessionSpec) (agentrpc.SessionResult, error) {
