@@ -17,19 +17,18 @@ var (
 	}
 	testTally = config.Tally{
 		Threshold:   config.Threshold{Numerator: 3, Denominator: 4},
-		Veto:        config.Veto{Seats: []string{"Ve"}, Categories: []string{"intent"}},
+		Veto:        config.Veto{Seats: []string{"Ve"}, Categories: []string{"需求"}},
 		Arbitration: config.Arbitration{Seat: "Ar"},
 		MaxRounds:   2,
-		Categories:  []string{"intent", "tech"},
+		Categories:  []string{"需求", "技术"},
 	}
-	testHumans = []string{"o/agenda#9"}
+	testUsers = []string{"o/agenda#9"}
 )
 
 func row(id, category string, missingDesign bool) markers.Row {
 	return markers.Row{ID: id, What: "w", Where: "p", How: "h", Tradeoff: "t", Category: category, MissingDesign: missingDesign}
 }
 
-// ballot is one seat's vote on version with the same choice on every listed row.
 func ballot(seat string, version int, rows ...markers.VoteRow) markers.Vote {
 	return markers.Vote{Seat: seat, Version: version, Rows: rows}
 }
@@ -45,7 +44,7 @@ func oppose(r, counterexample string) markers.VoteRow {
 }
 
 func veto(r, citation string) markers.VoteRow {
-	return markers.VoteRow{Row: r, Choice: markers.ChoiceVeto, Citation: &citation, Classification: new("tech")}
+	return markers.VoteRow{Row: r, Choice: markers.ChoiceVeto, Citation: &citation, Classification: new("技术")}
 }
 
 func allApprove(version int, rows ...string) []markers.Vote {
@@ -73,7 +72,7 @@ func rejected(r string, approve int, reason string) markers.DecisionRow {
 func itoa(n int) string { return string(rune('0' + n)) }
 
 func TestEvaluate(t *testing.T) {
-	r1, r2 := row("D1-01", "intent", false), row("D1-02", "tech", false)
+	r1, r2 := row("D1-01", "需求", false), row("D1-02", "技术", false)
 	draft := func(rows ...markers.Row) markers.Draft {
 		return markers.Draft{Version: 1, Rows: rows, Supersedes: []string{}}
 	}
@@ -103,7 +102,7 @@ func TestEvaluate(t *testing.T) {
 			want: decided(rejected("D1-01", 2, "approve 2 below threshold 3")),
 		},
 		{
-			name:  "veto seat cites a human issue on a veto category: veto stands",
+			name:  "veto seat cites a user issue on a veto category: veto stands",
 			draft: draft(r1), round: 1,
 			votes: []markers.Vote{
 				ballot("Dr", 1, approve("D1-01")), ballot("Hi", 1, approve("D1-01")),
@@ -112,7 +111,7 @@ func TestEvaluate(t *testing.T) {
 			want: decided(rejected("D1-01", 3, "veto by Ve citing o/agenda#9")),
 		},
 		{
-			name:  "human citation compares case-insensitively",
+			name:  "user citation compares case-insensitively",
 			draft: draft(r1), round: 1,
 			votes: []markers.Vote{
 				ballot("Dr", 1, approve("D1-01")), ballot("Hi", 1, approve("D1-01")),
@@ -121,7 +120,7 @@ func TestEvaluate(t *testing.T) {
 			want: decided(rejected("D1-01", 3, "veto by Ve citing  O/AGENDA#9 ")),
 		},
 		{
-			name:  "veto citing an agenda issue does not stand and counts neither way",
+			name:  "veto citing a proposal issue does not stand and counts neither way",
 			draft: draft(r1), round: 1,
 			votes: []markers.Vote{
 				ballot("Dr", 1, approve("D1-01")), ballot("Hi", 1, approve("D1-01")),
@@ -131,7 +130,7 @@ func TestEvaluate(t *testing.T) {
 		},
 		{
 			name:  "missing design makes any category vetoable",
-			draft: draft(row("D1-01", "tech", true)), round: 1,
+			draft: draft(row("D1-01", "技术", true)), round: 1,
 			votes: []markers.Vote{
 				ballot("Dr", 1, approve("D1-01")), ballot("Hi", 1, approve("D1-01")),
 				ballot("Ve", 1, veto("D1-01", "o/agenda#9")), ballot("Ar", 1, approve("D1-01")),
@@ -145,17 +144,17 @@ func TestEvaluate(t *testing.T) {
 				ballot("Dr", 1, approve("D1-01"), approve("D1-02")), ballot("Hi", 1, approve("D1-01"), approve("D1-02")),
 				ballot("Ve", 1, approve("D1-01"), veto("D1-02", "o/agenda#9")), ballot("Ar", 1, approve("D1-01"), approve("D1-02")),
 			},
-			want: Arbitrate{Disputes: []Dispute{{Row: r2, Seat: "Ve", Citation: new("o/agenda#9"), Classification: new("tech")}}},
+			want: Arbitrate{Disputes: []Dispute{{Row: r2, Seat: "Ve", Citation: new("o/agenda#9"), Classification: new("技术")}}},
 		},
 		{
-			name:  "a ruling on another version does not settle the dispute",
+			name:  "a ruling on another version does not resolve the dispute",
 			draft: draft(r2), round: 1,
 			votes: []markers.Vote{
 				ballot("Dr", 1, approve("D1-02")), ballot("Hi", 1, approve("D1-02")),
 				ballot("Ve", 1, veto("D1-02", "o/agenda#9")), ballot("Ar", 1, approve("D1-02")),
 			},
-			rulings: []markers.Ruling{ruling(2, "D1-02", "tech")},
-			want:    Arbitrate{Disputes: []Dispute{{Row: r2, Seat: "Ve", Citation: new("o/agenda#9"), Classification: new("tech")}}},
+			rulings: []markers.Ruling{ruling(2, "D1-02", "技术")},
+			want:    Arbitrate{Disputes: []Dispute{{Row: r2, Seat: "Ve", Citation: new("o/agenda#9"), Classification: new("技术")}}},
 		},
 		{
 			name:  "ruled outside the veto categories: veto void, no second arbitration",
@@ -164,7 +163,7 @@ func TestEvaluate(t *testing.T) {
 				ballot("Dr", 1, approve("D1-02")), ballot("Hi", 1, approve("D1-02")),
 				ballot("Ve", 1, veto("D1-02", "o/agenda#9")), ballot("Ar", 1, approve("D1-02")),
 			},
-			rulings: []markers.Ruling{ruling(1, "D1-02", "tech")},
+			rulings: []markers.Ruling{ruling(1, "D1-02", "技术")},
 			want:    decided(passed("D1-02", 3)),
 		},
 		{
@@ -174,7 +173,7 @@ func TestEvaluate(t *testing.T) {
 				ballot("Dr", 1, approve("D1-02")), ballot("Hi", 1, approve("D1-02")),
 				ballot("Ve", 1, veto("D1-02", "o/agenda#9")), ballot("Ar", 1, approve("D1-02")),
 			},
-			rulings: []markers.Ruling{ruling(1, "D1-02", "intent")},
+			rulings: []markers.Ruling{ruling(1, "D1-02", "需求")},
 			want:    decided(rejected("D1-02", 3, "veto by Ve citing o/agenda#9")),
 		},
 		{
@@ -184,17 +183,17 @@ func TestEvaluate(t *testing.T) {
 				ballot("Dr", 1, approve("D1-02")), ballot("Hi", 1, approve("D1-02")),
 				ballot("Ve", 1, veto("D1-02", "o/agenda#9")), ballot("Ar", 1, approve("D1-02")),
 			},
-			rulings: []markers.Ruling{ruling(1, "D1-02", "intent"), ruling(1, "D1-02", "tech")},
+			rulings: []markers.Ruling{ruling(1, "D1-02", "需求"), ruling(1, "D1-02", "技术")},
 			want:    decided(passed("D1-02", 3)),
 		},
 		{
-			name:  "ruled into a veto category with a non-human citation: veto void",
+			name:  "ruled into a veto category with a non-user citation: veto void",
 			draft: draft(r2), round: 1,
 			votes: []markers.Vote{
 				ballot("Dr", 1, approve("D1-02")), ballot("Hi", 1, approve("D1-02")),
 				ballot("Ve", 1, veto("D1-02", "o/agenda#3")), ballot("Ar", 1, approve("D1-02")),
 			},
-			rulings: []markers.Ruling{ruling(1, "D1-02", "intent")},
+			rulings: []markers.Ruling{ruling(1, "D1-02", "需求")},
 			want:    decided(passed("D1-02", 3)),
 		},
 		{
@@ -240,7 +239,7 @@ func TestEvaluate(t *testing.T) {
 				ballot("Dr", 1, approve("D1-01"), approve("D1-02")), ballot("Hi", 1, oppose("D1-01", "breaks x"), approve("D1-02")),
 				ballot("Ve", 1, approve("D1-01"), veto("D1-02", "o/agenda#9")), ballot("Ar", 1, approve("D1-01"), approve("D1-02")),
 			},
-			want: Arbitrate{Disputes: []Dispute{{Row: r2, Seat: "Ve", Citation: new("o/agenda#9"), Classification: new("tech")}}},
+			want: Arbitrate{Disputes: []Dispute{{Row: r2, Seat: "Ve", Citation: new("o/agenda#9"), Classification: new("技术")}}},
 		},
 		{
 			name:  "a standing veto decides its row even when another row is opposed",
@@ -277,7 +276,7 @@ func TestEvaluate(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := Evaluate(c.draft, c.votes, c.rulings, testSeats, testTally, testHumans, c.round)
+			got := Evaluate(c.draft, c.votes, c.rulings, testSeats, testTally, testUsers, c.round)
 			if !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("Evaluate =\n%#v\nwant\n%#v", got, c.want)
 			}

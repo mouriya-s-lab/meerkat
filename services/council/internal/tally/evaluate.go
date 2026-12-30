@@ -9,33 +9,27 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
-// Outcome is what a draft version's votes lead to: Arbitrate, Revise or Decide.
 type Outcome interface{ outcome() }
 
-// Arbitrate: some rows have a category dispute without a ruling on this version.
 type Arbitrate struct {
 	Disputes []Dispute
 }
 
-// Dispute is a row whose category a veto seat disputes by vetoing it outside the veto categories.
 type Dispute struct {
 	Row                      markers.Row
 	Seat                     string
 	Citation, Classification *string
 }
 
-// Revise: some rows are opposed with a counterexample and the revision limit is not reached.
 type Revise struct {
 	Rows            []string
 	Counterexamples []Counterexample
 }
 
-// Counterexample is one seat's counterexample against one row.
 type Counterexample struct {
 	Seat, Row, Text string
 }
 
-// Decide: every row has its outcome.
 type Decide struct {
 	Rows []markers.DecisionRow
 }
@@ -44,17 +38,7 @@ func (Arbitrate) outcome() {}
 func (Revise) outcome()    {}
 func (Decide) outcome()    {}
 
-// Evaluate tallies the votes on draft in round. Only votes and rulings on the draft's version
-// count; a later vote of a seat or ruling of a row replaces an earlier one. humanRefs are the
-// human issues of the agenda repository, the only citations a veto can stand on.
-//
-// Per row: a standing veto (a veto seat citing a human issue on a row whose effective category,
-// the ruling's or else the draft's, is a veto category, or that misses design) rejects it; a veto
-// seat's veto on any other row without a ruling disputes the category; other vetoes count neither
-// way; an oppose with a counterexample revises the draft while round < maxRounds and rejects the
-// row after; otherwise the row passes when approvals reach the threshold. Any dispute makes the
-// outcome Arbitrate, else any revision Revise, else Decide.
-func Evaluate(draft markers.Draft, votes []markers.Vote, rulings []markers.Ruling, seats []config.Seat, cfg config.Tally, humanRefs []string, round int) Outcome {
+func Evaluate(draft markers.Draft, votes []markers.Vote, rulings []markers.Ruling, seats []config.Seat, cfg config.Tally, userRefs []string, round int) Outcome {
 	eligible := voters(seats)
 	threshold := cfg.Threshold.Of(len(eligible))
 	ballots := ballotsOn(draft.Version, votes, eligible)
@@ -67,9 +51,9 @@ func Evaluate(draft markers.Draft, votes []markers.Vote, rulings []markers.Rulin
 			ruled[row.Row] = row.Category
 		}
 	}
-	human := map[string]bool{}
-	for _, h := range humanRefs {
-		human[normRef(h)] = true
+	user := map[string]bool{}
+	for _, u := range userRefs {
+		user[normRef(u)] = true
 	}
 
 	approvals := func(row string) int {
@@ -111,7 +95,7 @@ func Evaluate(draft markers.Draft, votes []markers.Vote, rulings []markers.Rulin
 				continue
 			}
 			switch {
-			case vetoable && b.Citation != nil && human[normRef(*b.Citation)]:
+			case vetoable && b.Citation != nil && user[normRef(*b.Citation)]:
 				standing = new(fmt.Sprintf("veto by %s citing %s", s, *b.Citation))
 			case !vetoable && !hasRuling && dispute == nil:
 				dispute = &s
@@ -151,8 +135,6 @@ func Evaluate(draft markers.Draft, votes []markers.Vote, rulings []markers.Rulin
 	return Decide{Rows: decided}
 }
 
-// Counterexamples are the voting seats' counterexamples against rows of draft, in row then seat
-// order.
 func Counterexamples(draft markers.Draft, votes []markers.Vote, seats []config.Seat) []Counterexample {
 	eligible := voters(seats)
 	ballots := ballotsOn(draft.Version, votes, eligible)
@@ -167,7 +149,6 @@ func Counterexamples(draft markers.Draft, votes []markers.Vote, seats []config.S
 	return out
 }
 
-// voters are the ids of the seats with the vote right, in seat order.
 func voters(seats []config.Seat) []string {
 	var ids []string
 	for _, s := range seats {
@@ -178,7 +159,6 @@ func voters(seats []config.Seat) []string {
 	return ids
 }
 
-// ballotsOn maps each eligible seat's latest vote on version to its rows by row id.
 func ballotsOn(version int, votes []markers.Vote, eligible []string) map[string]map[string]markers.VoteRow {
 	out := map[string]map[string]markers.VoteRow{}
 	for _, v := range votes {
