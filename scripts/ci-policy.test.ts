@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   images,
   isDocsOnlyPlan,
   parsePlan,
+  prepareSmokeConfig,
   renderSummary,
   shellScripts,
   suites,
@@ -22,6 +23,8 @@ import {
 const repoRoot = new URL("../", import.meta.url);
 const workflowDir = new URL(".github/workflows/", repoRoot);
 const script = new URL("./ci.ts", import.meta.url).pathname;
+const prepareOmpScript = new URL("./prepare-omp-dir.sh", import.meta.url).pathname;
+const exampleConfigDir = new URL("config.example/", repoRoot).pathname;
 
 type Node = Record<string, unknown>;
 
@@ -144,7 +147,7 @@ describe("rule 2: shared configuration runs every suite", () => {
 
 describe("rule 3: a docs-only change keeps the PR test check and skips the heavy suites", () => {
   test("markdown at the root and component READMEs select no suite", () => {
-    const plan = planFor(["README.md", "services/council/README.md", "apps/console/README.md", "packages/omprpc/README.md"]);
+    const plan = planFor(["README.md", "services/council/README.md", "services/qa/README.md", "apps/console/README.md", "packages/omprpc/README.md"]);
     expect(plan.full).toBe(false);
     expect(plan.suites).toEqual(selection([]));
     expect(isDocsOnlyPlan(plan)).toBe(true);
@@ -194,7 +197,7 @@ describe("plan routing", () => {
     const cases: [string, readonly SuiteId[]][] = [
       ["packages/omprpc/rpc.go", ["go", "containers"]],
       ["services/council/internal/daemon/daemon.go", ["go", "containers"]],
-      ["services/guardians/plugin/index.ts", ["go", "containers"]],
+      ["services/qa/plugin/index.ts", ["go", "containers"]],
       ["apps/console/App.tsx", ["console"]],
       ["apps/console/ext/meerkat-native/src/lib.rs", ["console"]],
       ["apps/console/deploy/install-macos.sh", ["console"]],
@@ -399,6 +402,8 @@ describe("release.yml", () => {
     expect(script).toContain('environment: "meerkat"');
     expect(script).toContain("required_contexts: []");
     expect(script).toContain("auto_merge: false");
+    expect(script).toContain('"meerkat-qa": "\\($registry)/meerkat-qa:\\($tag)"');
+    expect(script).not.toContain("meerkat-guardians");
   });
 
   test("only the publishing and deployment jobs hold write permissions", () => {
@@ -473,10 +478,95 @@ describe("mise and the fast gate", () => {
       ".: bun test ./scripts/ci-policy.test.ts",
       `.: go test -race -count=1 ${goModules.map((module) => `./${module}/...`).join(" ")}`,
       "services/council/plugin: bun test",
-      "services/guardians/plugin: bun test",
+      "services/qa/plugin: bun test",
       ...shellScripts.map((path) => `.: sh -n ${path}`),
     ]);
+    expect(images).toEqual(["meerkat-council", "meerkat-qa", "meerkat-web"]);
     expect(goModules).toHaveLength(6);
+    expect(goModules).toContain("services/qa");
+    expect(goModules).not.toContain("services/guardians");
     for (const image of images) expect(shellScripts).toContain(`deploy/images/${image}/entrypoint.sh`);
+  });
+});
+
+describe("prepare-omp-dir.sh", () => {
+  test("prepares omp directories for qa and council and links credentials", () => {
+    withTempDir((dir) => {
+      const configRoot = join(dir, "config");
+      const credDir = join(dir, "cred");
+      cpSync(exampleConfigDir, configRoot, { recursive: true });
+      mkdirSync(credDir, { recursive: true });
+      writeFileSync(join(credDir, "agent.db"), "db");
+      writeFileSync(join(credDir, "models.yml"), "providers: {}\n");
+
+      for (const component of ["qa", "council"] as const) {
+        const agentDir = join(dir, `omp-${component}`);
+        const runtimePath = join(configRoot, component, "runtime.yaml");
+        const runtime = asNode(Bun.YAML.parse(readFileSync(runtimePath, "utf8")), runtimePath);
+        const omp = asNode(runtime.omp, `${component}.omp`);
+        omp.agentDir = agentDir;
+        writeFileSync(runtimePath, `${JSON.stringify(runtime, null, 2)}\n`);
+
+        const result = Bun.spawnSync(["sh", prepareOmpScript, component, configRoot], {
+          env: { ...process.env, MEERKAT_OMP_CRED_DIR: credDir },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout.toString().trim()).toBe(`prepared ${component} ${agentDir}`);
+        expect(readFileSync(join(agentDir, "config.yml"), "utf8")).toBe(
+          readFileSync(join(configRoot, component, "omp/config.yml"), "utf8"),
+        );
+        for (const name of ["agent.db", "agent.db-wal", "agent.db-shm", "models.yml"]) {
+          expect(readlinkSync(join(agentDir, name))).toBe(join(credDir, name));
+        }
+      }
+    });
+  });
+
+  test("rejects guardians and invalid arguments with exit code 2 and updated usage", () => {
+    withTempDir((dir) => {
+      const rejected = Bun.spawnSync(["sh", prepareOmpScript, "guardians", dir], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(rejected.exitCode).toBe(2);
+      expect(rejected.stderr.toString()).toContain("<council|qa> <config-root>");
+      expect(rejected.stderr.toString()).not.toContain("guardians");
+
+      const wrongArity = Bun.spawnSync(["sh", prepareOmpScript, "qa"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(wrongArity.exitCode).toBe(2);
+      expect(wrongArity.stderr.toString()).toContain("<council|qa> <config-root>");
+    });
+  });
+});
+
+describe("container smoke configuration", () => {
+  test("prepareSmokeConfig rewrites council qaURL and qa container runtime paths", () => {
+    withTempDir((dir) => {
+      const smokeConfig = join(dir, "config");
+      prepareSmokeConfig(smokeConfig, exampleConfigDir);
+
+      const council = asNode(
+        Bun.YAML.parse(readFileSync(join(smokeConfig, "council/runtime.yaml"), "utf8")),
+        "council/runtime.yaml",
+      );
+      expect(council.qaURL).toBe("http://qa:7410");
+      expect(council.guardiansURL).toBeUndefined();
+
+      const qa = asNode(
+        Bun.YAML.parse(readFileSync(join(smokeConfig, "qa/runtime.yaml"), "utf8")),
+        "qa/runtime.yaml",
+      );
+      expect(qa.listen).toBe("0.0.0.0:7410");
+      expect(qa.sessionsDir).toBe("/var/lib/meerkat-qa/sessions");
+      expect(qa.checkoutsDir).toBe("/var/lib/meerkat-qa/checkouts");
+      const qaOmp = asNode(qa.omp, "qa/runtime.yaml omp");
+      expect(qaOmp.agentDir).toBe("/var/lib/meerkat-qa/omp");
+      expect(qaOmp.extension).toBe("/opt/meerkat-qa/plugin/index.ts");
+    });
   });
 });

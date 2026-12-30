@@ -35,9 +35,9 @@ export type PathClass =
   | { readonly kind: "docs" }
   | { readonly kind: "suites"; readonly suites: readonly SuiteId[] };
 
-export type ImageName = "meerkat-council" | "meerkat-guardians" | "meerkat-web";
+export type ImageName = "meerkat-council" | "meerkat-qa" | "meerkat-web";
 
-export const images: readonly ImageName[] = ["meerkat-council", "meerkat-guardians", "meerkat-web"];
+export const images: readonly ImageName[] = ["meerkat-council", "meerkat-qa", "meerkat-web"];
 
 export const dockerfile = (image: ImageName): string => `deploy/images/${image}/Dockerfile`;
 
@@ -49,7 +49,7 @@ export const goModules: readonly string[] = [
   "packages/acprpc",
   "packages/authbridge",
   "services/council",
-  "services/guardians",
+  "services/qa",
 ];
 
 export type CheckStep = {
@@ -74,7 +74,7 @@ export const checkPrSteps: readonly CheckStep[] = [
   step(".", ["bun", "test", "./scripts/ci-policy.test.ts"]),
   step(".", ["go", "test", "-race", "-count=1", ...goModules.map((module) => `./${module}/...`)]),
   step("services/council/plugin", ["bun", "test"]),
-  step("services/guardians/plugin", ["bun", "test"]),
+  step("services/qa/plugin", ["bun", "test"]),
   ...shellScripts.map((script) => step(".", ["sh", "-n", script])),
 ];
 
@@ -461,8 +461,8 @@ const rewriteRuntime = (path: string, edit: (runtime: Mapping) => void): void =>
 
 const councilWebhookSecretFile = "/run/meerkat/council-webhook-secret";
 
-const prepareSmokeConfig = (dir: string): void => {
-  cpSync("config.example", dir, { recursive: true });
+export const prepareSmokeConfig = (dir: string, sourceDir = "config.example"): void => {
+  cpSync(sourceDir, dir, { recursive: true });
   rewriteRuntime(join(dir, "council/runtime.yaml"), (runtime) => {
     const app = mapping(runtime.app, "council/runtime.yaml app");
     app.listen = "0.0.0.0:7420";
@@ -471,18 +471,18 @@ const prepareSmokeConfig = (dir: string): void => {
     mapping(runtime.daemon, "council/runtime.yaml daemon").listen = "0.0.0.0:7421";
     runtime.sessionsDir = "/var/lib/meerkat-council/sessions";
     runtime.checkoutDir = "/var/lib/meerkat-council/checkouts";
-    runtime.guardiansURL = "http://guardians:7410";
+    runtime.qaURL = "http://qa:7410";
     const omp = mapping(runtime.omp, "council/runtime.yaml omp");
     omp.agentDir = "/var/lib/meerkat-council/omp";
     omp.extension = "/opt/meerkat-council/plugin/index.ts";
   });
-  rewriteRuntime(join(dir, "guardians/runtime.yaml"), (runtime) => {
+  rewriteRuntime(join(dir, "qa/runtime.yaml"), (runtime) => {
     runtime.listen = "0.0.0.0:7410";
-    runtime.sessionsDir = "/var/lib/meerkat-guardians/sessions";
-    runtime.checkoutsDir = "/var/lib/meerkat-guardians/checkouts";
-    const omp = mapping(runtime.omp, "guardians/runtime.yaml omp");
-    omp.agentDir = "/var/lib/meerkat-guardians/omp";
-    omp.extension = "/opt/meerkat-guardians/plugin/index.ts";
+    runtime.sessionsDir = "/var/lib/meerkat-qa/sessions";
+    runtime.checkoutsDir = "/var/lib/meerkat-qa/checkouts";
+    const omp = mapping(runtime.omp, "qa/runtime.yaml omp");
+    omp.agentDir = "/var/lib/meerkat-qa/omp";
+    omp.extension = "/opt/meerkat-qa/plugin/index.ts";
   });
   mkdirSync(join(dir, ".git"));
   writeFileSync(join(dir, ".git/HEAD"), "ref: refs/heads/main\n");
@@ -578,7 +578,7 @@ const buildImage = (image: ImageName, tag: string, site: string): void => {
 
 const credentialPaths: Readonly<Record<ImageName, readonly string[]>> = {
   "meerkat-council": ["/etc/meerkat", "/root/.omp"],
-  "meerkat-guardians": ["/etc/meerkat", "/root/.omp"],
+  "meerkat-qa": ["/etc/meerkat", "/root/.omp"],
   "meerkat-web": ["/etc/meerkat"],
 };
 
@@ -661,10 +661,10 @@ const runContainerSmoke = async (): Promise<number> => {
       `${join(secrets, "auth_token")}:/run/secrets/meerkat_auth_token:ro`,
     ];
 
-    const guardians = smoke.start("guardians", [
+    const qa = smoke.start("qa", [
       "--init",
       "--network-alias",
-      "guardians",
+      "qa",
       ...common,
       ...fileSecrets,
       "-e",
@@ -675,7 +675,7 @@ const runContainerSmoke = async (): Promise<number> => {
       `${smoke.volume}:/var/lib/meerkat-auth`,
       "-p",
       "127.0.0.1::7410",
-      tags["meerkat-guardians"],
+      tags["meerkat-qa"],
     ]);
     const daemon = smoke.start("council-daemon", [
       "--init",
@@ -710,7 +710,7 @@ const runContainerSmoke = async (): Promise<number> => {
       "-e",
       "COUNCIL_URL=http://council-daemon:7421",
       "-e",
-      "GUARDIANS_URL=http://guardians:7410",
+      "QA_URL=http://qa:7410",
       "-e",
       "DISPATCH_URL=http://127.0.0.1:9",
       "-p",
@@ -718,24 +718,24 @@ const runContainerSmoke = async (): Promise<number> => {
       tags["meerkat-web"],
     ]);
 
-    const guardiansURL = smoke.port(guardians, 7410);
+    const qaURL = smoke.port(qa, 7410);
     const daemonURL = smoke.port(daemon, 7421);
     const appURL = smoke.port(app, 7420);
     const webURL = smoke.port(web, 8088);
     const operator = { Authorization: `Bearer ${operatorToken}` };
 
-    await smoke.ready(guardians, `${guardiansURL}/v1/health`);
-    expectStatus("guardians GET /v1/health", await request(`${guardiansURL}/v1/health`), 200);
-    const guardiansAuth = expectStatus("guardians GET /v1/auth/status", await request(`${guardiansURL}/v1/auth/status`), 200);
-    expectTrue("guardians auth status lists omp providers", isRecord(JSON.parse(guardiansAuth.body).omp));
+    await smoke.ready(qa, `${qaURL}/v1/health`);
+    expectStatus("qa GET /v1/health", await request(`${qaURL}/v1/health`), 200);
+    const qaAuth = expectStatus("qa GET /v1/auth/status", await request(`${qaURL}/v1/auth/status`), 200);
+    expectTrue("qa auth status lists omp providers", isRecord(JSON.parse(qaAuth.body).omp));
     expectStatus(
-      "guardians POST /v1/bases/smoke/rewarm without the operator token",
-      await request(`${guardiansURL}/v1/bases/smoke/rewarm`, { method: "POST" }),
+      "qa POST /v1/prewarms/smoke/rewarm without the operator token",
+      await request(`${qaURL}/v1/prewarms/smoke/rewarm`, { method: "POST" }),
       401,
     );
     expectStatus(
-      "guardians POST /v1/bases/smoke/rewarm with the operator token from MEERKAT_AUTH_TOKEN_FILE",
-      await request(`${guardiansURL}/v1/bases/smoke/rewarm`, { method: "POST", headers: operator }),
+      "qa POST /v1/prewarms/smoke/rewarm with the operator token from MEERKAT_AUTH_TOKEN_FILE",
+      await request(`${qaURL}/v1/prewarms/smoke/rewarm`, { method: "POST", headers: operator }),
       404,
     );
 
@@ -756,7 +756,7 @@ const runContainerSmoke = async (): Promise<number> => {
 
     for (const [name, agentDir] of [
       [daemon, "/var/lib/meerkat-council/omp"],
-      [guardians, "/var/lib/meerkat-guardians/omp"],
+      [qa, "/var/lib/meerkat-qa/omp"],
     ] as const) {
       const probe = capture([
         "docker",
@@ -824,7 +824,7 @@ const runContainerSmoke = async (): Promise<number> => {
       403,
     );
     expectStatus("web GET /council/v1/health", await request(`${webURL}/council/v1/health`), 200);
-    expectStatus("web GET /guardians/v1/health", await request(`${webURL}/guardians/v1/health`), 200);
+    expectStatus("web GET /qa/v1/health", await request(`${webURL}/qa/v1/health`), 200);
     expectStatus(
       "web POST /council/v1/queue/rebuild injects MEERKAT_AUTH_TOKEN from /run/secrets",
       await request(`${webURL}/council/v1/queue/rebuild`, { method: "POST" }),
