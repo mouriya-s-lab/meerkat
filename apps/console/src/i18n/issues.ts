@@ -1,4 +1,4 @@
-import type { AgendaNode, IssueGroup, IssueHeading, IssueStatus, SettledMode } from "meerkat-native";
+import type { AgendaNode, FinishedMode, IssueGroup, IssueHeading, IssueStatus } from "meerkat-native";
 import { say } from "./index";
 import { queueState } from "./common";
 
@@ -13,10 +13,10 @@ export const issues = {
   progress: () => say("进度", "Progress"),
   deps: () => say("依赖", "Dependencies"),
   updated: () => say("更新", "Updated"),
-  human: () => say("人类", "Human"),
+  user: () => say("用户", "User"),
   state: () => say("状态", "State"),
-  humanOnly: () => say("仅人类议题", "Human issues only"),
-  settled: () => say("已了结", "Settled"),
+  userOnly: () => say("仅用户议题", "User issues only"),
+  finished: () => say("已完结", "Finished"),
   on: (on: boolean) => on ? say("开", "On") : say("关", "Off"),
   search: () => say("筛选议程号或标题", "Filter by agenda number or title"),
   empty: () => say("没有符合筛选的议题", "No issue matches the filters"),
@@ -27,37 +27,37 @@ export const issues = {
   notes: () => say("议会备注", "Council notes"),
   none: () => say("无", "None"),
   expand: () => say("展开", "Expand"),
-  folded: (n: number) => say(`${n} 个已了结议题已折叠`, `${n} settled ${n === 1 ? "issue" : "issues"} folded`),
+  folded: (n: number) => say(`${n} 个已完结议题已折叠`, `${n} finished ${n === 1 ? "issue" : "issues"} folded`),
   column: (i: number, n: number) =>
     i ? say(`等前置 · ${n}`, `Blocked · ${n}`) : say(`可推进 · ${n}`, `Can proceed · ${n}`),
-  count: (n: number, total: number) => say(`${n} 个未了结 · 共 ${total}`, `${n} unsettled · ${total} in all`),
+  count: (n: number, total: number) => say(`${n} 个未完结 · 共 ${total}`, `${n} unfinished · ${total} in all`),
   implemented: (n: AgendaNode) => say(`已实现 ${n.completed}/${n.total}`, `Implemented ${n.completed}/${n.total}`),
-  panel: (p: NonNullable<AgendaNode["panel"]>) =>
+  review: (r: NonNullable<AgendaNode["review"]>) =>
     say(
-      `第 ${p.round} 轮 · 已投 ${p.votes.length}/${p.votes.length + p.pending.length}`,
-      `Round ${p.round} · voted ${p.votes.length}/${p.votes.length + p.pending.length}`,
+      `第 ${r.round} 轮 · 已投 ${r.votes.length}/${r.votes.length + r.pending.length}`,
+      `Round ${r.round} · voted ${r.votes.length}/${r.votes.length + r.pending.length}`,
     ),
-  summary: (p: NonNullable<AgendaNode["panel"]>) =>
+  summary: (r: NonNullable<AgendaNode["review"]>) =>
     say(
-      `第 ${p.round} 轮${p.version === null ? "" : ` · 草案 v${p.version}`} · 已投 ${p.votes.length}/${
-        p.votes.length + p.pending.length
+      `第 ${r.round} 轮${r.version === null ? "" : ` · 草案 v${r.version}`} · 已投 ${r.votes.length}/${
+        r.votes.length + r.pending.length
       }`,
-      `Round ${p.round}${p.version === null ? "" : ` · draft v${p.version}`} · voted ${p.votes.length}/${
-        p.votes.length + p.pending.length
+      `Round ${r.round}${r.version === null ? "" : ` · draft v${r.version}`} · voted ${r.votes.length}/${
+        r.votes.length + r.pending.length
       }`,
     ),
   proposer: (name: string) => say(`提出者 ${name}`, `proposed by ${name}`),
   why: () => say("为什么还没开始", "Why it has not started"),
   waitsNothing: () =>
     say(
-      "前置都已了结，等议会下一轮召集。",
-      "Every prerequisite is settled; waiting for the council's next round.",
+      "前置都已完结，等议会下一轮评审。",
+      "Every prerequisite is finished; waiting for the council's next round.",
     ),
   waitsOn: (agenda: string, state: string) =>
     say(`等 ${agenda} 定案（${agenda} ${state}）。`, `Waits for ${agenda} to be decided (${agenda}: ${state}).`),
   pending: () => say("待投", "Pending"),
   voted: () => say("已投", "Voted"),
-  kind: (human: boolean) => human ? say("人类议题", "Human issue") : say("议程议题", "Agenda issue"),
+  kind: (user: boolean) => user ? say("用户议题", "User issue") : say("方案议题", "Proposal"),
   zoomIn: () => say("放大", "Zoom in"),
   zoomOut: () => say("缩小", "Zoom out"),
 };
@@ -69,17 +69,17 @@ export function groupName(g: IssueGroup | null): string {
     case "attention":
       return say("需要处理", "Needs action");
     case "deliberating":
-      return say("在审", "Deliberating");
+      return say("评审中", "Deliberating");
     case "ready":
-      return say("可召集", "Ready to convene");
+      return say("待评审", "Ready");
     case "waiting":
       return say("等待", "Waiting");
     case "closed":
-      return issues.settled();
+      return issues.finished();
   }
   return g satisfies never;
 }
-export function settledName(s: SettledMode): string {
+export function finishedName(s: FinishedMode): string {
   switch (s) {
     case "fold":
       return say("折叠", "Fold");

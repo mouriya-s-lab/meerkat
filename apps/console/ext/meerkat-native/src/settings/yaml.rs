@@ -251,9 +251,9 @@ mod tests {
         );
         check(
             MEERKAT,
-            set("filters.humanOnly", Node::Bool(true)),
-            "humanOnly: false",
-            "humanOnly: true",
+            set("filters.userOnly", Node::Bool(true)),
+            "userOnly: false",
+            "userOnly: true",
         );
         check(
             MEERKAT,

@@ -25,7 +25,7 @@ for (const lang of ["en", "zh"] as const) {
       await app.waitFor("id:rate");
       expect(app.texts().some((t) => /^\d{1,3}(,\d{3})* \/ \d{1,3}(,\d{3})*$/.test(t))).toBe(true);
       expect(app.texts()).toContain(lang === "zh" ? "议会" : "Council");
-      expect(app.texts()).toContain(lang === "zh" ? "守护" : "Guardians");
+      expect(app.texts()).toContain(lang === "zh" ? "问答" : "QA");
     });
   });
 }

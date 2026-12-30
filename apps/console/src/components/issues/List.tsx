@@ -27,7 +27,7 @@ export function Action(
 }
 
 export function progress(n: AgendaNode) {
-  if (n.status.kind === "queue" && n.status.state === "deliberating" && n.panel) return issues.panel(n.panel);
+  if (n.status.kind === "queue" && n.status.state === "deliberating" && n.review) return issues.review(n.review);
   if (n.total) return issues.implemented(n);
   if (n.status.kind === "queue" && (n.status.state === "failed" || n.status.state === "interrupted")) {
     return n.notes[0]?.split("\n")[0] ?? "";
@@ -67,8 +67,8 @@ function Row(props: { view: IssuesView; node: AgendaNode }) {
           >
             {n().title}
           </Text>
-          <If when={n().human}>
-            <Chip role="human">{issues.human()}</Chip>
+          <If when={n().user}>
+            <Chip role="human">{issues.user()}</Chip>
           </If>
         </View>
         <Small>{stateName(n().status, props.view.statusField)}</Small>

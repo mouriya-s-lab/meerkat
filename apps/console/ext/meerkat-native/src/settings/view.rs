@@ -169,7 +169,7 @@ pub struct SettingsProgramSync {
 #[serde(rename_all = "camelCase")]
 pub enum SettingsProgram {
     Council,
-    Guardians,
+    Qa,
     Meerkat,
 }
 
@@ -259,7 +259,7 @@ pub struct Inputs<'a> {
     pub branch: &'a str,
     pub listing: &'a Slot<Listing>,
     pub council: &'a Slot<Running>,
-    pub guardians: &'a Slot<Running>,
+    pub qa: &'a Slot<Running>,
     pub loaded: &'a [LoadedFile],
     pub older: BTreeSet<String>,
     pub readers: &'a Readers,
@@ -273,7 +273,7 @@ impl<'a> Inputs<'a> {
             branch: ready.config.config_repo.branch.as_str(),
             listing: &ready.store.listing,
             council: &ready.store.council.config,
-            guardians: &ready.store.guardians.config,
+            qa: &ready.store.qa.config,
             loaded: &ready.config.loaded,
             older: older_files(ready),
             readers: &ready.config.config_repo.readers,
@@ -502,8 +502,8 @@ fn sync(session: &Session, inputs: &Inputs<'_>) -> SettingsSync {
                 state: program_sync(inputs.council, listing),
             },
             SettingsProgramSync {
-                program: SettingsProgram::Guardians,
-                state: program_sync(inputs.guardians, listing),
+                program: SettingsProgram::Qa,
+                state: program_sync(inputs.qa, listing),
             },
             SettingsProgramSync {
                 program: SettingsProgram::Meerkat,
@@ -529,7 +529,7 @@ pub fn settings(session: &Session, inputs: &Inputs<'_>) -> SettingsView {
             SettingsCategoryId::Console
             | SettingsCategoryId::Repos
             | SettingsCategoryId::Council
-            | SettingsCategoryId::Guardians
+            | SettingsCategoryId::Qa
             | SettingsCategoryId::Delivery
             | SettingsCategoryId::Appearance => {
                 let (_, rest) = form_of(path, session.text(path), list.clone());
@@ -766,7 +766,7 @@ mod tests {
     struct World {
         listing: Slot<Listing>,
         council: Slot<Running>,
-        guardians: Slot<Running>,
+        qa: Slot<Running>,
         loaded: Vec<LoadedFile>,
         readers: Readers,
     }
@@ -781,7 +781,7 @@ mod tests {
                     meta: Meta::default(),
                 },
                 council: Slot::default(),
-                guardians: Slot::default(),
+                qa: Slot::default(),
                 loaded: Vec::new(),
                 readers: meerkat.config.readers,
             }
@@ -793,7 +793,7 @@ mod tests {
                 branch: "main",
                 listing: &self.listing,
                 council: &self.council,
-                guardians: &self.guardians,
+                qa: &self.qa,
                 loaded: &self.loaded,
                 older: BTreeSet::new(),
                 readers: &self.readers,
@@ -863,18 +863,18 @@ mod tests {
     fn a_reader_error_lands_under_its_field_and_the_rest_in_the_file_issues() {
         let world = World::new();
         let mut session = session();
-        assert_eq!(apply_edit(&mut session, COUNCIL, &set_number("maxConcurrentPanels", 0.0)), None);
-        assert!(session.draft(COUNCIL).unwrap().text.contains("maxConcurrentPanels: 0\n"));
+        assert_eq!(apply_edit(&mut session, COUNCIL, &set_number("maxConcurrentReviews", 0.0)), None);
+        assert!(session.draft(COUNCIL).unwrap().text.contains("maxConcurrentReviews: 0\n"));
         let ticket = session.begin_check().unwrap();
         assert!(session.finish_check(ticket.seq, vec![(Reader::Council, council_fail())]));
 
         let shown = file(&session, &world.inputs(), COUNCIL);
         assert!(shown.dirty);
-        let panels = field(&shown.form, "maxConcurrentPanels");
-        assert_eq!(panels.issues.len(), 1);
-        assert_eq!(panels.issues[0].reader, SettingsReader::Council);
+        let reviews = field(&shown.form, "maxConcurrentReviews");
+        assert_eq!(reviews.issues.len(), 1);
+        assert_eq!(reviews.issues[0].reader, SettingsReader::Council);
         assert_eq!(
-            panels.issues[0].message,
+            reviews.issues[0].message,
             ProblemView::Said {
                 text: "must be a positive integer".to_owned()
             }
@@ -908,9 +908,9 @@ mod tests {
             .unwrap();
         assert_eq!((council.dirty, council.errors), (1, 2));
 
-        assert_eq!(apply_edit(&mut session, COUNCIL, &set_number("maxConcurrentPanels", 3.0)), None);
+        assert_eq!(apply_edit(&mut session, COUNCIL, &set_number("maxConcurrentReviews", 3.0)), None);
         let shown = file(&session, &world.inputs(), COUNCIL);
-        assert!(field(&shown.form, "maxConcurrentPanels").issues.is_empty());
+        assert!(field(&shown.form, "maxConcurrentReviews").issues.is_empty());
         assert!(shown.issues.is_empty());
         let view = settings(&session, &world.inputs());
         assert!(view.summary.is_empty());
@@ -926,7 +926,7 @@ mod tests {
         let shown = file(&session, &world.inputs(), COUNCIL);
         assert!(matches!(shown.form, Some(SettingsForm::Invalid { .. })));
         assert!(matches!(
-            apply_edit(&mut session, COUNCIL, &set_number("maxConcurrentPanels", 1.0)),
+            apply_edit(&mut session, COUNCIL, &set_number("maxConcurrentReviews", 1.0)),
             Some(SettingsEditError::Parse { .. })
         ));
         let view = settings(&session, &world.inputs());
@@ -978,7 +978,7 @@ mod tests {
                 SettingsCategoryId::Console,
                 SettingsCategoryId::Repos,
                 SettingsCategoryId::Council,
-                SettingsCategoryId::Guardians,
+                SettingsCategoryId::Qa,
                 SettingsCategoryId::Delivery,
                 SettingsCategoryId::Appearance,
                 SettingsCategoryId::Other
@@ -998,8 +998,8 @@ mod tests {
                 "council/omp/prompts/ClaudeHigh.md",
                 "council/omp/prompts/Coordination.md",
                 "council/omp/prompts/LeadMentor.md",
-                "guardians/omp/config.yml",
-                "guardians/omp/prompts/product-opus.md"
+                "qa/omp/config.yml",
+                "qa/omp/prompts/product-opus.md"
             ]
         );
         assert!(view.categories[0].files[0].present);
@@ -1037,7 +1037,7 @@ mod tests {
             }),
             meta: Meta::default(),
         };
-        world.guardians.meta.error = Some(Failure::Said("connection refused".to_owned()));
+        world.qa.meta.error = Some(Failure::Said("connection refused".to_owned()));
         world.loaded = vec![LoadedFile {
             file: MEERKAT.to_owned(),
             sha: "0000".to_owned(),

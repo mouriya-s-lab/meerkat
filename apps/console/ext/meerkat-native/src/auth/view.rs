@@ -244,7 +244,7 @@ pub fn stores(sources: &[(ProgramId, Option<&Availability>)]) -> Vec<StoreView> 
                     "broken:{}",
                     match program {
                         ProgramId::Council => "council",
-                        ProgramId::Guardians => "guardians",
+                        ProgramId::Qa => "qa",
                     }
                 ),
                 store_id: None,
@@ -344,14 +344,14 @@ mod tests {
     }
 
     #[test]
-    fn daemons_sharing_a_store_show_one_card() {
+    fn services_sharing_a_store_show_one_card() {
         let council = shared("store-1", serde_json::Value::Null, serde_json::json!([flow("c1")]));
-        let guardians = shared("store-1", serde_json::json!({"loggedIn": true, "email": "op@example.com"}), serde_json::json!([flow("g1")]));
-        let stores = stores(&[(ProgramId::Council, Some(&council)), (ProgramId::Guardians, Some(&guardians))]);
+        let qa = shared("store-1", serde_json::json!({"loggedIn": true, "email": "op@example.com"}), serde_json::json!([flow("g1")]));
+        let stores = stores(&[(ProgramId::Council, Some(&council)), (ProgramId::Qa, Some(&qa))]);
         assert_eq!(stores.len(), 1);
         let store = &stores[0];
-        assert_eq!(store.programs, [ProgramId::Council, ProgramId::Guardians]);
-        assert_eq!(store.agy, Some(AgyView { program: ProgramId::Guardians, logged_in: true, email: Some("op@example.com".into()) }));
+        assert_eq!(store.programs, [ProgramId::Council, ProgramId::Qa]);
+        assert_eq!(store.agy, Some(AgyView { program: ProgramId::Qa, logged_in: true, email: Some("op@example.com".into()) }));
         let omp = store.omp.as_ref().unwrap();
         assert_eq!(omp.program, ProgramId::Council);
         assert_eq!(
@@ -359,19 +359,19 @@ mod tests {
             [("anthropic", ProviderAuth::Authenticated, 1), ("openai", ProviderAuth::Unauthenticated, 1), ("zai", ProviderAuth::Unlisted, 1)]
         );
         assert_eq!(omp.choices.len(), 3);
-        assert_eq!(store.flows.iter().map(|f| (f.program, f.id.as_str())).collect::<Vec<_>>(), [(ProgramId::Council, "c1"), (ProgramId::Guardians, "g1")]);
+        assert_eq!(store.flows.iter().map(|f| (f.program, f.id.as_str())).collect::<Vec<_>>(), [(ProgramId::Council, "c1"), (ProgramId::Qa, "g1")]);
         assert_eq!(
             problems(&stores),
-            [AuthProblem::SignedOut { runtime: AuthRuntime::Omp, provider: "openai".into(), name: "OpenAI".into(), programs: vec![ProgramId::Council, ProgramId::Guardians] }]
+            [AuthProblem::SignedOut { runtime: AuthRuntime::Omp, provider: "openai".into(), name: "OpenAI".into(), programs: vec![ProgramId::Council, ProgramId::Qa] }]
         );
     }
 
     #[test]
-    fn separate_stores_stay_apart_and_off_daemons_are_left_out() {
+    fn separate_stores_stay_apart_and_off_services_are_left_out() {
         let council = shared("store-c", serde_json::json!({"loggedIn": false}), serde_json::json!([]));
-        let guardians = shared("store-g", serde_json::json!({"loggedIn": true}), serde_json::json!([]));
-        let both = stores(&[(ProgramId::Council, Some(&council)), (ProgramId::Guardians, Some(&guardians))]);
-        assert_eq!(both.iter().map(|s| s.programs.clone()).collect::<Vec<_>>(), [vec![ProgramId::Council], vec![ProgramId::Guardians]]);
+        let qa = shared("store-g", serde_json::json!({"loggedIn": true}), serde_json::json!([]));
+        let both = stores(&[(ProgramId::Council, Some(&council)), (ProgramId::Qa, Some(&qa))]);
+        assert_eq!(both.iter().map(|s| s.programs.clone()).collect::<Vec<_>>(), [vec![ProgramId::Council], vec![ProgramId::Qa]]);
         assert_eq!(both[0].agy.as_ref().unwrap().email, None);
         assert!(problems(&both).contains(&AuthProblem::SignedOut {
             runtime: AuthRuntime::Agy,
@@ -379,16 +379,16 @@ mod tests {
             name: "Antigravity".into(),
             programs: vec![ProgramId::Council]
         }));
-        let one = stores(&[(ProgramId::Council, Some(&Availability::Off)), (ProgramId::Guardians, Some(&guardians)), (ProgramId::Council, None)]);
+        let one = stores(&[(ProgramId::Council, Some(&Availability::Off)), (ProgramId::Qa, Some(&qa)), (ProgramId::Council, None)]);
         assert_eq!(one.len(), 1);
-        assert_eq!(one[0].programs, [ProgramId::Guardians]);
+        assert_eq!(one[0].programs, [ProgramId::Qa]);
     }
 
     #[test]
     fn a_broken_store_is_its_own_card_and_a_problem() {
         let broken = Availability::Broken { message: "agy: agyauth: oauth_creds.json is not a valid token file".into() };
-        let all = stores(&[(ProgramId::Guardians, Some(&broken))]);
+        let all = stores(&[(ProgramId::Qa, Some(&broken))]);
         assert_eq!(all[0].health, StoreHealth::Broken { message: "agy: agyauth: oauth_creds.json is not a valid token file".into() });
-        assert_eq!(problems(&all), [AuthProblem::Broken { programs: vec![ProgramId::Guardians], message: "agy: agyauth: oauth_creds.json is not a valid token file".into() }]);
+        assert_eq!(problems(&all), [AuthProblem::Broken { programs: vec![ProgramId::Qa], message: "agy: agyauth: oauth_creds.json is not a valid token file".into() }]);
     }
 }

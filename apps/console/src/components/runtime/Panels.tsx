@@ -1,6 +1,6 @@
 import { Text, View } from "nsh";
 import type { RuntimeView, SourceId } from "meerkat-native";
-import { baseState, program, shell, status } from "../../i18n/common";
+import { prewarmState, program, shell, status } from "../../i18n/common";
 import { rt, reachLabel } from "../../i18n/runtime";
 import { ago, agoOf, hm, span } from "../../i18n/time";
 import { fetchSource, now, sourceState } from "../../state/console";
@@ -15,8 +15,8 @@ function Figure(props: { label: string; value: string | number }) {
 }
 
 export function Summary(props: { data: RuntimeView }) {
-  return <If when={sourceState("bases").loaded}><View class="flex-row flex-wrap gap-5 px-4 py-3">
-    <Figure label={baseState("ready")} value={`${props.data.ready}/${props.data.bases.length}`} />
+  return <If when={sourceState("prewarms").loaded}><View class="flex-row flex-wrap gap-5 px-4 py-3">
+    <Figure label={prewarmState("ready")} value={`${props.data.ready}/${props.data.prewarms.length}`} />
     <If when={props.data.incremental > 0}><Figure label={rt.incremental()} value={props.data.incremental} /></If>
     <Figure label={status.stale()} value={props.data.stale} />
     <Figure label={rt.oldest()} value={props.data.oldestWarm === null ? "—" : span(agoOf(props.data.oldestWarm, now()))} />
@@ -25,8 +25,8 @@ export function Summary(props: { data: RuntimeView }) {
 }
 
 export function Programs(props: { data: RuntimeView }) {
-  return <Panel title={rt.programs()}><Each of={props.data.programs}>{(h) => <View>
-    <Source id={h().program === "council" ? "councilHealth" : "guardiansHealth"} />
+  return <Panel title={rt.services()}><Each of={props.data.programs}>{(h) => <View>
+    <Source id={h().program === "council" ? "councilHealth" : "qaHealth"} />
     <Hairline /><View class="flex-row flex-wrap items-center gap-2 px-4 py-2">
       <Text class="font-semibold">{program(h().program)}</Text>
       <Chip role={h().reach === "unreachable" ? "fail" : h().reach === "online" ? "ok" : "neutral"}>{reachLabel(h().reach)}</Chip>

@@ -12,15 +12,15 @@ use crate::{
     console::{Console, Ready},
     gh::rate::{Api, Bucket},
     programs::{
-        Base, BaseDelta, BaseReload, BaseState, Freshness, Program, Session, SessionState, Usage,
-        UsageView,
+        Freshness, Prewarm, PrewarmDelta, PrewarmForkRead, PrewarmState, Program, Session,
+        SessionState, Usage, UsageView,
     },
     time,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum RuntimeBaseState {
+pub enum RuntimePrewarmState {
     Warming,
     Ready,
     Failed,
@@ -67,7 +67,7 @@ impl From<Freshness> for RuntimeFreshness {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeDelta {
-    base_commit: String,
+    prewarm_commit: String,
     head_commit: String,
     commits_behind: u32,
     changed_files: u32,
@@ -75,10 +75,10 @@ pub struct RuntimeDelta {
     diverged: bool,
 }
 
-impl From<&BaseDelta> for RuntimeDelta {
-    fn from(delta: &BaseDelta) -> Self {
+impl From<&PrewarmDelta> for RuntimeDelta {
+    fn from(delta: &PrewarmDelta) -> Self {
         RuntimeDelta {
-            base_commit: delta.base_commit.clone(),
+            prewarm_commit: delta.prewarm_commit.clone(),
             head_commit: delta.head_commit.clone(),
             commits_behind: delta.commits_behind,
             changed_files: delta.changed_files,
@@ -90,41 +90,41 @@ impl From<&BaseDelta> for RuntimeDelta {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct RuntimeReload {
-    base_read_bytes: f64,
-    base_context_tokens: f64,
+pub struct RuntimeForkRead {
+    prewarm_read_bytes: f64,
+    prewarm_context_tokens: f64,
     fork_samples: u32,
-    avg_reload_ratio: f64,
-    max_reload_ratio: f64,
+    avg_fork_read_ratio: f64,
+    max_fork_read_ratio: f64,
 }
 
-impl From<BaseReload> for RuntimeReload {
-    fn from(reload: BaseReload) -> Self {
-        RuntimeReload {
-            base_read_bytes: reload.base_read_bytes as f64,
-            base_context_tokens: reload.base_context_tokens as f64,
-            fork_samples: reload.fork_samples,
-            avg_reload_ratio: reload.avg_reload_ratio,
-            max_reload_ratio: reload.max_reload_ratio,
+impl From<PrewarmForkRead> for RuntimeForkRead {
+    fn from(fork_read: PrewarmForkRead) -> Self {
+        RuntimeForkRead {
+            prewarm_read_bytes: fork_read.prewarm_read_bytes as f64,
+            prewarm_context_tokens: fork_read.prewarm_context_tokens as f64,
+            fork_samples: fork_read.fork_samples,
+            avg_fork_read_ratio: fork_read.avg_fork_read_ratio,
+            max_fork_read_ratio: fork_read.max_fork_read_ratio,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct RuntimeBase {
+pub struct RuntimePrewarm {
     id: String,
-    guardian: String,
+    agent: String,
     repo: String,
     model: String,
     session: Option<String>,
-    state: RuntimeBaseState,
+    state: RuntimePrewarmState,
     freshness: Option<RuntimeFreshness>,
     delta: Option<RuntimeDelta>,
-    reload: Option<RuntimeReload>,
+    fork_read: Option<RuntimeForkRead>,
     stale: bool,
     stale_reason: String,
-    fork_degraded: bool,
+    summary_fallback: bool,
     error: Option<String>,
     last_failure: Option<WarmFailure>,
     warmed_at: Option<String>,
@@ -160,7 +160,7 @@ pub struct RuntimeBucket {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeView {
     hours: u32,
-    bases: Vec<RuntimeBase>,
+    prewarms: Vec<RuntimePrewarm>,
     ready: usize,
     incremental: usize,
     stale: usize,
@@ -187,7 +187,7 @@ fn bucket_view(api: Api, bucket: Bucket, threshold: u8) -> RuntimeBucket {
     }
 }
 
-fn bases_view(bases: &[Base], sessions: &[Session], since: f64) -> Vec<RuntimeBase> {
+fn prewarms_view(prewarms: &[Prewarm], sessions: &[Session], since: f64) -> Vec<RuntimePrewarm> {
     let mut children = BTreeMap::<&str, Vec<(Timestamp, &Session)>>::new();
     for s in sessions {
         if let (Some(parent), Some(at)) = (s.parent.as_deref(), time::parse(&s.started_at))
@@ -199,43 +199,43 @@ fn bases_view(bases: &[Base], sessions: &[Session], since: f64) -> Vec<RuntimeBa
     for forks in children.values_mut() {
         forks.sort_by_key(|(at, _)| Reverse(*at));
     }
-    let mut ordered: Vec<_> = bases
+    let mut ordered: Vec<_> = prewarms
         .iter()
-        .map(|b| (b, b.warmed_at.as_deref().and_then(time::parse)))
+        .map(|p| (p, p.warmed_at.as_deref().and_then(time::parse)))
         .collect();
-    ordered.sort_by_key(|(b, at)| (&b.repo, &b.guardian, Reverse(*at)));
+    ordered.sort_by_key(|(p, at)| (&p.repo, &p.agent, Reverse(*at)));
     ordered
         .into_iter()
-        .map(|(b, at)| {
-            let forks = b
+        .map(|(p, at)| {
+            let forks = p
                 .session
                 .as_deref()
                 .and_then(|s| children.get(s))
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            RuntimeBase {
-                id: b.id.clone(),
-                guardian: b.guardian.clone(),
-                repo: b.repo.clone(),
-                model: b.model.clone(),
-                session: b.session.clone(),
-                state: match b.state {
-                    BaseState::Warming => RuntimeBaseState::Warming,
-                    BaseState::Ready => RuntimeBaseState::Ready,
-                    BaseState::Failed => RuntimeBaseState::Failed,
+            RuntimePrewarm {
+                id: p.id.clone(),
+                agent: p.agent.clone(),
+                repo: p.repo.clone(),
+                model: p.model.clone(),
+                session: p.session.clone(),
+                state: match p.state {
+                    PrewarmState::Warming => RuntimePrewarmState::Warming,
+                    PrewarmState::Ready => RuntimePrewarmState::Ready,
+                    PrewarmState::Failed => RuntimePrewarmState::Failed,
                 },
-                freshness: b.effective_freshness().map(RuntimeFreshness::from),
-                delta: b.delta.as_ref().map(RuntimeDelta::from),
-                reload: b.reload.map(RuntimeReload::from),
-                stale: b.needs_rewarm(),
-                stale_reason: b.stale_reason.clone(),
-                fork_degraded: b.fork_degraded,
-                error: b.error.clone(),
-                last_failure: b.rewarm_failed().map(|last| WarmFailure {
+                freshness: p.effective_freshness().map(RuntimeFreshness::from),
+                delta: p.delta.as_ref().map(RuntimeDelta::from),
+                fork_read: p.fork_read.map(RuntimeForkRead::from),
+                stale: p.needs_rewarm(),
+                stale_reason: p.stale_reason.clone(),
+                summary_fallback: p.summary_fallback,
+                error: p.error.clone(),
+                last_failure: p.rewarm_failed().map(|last| WarmFailure {
                     at: last.at.clone(),
                     error: last.error.clone(),
                 }),
-                warmed_at: b.warmed_at.clone(),
+                warmed_at: p.warmed_at.clone(),
                 warmed_ms: at.map(|at| at.as_millisecond() as f64),
                 fork_count: forks.len(),
                 failed_forks: forks
@@ -270,16 +270,16 @@ fn bases_view(bases: &[Base], sessions: &[Session], since: f64) -> Vec<RuntimeBa
 fn build(ready: &Ready, now: f64) -> RuntimeView {
     let hours = ready.config.attention.session_failure_hours.get();
     let since = now - f64::from(hours) * 3_600_000.0;
-    let bases = bases_view(
+    let prewarms = prewarms_view(
         ready
             .store
-            .bases
+            .prewarms
             .data()
             .map(Vec::as_slice)
             .unwrap_or_default(),
         ready
             .store
-            .program(Program::Guardians)
+            .program(Program::Qa)
             .sessions
             .data()
             .map(Vec::as_slice)
@@ -287,7 +287,7 @@ fn build(ready: &Ready, now: f64) -> RuntimeView {
         since,
     );
     let mut limited_sessions = 0;
-    let programs = [Program::Council, Program::Guardians]
+    let programs = [Program::Council, Program::Qa]
         .into_iter()
         .map(|program| {
             let slots = ready.store.program(program);
@@ -322,18 +322,18 @@ fn build(ready: &Ready, now: f64) -> RuntimeView {
         .collect();
     RuntimeView {
         hours,
-        ready: bases
+        ready: prewarms
             .iter()
-            .filter(|b| b.state == RuntimeBaseState::Ready)
+            .filter(|p| p.state == RuntimePrewarmState::Ready)
             .count(),
-        incremental: bases
+        incremental: prewarms
             .iter()
-            .filter(|b| b.freshness == Some(RuntimeFreshness::Incremental))
+            .filter(|p| p.freshness == Some(RuntimeFreshness::Incremental))
             .count(),
-        stale: bases.iter().filter(|b| b.stale).count(),
-        oldest_warm: bases.iter().filter_map(|b| b.warmed_ms).reduce(f64::min),
-        forks: bases.iter().map(|b| b.fork_count).sum(),
-        bases,
+        stale: prewarms.iter().filter(|p| p.stale).count(),
+        oldest_warm: prewarms.iter().filter_map(|p| p.warmed_ms).reduce(f64::min),
+        forks: prewarms.iter().map(|p| p.fork_count).sum(),
+        prewarms,
         programs,
         buckets: ready
             .store
@@ -383,19 +383,19 @@ mod tests {
 
     #[test]
     fn fork_membership_and_chronology_use_parsed_instants() {
-        let base = |id, session, at| {
-            serde_json::from_value(json!({"id":id,"guardian":"g","repo":"r","model":"m","session":session,"state":"warming","stale":true,"warmedAt":at,"lastWarm":{"at":"2026-11-07T10:01:00Z","outcome":"failed","error":"busy"}})).unwrap()
+        let prewarm = |id, session, at| {
+            serde_json::from_value(json!({"id":id,"agent":"g","repo":"r","model":"m","session":session,"state":"warming","stale":true,"warmedAt":at,"lastWarm":{"at":"2026-11-07T10:01:00Z","outcome":"failed","error":"busy"}})).unwrap()
         };
         let session = |id, parent, at| {
-            serde_json::from_value(json!({"id":id,"parent":parent,"startedAt":at,"state":"failed","kind":"ask","label":"ask x","model":"m"})).unwrap()
+            serde_json::from_value(json!({"id":id,"parent":parent,"startedAt":at,"state":"failed","kind":"question","label":"question x","model":"m"})).unwrap()
         };
         let start = "2026-11-07T10:00:00Z";
         let later = "2026-11-07T10:00:00.5Z";
         let newest = "2026-11-07T10:00:00.500000001Z";
-        let bases = [
-            base("early", Some("p"), start),
-            base("late", None, later),
-            base("latest", None, newest),
+        let prewarms = [
+            prewarm("early", Some("p"), start),
+            prewarm("late", None, later),
+            prewarm("latest", None, newest),
         ];
         let sessions = [
             session("equal", Some("p"), start),
@@ -405,7 +405,7 @@ mod tests {
             session("unrelated", Some("early"), later),
             session("root", None, later),
         ];
-        let rows = bases_view(&bases, &sessions, time::parse_ms(start).unwrap());
+        let rows = prewarms_view(&prewarms, &sessions, time::parse_ms(start).unwrap());
         assert_eq!(
             rows.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
             ["latest", "late", "early"]
@@ -417,7 +417,7 @@ mod tests {
             ["newest", "late", "equal"]
         );
         assert_eq!((b.fork_count, b.failed_forks), (3, 3));
-        assert!(b.stale && b.state == RuntimeBaseState::Warming);
+        assert!(b.stale && b.state == RuntimePrewarmState::Warming);
         assert_eq!(
             b.last_failure.as_ref().unwrap().error.as_deref(),
             Some("busy")
@@ -425,70 +425,70 @@ mod tests {
     }
 
     #[test]
-    fn a_base_card_sums_the_cache_usage_of_its_forks_in_the_window() {
-        let base: Base = serde_json::from_value(json!({"id":"b","guardian":"g","repo":"r","model":"m","session":"p","state":"ready","stale":false,"warmedAt":"2026-11-07T10:00:00Z","forkDegraded":true})).unwrap();
+    fn a_prewarm_card_sums_the_cache_usage_of_its_forks_in_the_window() {
+        let prewarm: Prewarm = serde_json::from_value(json!({"id":"b","agent":"g","repo":"r","model":"m","session":"p","state":"ready","stale":false,"warmedAt":"2026-11-07T10:00:00Z","summaryFallback":true})).unwrap();
         let session = |id: &str, at: &str, usage: serde_json::Value| {
-            serde_json::from_value::<Session>(json!({"id":id,"parent":"p","startedAt":at,"state":"done","kind":"proxy","label":id,"model":"m","usage":usage})).unwrap()
+            serde_json::from_value::<Session>(json!({"id":id,"parent":"p","startedAt":at,"state":"done","kind":"lookup","label":id,"model":"m","usage":usage})).unwrap()
         };
         let sessions = [
             session("a", "2026-11-07T10:10:00Z", json!({"inputTokens":100,"cacheReadTokens":800,"cacheWriteTokens":100,"cacheHitRatio":0.8})),
             session("b", "2026-11-07T10:20:00Z", json!({"inputTokens":300,"cacheReadTokens":600,"cacheWriteTokens":100,"cacheHitRatio":0.6})),
             session("old", "2026-11-07T09:00:00Z", json!({"inputTokens":1000,"cacheReadTokens":0,"cacheWriteTokens":0,"cacheHitRatio":0.0})),
         ];
-        let rows = bases_view(&[base], &sessions, time::parse_ms("2026-11-07T10:00:00Z").unwrap());
+        let rows = prewarms_view(&[prewarm], &sessions, time::parse_ms("2026-11-07T10:00:00Z").unwrap());
         let usage = rows[0].usage.unwrap();
         assert_eq!((usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (400., 1400., 200.));
         assert_eq!(usage.cache_hit_ratio, 0.7);
-        assert!(rows[0].fork_degraded);
-        assert_eq!(bases_view(&[], &sessions, 0.0), []);
+        assert!(rows[0].summary_fallback);
+        assert_eq!(prewarms_view(&[], &sessions, 0.0), []);
     }
 
     #[test]
-    fn bases_view_maps_freshness_delta_reload_and_legacy_defaults() {
-        let incremental: Base = serde_json::from_value(json!({
+    fn prewarms_view_maps_freshness_delta_fork_read_and_defaults() {
+        let incremental: Prewarm = serde_json::from_value(json!({
             "id": "inc",
-            "guardian": "g",
+            "agent": "g",
             "repo": "r",
             "model": "m",
             "session": "p1",
             "state": "ready",
             "freshness": "incremental",
             "delta": {
-                "baseCommit": "1111111",
+                "prewarmCommit": "1111111",
                 "headCommit": "2222222",
                 "commitsBehind": 3,
                 "changedFiles": 4,
                 "synced": true,
                 "diverged": false
             },
-            "reload": {
-                "baseReadBytes": 16384,
-                "baseContextTokens": 4200,
+            "forkRead": {
+                "prewarmReadBytes": 16384,
+                "prewarmContextTokens": 4200,
                 "forkSamples": 2,
-                "avgReloadRatio": 0.12,
-                "maxReloadRatio": 0.18
+                "avgForkReadRatio": 0.12,
+                "maxForkReadRatio": 0.18
             },
             "stale": false,
             "staleReason": "branch main moved 1111111 -> 2222222",
             "warmedAt": "2026-11-07T10:20:00Z"
         }))
         .unwrap();
-        let recommended: Base = serde_json::from_value(json!({
+        let recommended: Prewarm = serde_json::from_value(json!({
             "id": "rec",
-            "guardian": "g",
+            "agent": "g",
             "repo": "r",
             "model": "m",
             "session": "p2",
             "state": "ready",
             "freshness": "rewarm_recommended",
             "stale": true,
-            "staleReason": "reload ratio 42% >= 35%",
+            "staleReason": "fork read ratio 42% reached threshold 35%",
             "warmedAt": "2026-11-07T10:15:00Z"
         }))
         .unwrap();
-        let legacy: Base = serde_json::from_value(json!({
+        let stale_only: Prewarm = serde_json::from_value(json!({
             "id": "old",
-            "guardian": "g",
+            "agent": "g",
             "repo": "r",
             "model": "m",
             "session": "p3",
@@ -498,18 +498,18 @@ mod tests {
             "warmedAt": "2026-11-07T10:10:00Z"
         }))
         .unwrap();
-        let rows = bases_view(&[incremental, recommended, legacy], &[], 0.0);
+        let rows = prewarms_view(&[incremental, recommended, stale_only], &[], 0.0);
         assert_eq!(rows[0].freshness, Some(RuntimeFreshness::Incremental));
         assert!(!rows[0].stale);
         assert_eq!(rows[0].delta.as_ref().unwrap().commits_behind, 3);
         assert_eq!(rows[0].delta.as_ref().unwrap().changed_files, 4);
-        assert_eq!(rows[0].reload.unwrap().base_read_bytes, 16384.0);
-        assert_eq!(rows[0].reload.unwrap().avg_reload_ratio, 0.12);
+        assert_eq!(rows[0].fork_read.unwrap().prewarm_read_bytes, 16384.0);
+        assert_eq!(rows[0].fork_read.unwrap().avg_fork_read_ratio, 0.12);
         assert_eq!(rows[1].freshness, Some(RuntimeFreshness::RewarmRecommended));
         assert!(rows[1].stale);
         assert_eq!(rows[2].freshness, Some(RuntimeFreshness::Stale));
         assert!(rows[2].stale);
         assert!(rows[2].delta.is_none());
-        assert!(rows[2].reload.is_none());
+        assert!(rows[2].fork_read.is_none());
     }
 }

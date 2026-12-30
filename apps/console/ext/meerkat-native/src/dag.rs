@@ -7,7 +7,7 @@ use crate::{
         IssueRef,
         project::{IssueState, Kind, ProjectItem, Proposer, Status, SubIssues},
     },
-    programs::{PanelProgress, QueueEntry, QueueState},
+    programs::{QueueEntry, QueueState, ReviewProgress},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -18,8 +18,8 @@ pub enum Council<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeKind {
-    Human,
-    Agenda,
+    User,
+    Proposal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +73,7 @@ impl NodeState {
 
     pub fn closed(&self) -> bool {
         match self {
-            NodeState::Queue(state) => state.settled(),
+            NodeState::Queue(state) => state.finished(),
             NodeState::Project { status, issue_closed, .. } => {
                 *issue_closed || matches!(status, Some(Status::Done | Status::Superseded))
             }
@@ -102,7 +102,7 @@ pub struct Node {
     pub agenda: Option<String>,
     pub proposer: Option<Proposer>,
     pub state: NodeState,
-    pub panel: Option<PanelProgress>,
+    pub review: Option<ReviewProgress>,
     pub sub_issues: SubIssues,
     pub blocked_by: Vec<IssueRef>,
     pub notes: Vec<String>,
@@ -162,7 +162,7 @@ pub fn build(
     items: &[ProjectItem],
     council: Council<'_>,
     agenda: &RepoName,
-    human_only: bool,
+    user_only: bool,
 ) -> Graph {
     let queue: HashMap<&IssueRef, &QueueEntry> = match council {
         Council::Queue(entries) => entries.iter().map(|e| (&e.reference, e)).collect(),
@@ -173,8 +173,8 @@ pub fn build(
         .filter(|item| item.issue.repo == *agenda)
         .filter_map(|item| {
             let kind = match item.kind {
-                Some(Kind::Human) => NodeKind::Human,
-                Some(Kind::Agenda) => NodeKind::Agenda,
+                Some(Kind::User) => NodeKind::User,
+                Some(Kind::Proposal) => NodeKind::Proposal,
                 Some(Kind::Implementation | Kind::Other(_)) | None => return None,
             };
             let entry = queue.get(&item.issue);
@@ -201,7 +201,7 @@ pub fn build(
                 agenda: item.agenda.clone(),
                 proposer: item.proposer.clone(),
                 state,
-                panel: entry.and_then(|e| e.panel.clone()),
+                review: entry.and_then(|e| e.review.clone()),
                 sub_issues: item.sub_issues,
                 blocked_by: item.blocked_by.clone(),
                 notes: entry.map(|e| e.notes.clone()).unwrap_or_default(),
@@ -210,7 +210,7 @@ pub fn build(
         .collect();
     all.sort_by(queue_order);
     let edges = edges_of(&all);
-    let shown = shown(&all, &edges, human_only);
+    let shown = shown(&all, &edges, user_only);
     let hidden = shown.iter().filter(|shown| !**shown).count();
     let mut renumber = vec![None; all.len()];
     let mut nodes = Vec::new();
@@ -250,8 +250,8 @@ fn edges_of(nodes: &[Node]) -> Vec<Edge> {
                 continue;
             };
             let kind = match nodes[from].kind {
-                NodeKind::Human => EdgeKind::Prerequisite,
-                NodeKind::Agenda => EdgeKind::Ignored {
+                NodeKind::User => EdgeKind::Prerequisite,
+                NodeKind::Proposal => EdgeKind::Ignored {
                     notes: node
                         .notes
                         .iter()
@@ -276,12 +276,12 @@ fn names(note: &str, issue: &IssueRef) -> bool {
     })
 }
 
-fn shown(nodes: &[Node], edges: &[Edge], human_only: bool) -> Vec<bool> {
+fn shown(nodes: &[Node], edges: &[Edge], user_only: bool) -> Vec<bool> {
     let mut keep: Vec<bool> = nodes
         .iter()
-        .map(|n| !human_only || n.kind == NodeKind::Human)
+        .map(|n| !user_only || n.kind == NodeKind::User)
         .collect();
-    if human_only {
+    if user_only {
         let mut next: Vec<usize> = (0..nodes.len()).filter(|&i| keep[i]).collect();
         while let Some(from) = next.pop() {
             for edge in edges {
@@ -296,8 +296,8 @@ fn shown(nodes: &[Node], edges: &[Edge], human_only: bool) -> Vec<bool> {
 }
 
 fn queue_order(a: &Node, b: &Node) -> std::cmp::Ordering {
-    (a.kind != NodeKind::Human)
-        .cmp(&(b.kind != NodeKind::Human))
+    (a.kind != NodeKind::User)
+        .cmp(&(b.kind != NodeKind::User))
         .then_with(|| agenda_key(a).cmp(&agenda_key(b)))
         .then_with(|| a.issue.cmp(&b.issue))
 }
@@ -568,7 +568,7 @@ pub fn route(from: Rect, to: Rect) -> [(f32, f32); 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{gh::project::IssueState, programs::AgendaKind};
+    use crate::{gh::project::IssueState, programs::IssueKind};
 
     fn repo(name: &str) -> RepoName {
         RepoName::try_from(name.to_owned()).unwrap()
@@ -593,7 +593,7 @@ mod tests {
             status: Some(Status::Todo),
             kind: Some(kind),
             agenda: (!agenda.is_empty()).then(|| agenda.to_owned()),
-            proposer: Some(Proposer::Human),
+            proposer: Some(Proposer::User),
             parent: None,
             blocked_by: blocked_by.iter().map(|&b| issue(b)).collect(),
             sub_issues: SubIssues {
@@ -608,12 +608,12 @@ mod tests {
         QueueEntry {
             reference: issue(n),
             agenda: None,
-            kind: AgendaKind::Agenda,
+            kind: IssueKind::Proposal,
             status: None,
             blocked_by: Vec::new(),
             state,
             notes: notes.iter().map(|n| (*n).to_owned()).collect(),
-            panel: None,
+            review: None,
         }
     }
 
@@ -622,13 +622,13 @@ mod tests {
     }
 
     fn fixture() -> Vec<ProjectItem> {
-        let mut decided = item(6, Kind::Agenda, "D6", &[]);
+        let mut decided = item(6, Kind::Proposal, "D6", &[]);
         decided.status = Some(Status::Done);
         vec![
-            item(4, Kind::Agenda, "D4", &[3]),
-            item(3, Kind::Agenda, "D3", &[2]),
-            item(2, Kind::Human, "D2", &[1]),
-            item(1, Kind::Human, "D1", &[]),
+            item(4, Kind::Proposal, "D4", &[3]),
+            item(3, Kind::Proposal, "D3", &[2]),
+            item(2, Kind::User, "D2", &[1]),
+            item(1, Kind::User, "D1", &[]),
             decided,
             item(7, Kind::Implementation, "", &[]),
             ProjectItem {
@@ -636,7 +636,7 @@ mod tests {
                     repo: repo("o/code"),
                     number: 1,
                 },
-                ..item(1, Kind::Agenda, "D9", &[])
+                ..item(1, Kind::Proposal, "D9", &[])
             },
         ]
     }
@@ -652,11 +652,11 @@ mod tests {
     #[test]
     fn nodes_are_in_queue_order() {
         let items = vec![
-            item(5, Kind::Agenda, "", &[]),
-            item(4, Kind::Agenda, "D10", &[]),
-            item(3, Kind::Agenda, "D2", &[]),
-            item(2, Kind::Human, "D30", &[]),
-            item(1, Kind::Agenda, "", &[]),
+            item(5, Kind::Proposal, "", &[]),
+            item(4, Kind::Proposal, "D10", &[]),
+            item(3, Kind::Proposal, "D2", &[]),
+            item(2, Kind::User, "D30", &[]),
+            item(1, Kind::Proposal, "", &[]),
         ];
         let graph = build(&items, Council::Unreachable, &repo("o/agenda"), false);
         let order: Vec<u64> = graph.nodes.iter().map(|n| n.issue.number).collect();
@@ -695,10 +695,10 @@ mod tests {
     #[test]
     fn the_fold_names_the_chains_among_closed_issues() {
         let mut items = vec![
-            item(1, Kind::Human, "D1", &[]),
-            item(2, Kind::Human, "D2", &[1]),
-            item(3, Kind::Agenda, "D3", &[2]),
-            item(4, Kind::Agenda, "D4", &[]),
+            item(1, Kind::User, "D1", &[]),
+            item(2, Kind::User, "D2", &[1]),
+            item(3, Kind::Proposal, "D3", &[2]),
+            item(4, Kind::Proposal, "D4", &[]),
         ];
         for item in &mut items {
             item.status = Some(Status::Done);
@@ -713,9 +713,9 @@ mod tests {
     #[test]
     fn the_longest_chain_wins_over_a_shorter_one() {
         let items = vec![
-            item(1, Kind::Human, "D1", &[]),
-            item(2, Kind::Human, "D2", &[1]),
-            item(3, Kind::Agenda, "D3", &[1, 2]),
+            item(1, Kind::User, "D1", &[]),
+            item(2, Kind::User, "D2", &[1]),
+            item(3, Kind::Proposal, "D3", &[1, 2]),
         ];
         let graph = build(&items, Council::Unreachable, &repo("o/agenda"), false);
         let layout = layout(&graph, Closed::Fold, &all);
@@ -725,11 +725,11 @@ mod tests {
     #[test]
     fn a_cycle_goes_to_the_last_column() {
         let items = vec![
-            item(1, Kind::Human, "D1", &[]),
-            item(2, Kind::Human, "D2", &[1]),
-            item(3, Kind::Human, "D3", &[4]),
-            item(4, Kind::Human, "D4", &[3]),
-            item(5, Kind::Agenda, "D5", &[3]),
+            item(1, Kind::User, "D1", &[]),
+            item(2, Kind::User, "D2", &[1]),
+            item(3, Kind::User, "D3", &[4]),
+            item(4, Kind::User, "D4", &[3]),
+            item(5, Kind::Proposal, "D5", &[3]),
         ];
         let graph = build(&items, Council::Unreachable, &repo("o/agenda"), false);
         let layout = layout(&graph, Closed::Fold, &all);
@@ -741,8 +741,8 @@ mod tests {
     }
 
     #[test]
-    fn edges_on_agenda_issues_are_ignored_with_the_notes_naming_them() {
-        let note = "Blocked by o/agenda#3 ignored: not a human issue in the Project";
+    fn edges_on_proposal_issues_are_ignored_with_the_notes_naming_them() {
+        let note = "Blocked by o/agenda#3 ignored: not a user issue in the Project";
         let queue = vec![
             entry(1, QueueState::Ready, &[]),
             entry(2, QueueState::Blocked, &[]),
@@ -817,8 +817,8 @@ mod tests {
     #[test]
     fn a_closed_issue_with_an_open_status_is_closed_and_no_longer_blocks() {
         let mut items = vec![
-            item(1, Kind::Human, "D1", &[]),
-            item(2, Kind::Human, "D2", &[1]),
+            item(1, Kind::User, "D1", &[]),
+            item(2, Kind::User, "D2", &[1]),
         ];
         items[0].state = IssueState::Closed;
         let graph = build(&items, Council::Unreachable, &repo("o/agenda"), false);
@@ -843,10 +843,10 @@ mod tests {
     #[test]
     fn the_fold_follows_every_branch_of_a_fan_out() {
         let mut items = vec![
-            item(1, Kind::Human, "D1", &[]),
-            item(2, Kind::Human, "D2", &[1]),
-            item(3, Kind::Human, "D3", &[1]),
-            item(4, Kind::Agenda, "D4", &[3]),
+            item(1, Kind::User, "D1", &[]),
+            item(2, Kind::User, "D2", &[1]),
+            item(3, Kind::User, "D3", &[1]),
+            item(4, Kind::Proposal, "D4", &[3]),
         ];
         for item in &mut items {
             item.status = Some(Status::Done);
@@ -859,9 +859,9 @@ mod tests {
     }
 
     #[test]
-    fn human_only_keeps_human_issues_and_what_they_block() {
+    fn user_only_keeps_user_issues_and_what_they_block() {
         let mut items = fixture();
-        items.push(item(10, Kind::Agenda, "D10", &[1]));
+        items.push(item(10, Kind::Proposal, "D10", &[1]));
         let graph = build(&items, Council::Unreachable, &repo("o/agenda"), true);
         let mut kept: Vec<u64> = graph.nodes.iter().map(|n| n.issue.number).collect();
         kept.sort();
@@ -873,7 +873,7 @@ mod tests {
     #[test]
     fn list_groups_follow_the_states_and_closed_rows_the_latest_update() {
         let items: Vec<ProjectItem> = (1..=8)
-            .map(|n| item(n, Kind::Agenda, &format!("D{n}"), &[]))
+            .map(|n| item(n, Kind::Proposal, &format!("D{n}"), &[]))
             .collect();
         let queue = vec![
             entry(1, QueueState::Ready, &[]),
@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn project_statuses_group_apart_from_the_verdicts() {
         let mut items: Vec<ProjectItem> = (1..=8)
-            .map(|n| item(n, Kind::Agenda, &format!("D{n}"), &[]))
+            .map(|n| item(n, Kind::Proposal, &format!("D{n}"), &[]))
             .collect();
         items[1].status = Some(Status::InProgress);
         items[2].status = Some(Status::Done);

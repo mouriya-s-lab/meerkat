@@ -69,8 +69,8 @@ pub fn page(lang: Lang, outcome: &PageOutcome) -> String {
     let (html_lang, title, body) = match (lang, outcome) {
         (Lang::Zh, PageOutcome::SignedIn) => ("zh", "已登录 Meerkat".to_owned(), "可以关闭此标签页，回到 Meerkat 控制台。".to_owned()),
         (Lang::En, PageOutcome::SignedIn) => ("en", "Signed in to Meerkat".to_owned(), "You may close this tab and return to the Meerkat console.".to_owned()),
-        (Lang::Zh, PageOutcome::Received) => ("zh", "Meerkat 已收到登录".to_owned(), "登录仍在守护进程上完成，可以关闭此标签页，在 Meerkat 控制台查看结果。".to_owned()),
-        (Lang::En, PageOutcome::Received) => ("en", "Meerkat received the sign-in".to_owned(), "The daemon is still finishing it; you may close this tab and follow it in the Meerkat console.".to_owned()),
+        (Lang::Zh, PageOutcome::Received) => ("zh", "Meerkat 已收到登录".to_owned(), "登录仍在服务上完成，可以关闭此标签页，在 Meerkat 控制台查看结果。".to_owned()),
+        (Lang::En, PageOutcome::Received) => ("en", "Meerkat received the sign-in".to_owned(), "The service is still finishing it; you may close this tab and follow it in the Meerkat console.".to_owned()),
         (Lang::Zh, PageOutcome::Failed(why)) => ("zh", "Meerkat 未能完成登录".to_owned(), format!("{}。请回到 Meerkat 控制台重试。", escape(why))),
         (Lang::En, PageOutcome::Failed(why)) => ("en", "Meerkat could not finish signing in".to_owned(), format!("{}. Return to the Meerkat console to try again.", escape(why))),
     };

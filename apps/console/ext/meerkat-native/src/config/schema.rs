@@ -112,7 +112,7 @@ pub struct Targets {
 pub struct Endpoints {
     pub github_api: BaseUrl,
     pub council: BaseUrl,
-    pub guardians: BaseUrl,
+    pub qa: BaseUrl,
     pub dispatch: BaseUrl,
 }
 
@@ -212,7 +212,7 @@ impl TryFrom<String> for HexColor {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Filters {
     pub hide_decided: bool,
-    pub human_only: bool,
+    pub user_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -227,13 +227,13 @@ pub struct ConfigRepo {
 #[serde(rename_all = "lowercase")]
 pub enum Reader {
     Council,
-    Guardians,
+    Qa,
     Meerkat,
     Dispatch,
 }
 
 impl Reader {
-    pub const ALL: [Reader; 4] = [Reader::Council, Reader::Guardians, Reader::Meerkat, Reader::Dispatch];
+    pub const ALL: [Reader; 4] = [Reader::Council, Reader::Qa, Reader::Meerkat, Reader::Dispatch];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -390,16 +390,16 @@ pub struct StatusOptions {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KindOptions {
-    pub human: Name,
-    pub agenda: Name,
+    pub user: Name,
+    pub proposal: Name,
     pub implementation: Name,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProposerOptions {
-    pub human: Name,
-    pub guardians: Name,
+    pub user: Name,
+    pub qa: Name,
     pub coordination: Name,
 }
 

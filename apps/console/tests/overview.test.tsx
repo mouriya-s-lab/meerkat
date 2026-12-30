@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import { openConsole, RECORDED } from "./harness";
 
 for (const lang of ["en", "zh"] as const) {
-  test(`the recorded overview opens the failed proxy sessions (${lang})`, async () => {
+  test(`the recorded overview opens the failed lookup sessions (${lang})`, async () => {
     const zh = lang === "zh";
     const app = await openConsole({ entry: "../App.tsx", lang, now: RECORDED, width: zh ? 880 : 1280 });
     const onPage = (selector: string) => `id:page-overview >> ${selector}`;
@@ -11,7 +11,7 @@ for (const lang of ["en", "zh"] as const) {
     for (const text of [
       zh ? "议会队列" : "Council queue", "notes export：导出全部笔记",
       zh ? "2/2 就绪 · 1 过期" : "2/2 ready · 1 stale", "26d918bf99ed", "82fcb330237a",
-      zh ? "现在" : "Now", zh ? "守护代读会话失败" : "Guardians proxy read sessions failed",
+      zh ? "现在" : "Now", zh ? "问答仓库检索会话失败" : "QA repo lookup sessions failed",
       "context canceled", "×14",
     ]) expect(app.shows(onPage(`text:${text}`))).toBe(true);
     for (const [id, count] of [["total", 100], ["running", 0], ["failed", 38]] as const) {

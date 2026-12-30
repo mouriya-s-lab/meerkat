@@ -7,8 +7,8 @@ use crate::gh::{
     IssueRef,
     comments::Comment,
     markers::{
-        self, Ask, Choice, Decision, Draft, DraftRow, Escalated, Impl, Marker, Panel, PanelEvent,
-        Replaced, Replaces, Reply, Ruling, Superseded, VoteRow,
+        self, Choice, Decision, Draft, DraftRow, Escalated, Impl, Marker, Question,
+        Replaced, Replaces, Reply, Review, ReviewEvent, Ruling, Superseded, VoteRow,
     },
 };
 use crate::{
@@ -79,7 +79,7 @@ pub struct Round<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RoundEvent<'a> {
-    Panel(Posted<'a, Panel>),
+    Review(Posted<'a, Review>),
     Superseded(Posted<'a, Superseded>),
 }
 
@@ -113,7 +113,7 @@ impl<'a> Ballot<'a> {
     }
 }
 
-pub fn panel_history(comments: &[Comment]) -> Vec<Round<'_>> {
+pub fn review_history(comments: &[Comment]) -> Vec<Round<'_>> {
     let mut rounds: Vec<Round> = Vec::new();
     let mut current = 1;
     let mut owner: HashMap<u32, usize> = HashMap::new();
@@ -127,12 +127,12 @@ pub fn panel_history(comments: &[Comment]) -> Vec<Round<'_>> {
             }
         };
         match marker {
-            Marker::Panel(panel) => {
-                current = panel.round;
+            Marker::Review(review) => {
+                current = review.round;
                 let at = round_index(&mut rounds, current);
-                rounds[at].events.push(RoundEvent::Panel(Posted {
+                rounds[at].events.push(RoundEvent::Review(Posted {
                     comment,
-                    marker: panel,
+                    marker: review,
                 }));
             }
             Marker::Superseded(superseded) => {
@@ -239,7 +239,7 @@ pub fn panel_history(comments: &[Comment]) -> Vec<Round<'_>> {
             Marker::Decision(_)
             | Marker::Escalation(_)
             | Marker::Impl(_)
-            | Marker::Ask(_)
+            | Marker::Question(_)
             | Marker::Reply(_)
             | Marker::Replaced(_)
             | Marker::Replaces(_)
@@ -304,60 +304,60 @@ pub enum TimelineItem<'a> {
         marker: Replaces,
     },
     Impl(Posted<'a, Impl>),
-    Ask(AskThread<'a>),
+    Question(QuestionThread<'a>),
     Replaced(Posted<'a, Replaced>),
     Invalid(Invalid<'a>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct AskThread<'a> {
-    pub ask: Posted<'a, Ask>,
-    pub progress: AskProgress<'a>,
+pub struct QuestionThread<'a> {
+    pub question: Posted<'a, Question>,
+    pub progress: QuestionProgress<'a>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum AskProgress<'a> {
+pub enum QuestionProgress<'a> {
     Open {
         waiting_on: WaitingOn<'a>,
         age: SignedDuration,
     },
-    Settled {
+    Resolved {
         escalated: Option<Posted<'a, Escalated>>,
-        settlement: Settlement<'a>,
+        resolution: Resolution<'a>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WaitingOn<'a> {
-    Guardians,
+    Qa,
     Council(Posted<'a, Escalated>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Settlement<'a> {
+pub enum Resolution<'a> {
     Reply(Posted<'a, Reply>),
     Replaced(Posted<'a, Replaced>),
 }
 
-impl<'a> Settlement<'a> {
+impl<'a> Resolution<'a> {
     pub fn comment(&self) -> &'a Comment {
         match self {
-            Settlement::Reply(posted) => posted.comment,
-            Settlement::Replaced(posted) => posted.comment,
+            Resolution::Reply(posted) => posted.comment,
+            Resolution::Replaced(posted) => posted.comment,
         }
     }
 }
 
 enum Entry<'a> {
     Done(TimelineItem<'a>),
-    Ask {
-        ask: Posted<'a, Ask>,
+    Question {
+        question: Posted<'a, Question>,
         escalated: Option<Posted<'a, Escalated>>,
-        settlement: Option<Settlement<'a>>,
+        resolution: Option<Resolution<'a>>,
     },
 }
 
-pub fn ask_timeline<'a>(
+pub fn question_timeline<'a>(
     issue: IssueText<'a>,
     comments: &'a [Comment],
     now: Timestamp,
@@ -375,7 +375,7 @@ pub fn ask_timeline<'a>(
         }
         Some(Ok(_)) | None => {}
     }
-    let mut asks: HashMap<u64, usize> = HashMap::new();
+    let mut questions: HashMap<u64, usize> = HashMap::new();
     for (comment, read) in read_all(comments) {
         let marker = match read {
             Ok(marker) => marker,
@@ -390,23 +390,23 @@ pub fn ask_timeline<'a>(
             Marker::Impl(marker) => {
                 entries.push(Entry::Done(TimelineItem::Impl(Posted { comment, marker })));
             }
-            Marker::Ask(marker) => {
-                asks.insert(comment.id, entries.len());
-                entries.push(Entry::Ask {
-                    ask: Posted { comment, marker },
+            Marker::Question(marker) => {
+                questions.insert(comment.id, entries.len());
+                entries.push(Entry::Question {
+                    question: Posted { comment, marker },
                     escalated: None,
-                    settlement: None,
+                    resolution: None,
                 });
             }
             Marker::Reply(marker) => {
-                let ask = marker.ask;
-                let by = Settlement::Reply(Posted { comment, marker });
-                settle(&mut entries, &asks, ask, by);
+                let question = marker.question;
+                let by = Resolution::Reply(Posted { comment, marker });
+                resolve(&mut entries, &questions, question, by);
             }
-            Marker::Replaced(marker) => match marker.ask {
-                Some(ask) => {
-                    let by = Settlement::Replaced(Posted { comment, marker });
-                    settle(&mut entries, &asks, ask, by);
+            Marker::Replaced(marker) => match marker.question {
+                Some(question) => {
+                    let by = Resolution::Replaced(Posted { comment, marker });
+                    resolve(&mut entries, &questions, question, by);
                 }
                 None => {
                     entries.push(Entry::Done(TimelineItem::Replaced(Posted {
@@ -416,7 +416,7 @@ pub fn ask_timeline<'a>(
                 }
             },
             Marker::Escalated(marker) => {
-                escalate(&mut entries, &asks, Posted { comment, marker });
+                escalate(&mut entries, &questions, Posted { comment, marker });
             }
             Marker::Replaces(_) => {
                 let reason = "meerkat:replaces belongs in the issue body, not a comment".to_owned();
@@ -425,7 +425,7 @@ pub fn ask_timeline<'a>(
                 ))));
             }
             Marker::Escalation(_)
-            | Marker::Panel(_)
+            | Marker::Review(_)
             | Marker::Draft(_)
             | Marker::Vote(_)
             | Marker::Ruling(_)
@@ -437,34 +437,34 @@ pub fn ask_timeline<'a>(
         .into_iter()
         .map(|entry| match entry {
             Entry::Done(item) => item,
-            Entry::Ask {
-                ask,
+            Entry::Question {
+                question,
                 escalated,
-                settlement: Some(settlement),
-            } => TimelineItem::Ask(AskThread {
-                ask,
-                progress: AskProgress::Settled {
+                resolution: Some(resolution),
+            } => TimelineItem::Question(QuestionThread {
+                question,
+                progress: QuestionProgress::Resolved {
                     escalated,
-                    settlement,
+                    resolution,
                 },
             }),
-            Entry::Ask {
-                ask,
+            Entry::Question {
+                question,
                 escalated,
-                settlement: None,
-            } => match time::parse(&ask.comment.created_at) {
-                Some(asked) => TimelineItem::Ask(AskThread {
-                    progress: AskProgress::Open {
-                        waiting_on: escalated.map_or(WaitingOn::Guardians, WaitingOn::Council),
+                resolution: None,
+            } => match time::parse(&question.comment.created_at) {
+                Some(asked) => TimelineItem::Question(QuestionThread {
+                    progress: QuestionProgress::Open {
+                        waiting_on: escalated.map_or(WaitingOn::Qa, WaitingOn::Council),
                         age: now.duration_since(asked),
                     },
-                    ask,
+                    question,
                 }),
                 None => TimelineItem::Invalid(Invalid::new(
-                    ask.comment,
+                    question.comment,
                     format!(
-                        "open meerkat:ask created at {:?}, not an RFC 3339 time",
-                        ask.comment.created_at
+                        "open meerkat:question created at {:?}, not an RFC 3339 time",
+                        question.comment.created_at
                     ),
                 )),
             },
@@ -472,28 +472,28 @@ pub fn ask_timeline<'a>(
         .collect()
 }
 
-fn settle<'a>(
+fn resolve<'a>(
     entries: &mut Vec<Entry<'a>>,
-    asks: &HashMap<u64, usize>,
-    ask: u64,
-    by: Settlement<'a>,
+    questions: &HashMap<u64, usize>,
+    question: u64,
+    by: Resolution<'a>,
 ) {
-    let reason = match asks.get(&ask).map(|&at| &mut entries[at]) {
-        Some(Entry::Ask {
-            settlement: settlement @ None,
+    let reason = match questions.get(&question).map(|&at| &mut entries[at]) {
+        Some(Entry::Question {
+            resolution: resolution @ None,
             ..
         }) => {
-            *settlement = Some(by);
+            *resolution = Some(by);
             return;
         }
-        Some(Entry::Ask {
-            settlement: Some(first),
+        Some(Entry::Question {
+            resolution: Some(first),
             ..
         }) => format!(
-            "second settlement of ask {ask} (first: {})",
+            "second resolution of question {question} (first: {})",
             first.comment().html_url
         ),
-        Some(Entry::Done(_)) | None => no_ask(ask),
+        Some(Entry::Done(_)) | None => no_question(question),
     };
     let comment = by.comment();
     entries.push(Entry::Done(TimelineItem::Invalid(Invalid::new(
@@ -503,34 +503,34 @@ fn settle<'a>(
 
 fn escalate<'a>(
     entries: &mut Vec<Entry<'a>>,
-    asks: &HashMap<u64, usize>,
+    questions: &HashMap<u64, usize>,
     escalated: Posted<'a, Escalated>,
 ) {
-    let ask = escalated.marker.ask;
-    let reason = match asks.get(&ask).map(|&at| &mut entries[at]) {
-        Some(Entry::Ask {
-            settlement: Some(first),
+    let question = escalated.marker.question;
+    let reason = match questions.get(&question).map(|&at| &mut entries[at]) {
+        Some(Entry::Question {
+            resolution: Some(first),
             ..
         }) => format!(
-            "second settlement of ask {ask} (first: {})",
+            "second resolution of question {question} (first: {})",
             first.comment().html_url
         ),
-        Some(Entry::Ask {
+        Some(Entry::Question {
             escalated: Some(first),
             ..
         }) => format!(
-            "second settlement of ask {ask} (first: {})",
+            "second resolution of question {question} (first: {})",
             first.comment.html_url
         ),
-        Some(Entry::Ask {
+        Some(Entry::Question {
             escalated: slot @ None,
-            settlement: None,
+            resolution: None,
             ..
         }) => {
             *slot = Some(escalated);
             return;
         }
-        Some(Entry::Done(_)) | None => no_ask(ask),
+        Some(Entry::Done(_)) | None => no_question(question),
     };
     let comment = escalated.comment;
     entries.push(Entry::Done(TimelineItem::Invalid(Invalid::new(
@@ -538,14 +538,14 @@ fn escalate<'a>(
     ))));
 }
 
-fn no_ask(ask: u64) -> String {
-    format!("settles ask {ask}, which is no meerkat:ask on this issue")
+fn no_question(question: u64) -> String {
+    format!("resolves question {question}, which is no meerkat:question on this issue")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenEscalation {
     pub issue: IssueRef,
-    pub ask: u64,
+    pub question: u64,
     pub agenda: IssueRef,
     pub url: String,
     pub created_at: String,
@@ -555,16 +555,16 @@ pub fn open_escalations(issue: &IssueRef, timeline: &[TimelineItem<'_>]) -> Vec<
     timeline
         .iter()
         .filter_map(|item| match item {
-            TimelineItem::Ask(AskThread {
+            TimelineItem::Question(QuestionThread {
                 progress:
-                    AskProgress::Open {
+                    QuestionProgress::Open {
                         waiting_on: WaitingOn::Council(escalated),
                         ..
                     },
                 ..
             }) => Some(OpenEscalation {
                 issue: issue.clone(),
-                ask: escalated.marker.ask,
+                question: escalated.marker.question,
                 agenda: escalated.marker.agenda.clone(),
                 url: escalated.comment.html_url.clone(),
                 created_at: escalated.comment.created_at.clone(),
@@ -735,15 +735,15 @@ fn round_starts(rounds: &[Round<'_>]) -> Vec<(u32, f64)> {
         .iter()
         .filter_map(|round| {
             let start = round.events.iter().find_map(|event| match event {
-                RoundEvent::Panel(panel)
+                RoundEvent::Review(review)
                     if matches!(
-                        panel.marker.event,
-                        PanelEvent::Started | PanelEvent::Resumed
+                        review.marker.event,
+                        ReviewEvent::Started | ReviewEvent::Resumed
                     ) =>
                 {
-                    time::parse_ms(&panel.comment.created_at)
+                    time::parse_ms(&review.comment.created_at)
                 }
-                RoundEvent::Panel(_) | RoundEvent::Superseded(_) => None,
+                RoundEvent::Review(_) | RoundEvent::Superseded(_) => None,
             })?;
             Some((round.number, start))
         })
@@ -767,18 +767,18 @@ pub enum Stop {
     Failed,
 }
 
-pub fn stopped<'r, 'a>(round: &'r Round<'a>) -> Option<(Stop, &'r Posted<'a, Panel>)> {
-    let panel = round.events.iter().rev().find_map(|event| match event {
-        RoundEvent::Panel(panel) => Some(panel),
+pub fn stopped<'r, 'a>(round: &'r Round<'a>) -> Option<(Stop, &'r Posted<'a, Review>)> {
+    let review = round.events.iter().rev().find_map(|event| match event {
+        RoundEvent::Review(review) => Some(review),
         RoundEvent::Superseded(_) => None,
     })?;
-    let stop = match panel.marker.event {
-        PanelEvent::Started | PanelEvent::Resumed => return None,
-        PanelEvent::Interrupted => Stop::Interrupted,
-        PanelEvent::Blocked => Stop::Blocked,
-        PanelEvent::Failed => Stop::Failed,
+    let stop = match review.marker.event {
+        ReviewEvent::Started | ReviewEvent::Resumed => return None,
+        ReviewEvent::Interrupted => Stop::Interrupted,
+        ReviewEvent::Blocked => Stop::Blocked,
+        ReviewEvent::Failed => Stop::Failed,
     };
-    Some((stop, panel))
+    Some((stop, review))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -802,11 +802,11 @@ impl ImplGroup {
 pub struct ImplSummary {
     pub group: ImplGroup,
     pub last_impl: Option<(String, String)>,
-    pub open_ask: Option<OpenAsk>,
+    pub open_question: Option<OpenQuestion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenAsk {
+pub struct OpenQuestion {
     pub council: Option<IssueRef>,
     pub since: String,
 }
@@ -824,22 +824,22 @@ pub fn impl_summary(
         )),
         _ => None,
     });
-    let open_ask = items.iter().find_map(|item| match item {
-        TimelineItem::Ask(AskThread {
-            ask,
-            progress: AskProgress::Open { waiting_on, .. },
-        }) => Some(OpenAsk {
+    let open_question = items.iter().find_map(|item| match item {
+        TimelineItem::Question(QuestionThread {
+            question,
+            progress: QuestionProgress::Open { waiting_on, .. },
+        }) => Some(OpenQuestion {
             council: match waiting_on {
-                WaitingOn::Guardians => None,
+                WaitingOn::Qa => None,
                 WaitingOn::Council(escalated) => Some(escalated.marker.agenda.clone()),
             },
-            since: ask.comment.created_at.clone(),
+            since: question.comment.created_at.clone(),
         }),
         _ => None,
     });
     let group = if closed {
         ImplGroup::Done
-    } else if open_ask.is_some() {
+    } else if open_question.is_some() {
         ImplGroup::Waiting
     } else if in_progress || last_impl.is_some() {
         ImplGroup::Running
@@ -849,7 +849,7 @@ pub fn impl_summary(
     ImplSummary {
         group,
         last_impl,
-        open_ask,
+        open_question,
     }
 }
 
@@ -1015,39 +1015,39 @@ mod tests {
         }
     }
 
-    fn ask(id: u64, minute: u32) -> Comment {
+    fn question(id: u64, minute: u32) -> Comment {
         posted(
             id,
             minute,
-            "问题？\n\n<!-- meerkat:ask {\"v\":1,\"tier\":\"simple\",\"session\":\"s\"} -->",
+            "问题？\n\n<!-- meerkat:question {\"v\":1,\"tier\":\"simple\",\"session\":\"s\"} -->",
         )
     }
 
-    fn open_asks(comments: &[Comment]) -> Vec<u64> {
+    fn open_questions(comments: &[Comment]) -> Vec<u64> {
         let issue = issue_ref("o/code#3");
-        let timeline = ask_timeline(
+        let timeline = question_timeline(
             plain_issue("https://github.com/o/code/issues/3"),
             comments,
             at("2026-11-07T02:00:00Z"),
         );
         open_escalations(&issue, &timeline)
             .iter()
-            .map(|open| open.ask)
+            .map(|open| open.question)
             .collect()
     }
 
     #[test]
-    fn a_later_council_reply_settles_its_escalated_ask_only() {
+    fn a_later_council_reply_resolves_its_escalated_question_only() {
         let comments = [
-            ask(10, 0),
-            ask(11, 1),
-            posted(12, 2, "<!-- meerkat:escalated {\"v\":1,\"ask\":10,\"agenda\":\"o/agenda#4\"} -->"),
-            posted(13, 3, "<!-- meerkat:escalated {\"v\":1,\"ask\":11,\"agenda\":\"o/agenda#5\"} -->"),
-            posted(14, 4, "<!-- meerkat:reply {\"v\":1,\"ask\":10,\"decision\":\"o/agenda#4\"} -->"),
+            question(10, 0),
+            question(11, 1),
+            posted(12, 2, "<!-- meerkat:escalated {\"v\":1,\"question\":10,\"agenda\":\"o/agenda#4\"} -->"),
+            posted(13, 3, "<!-- meerkat:escalated {\"v\":1,\"question\":11,\"agenda\":\"o/agenda#5\"} -->"),
+            posted(14, 4, "<!-- meerkat:reply {\"v\":1,\"question\":10,\"decision\":\"o/agenda#4\"} -->"),
         ];
-        assert_eq!(open_asks(&comments), vec![11]);
+        assert_eq!(open_questions(&comments), vec![11]);
         let issue = issue_ref("o/code#3");
-        let timeline = ask_timeline(
+        let timeline = question_timeline(
             plain_issue("https://github.com/o/code/issues/3"),
             &comments,
             at("2026-11-07T02:00:00Z"),
@@ -1058,24 +1058,24 @@ mod tests {
     }
 
     #[test]
-    fn a_later_replaced_settles_its_escalated_ask() {
+    fn a_later_replaced_resolves_its_escalated_question() {
         let comments = [
-            ask(10, 0),
-            posted(12, 2, "<!-- meerkat:escalated {\"v\":1,\"ask\":10,\"agenda\":\"o/agenda#4\"} -->"),
-            posted(14, 4, "<!-- meerkat:replaced {\"v\":1,\"ask\":10,\"by\":\"o/code#9\"} -->"),
+            question(10, 0),
+            posted(12, 2, "<!-- meerkat:escalated {\"v\":1,\"question\":10,\"agenda\":\"o/agenda#4\"} -->"),
+            posted(14, 4, "<!-- meerkat:replaced {\"v\":1,\"question\":10,\"by\":\"o/code#9\"} -->"),
         ];
-        assert!(open_asks(&comments).is_empty());
+        assert!(open_questions(&comments).is_empty());
     }
 
     #[test]
-    fn an_escalated_without_its_ask_is_invalid_not_open() {
+    fn an_escalated_without_its_question_is_invalid_not_open() {
         let comments = [posted(
             12,
             2,
-            "<!-- meerkat:escalated {\"v\":1,\"ask\":10,\"agenda\":\"o/agenda#4\"} -->",
+            "<!-- meerkat:escalated {\"v\":1,\"question\":10,\"agenda\":\"o/agenda#4\"} -->",
         )];
-        assert!(open_asks(&comments).is_empty());
-        let timeline = ask_timeline(
+        assert!(open_questions(&comments).is_empty());
+        let timeline = question_timeline(
             plain_issue("https://github.com/o/code/issues/3"),
             &comments,
             at("2026-11-07T02:00:00Z"),
@@ -1111,13 +1111,13 @@ mod tests {
     #[test]
     fn revision_round_splits_versions_by_round() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds.iter().map(|r| r.number).collect::<Vec<_>>(), [1, 2]);
         for round in &rounds {
             assert!(round.invalid.is_empty(), "{:?}", round.invalid);
             assert!(matches!(
                 round.events.as_slice(),
-                [RoundEvent::Panel(p)] if p.marker.round == round.number
+                [RoundEvent::Review(p)] if p.marker.round == round.number
             ));
         }
 
@@ -1180,16 +1180,16 @@ mod tests {
     #[test]
     fn ruling_marks_its_version_and_the_veto_keeps_its_citation() {
         let comments = comments!("agenda-44-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds.len(), 1);
         assert!(rounds[0].invalid.is_empty());
         let v1 = &rounds[0].versions[&1];
         let veto = cell(v1, "Argon", "r1").unwrap();
         assert_eq!(veto.choice, Choice::Veto);
         assert_eq!(veto.citation.as_deref(), Some("mouriya-s-lab/meerkat-e2e-agenda#18"));
-        assert_eq!(veto.classification.as_deref(), Some("意图"));
+        assert_eq!(veto.classification.as_deref(), Some("需求"));
         assert_eq!(v1.rulings[0].marker.seat, "LeadMentor");
-        assert_eq!(v1.ruled("r1"), Some("意图"));
+        assert_eq!(v1.ruled("r1"), Some("需求"));
         assert_eq!(v1.ruled("r2"), None);
 
         let decision = decision_view(&comments).unwrap().decision.marker;
@@ -1202,7 +1202,7 @@ mod tests {
     #[test]
     fn ruling_in_a_revision_round_lands_on_that_round() {
         let comments = comments!("agenda-38-handbuilt-revision-ruling-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds.len(), 2);
         assert!(rounds[0].versions[&1].rulings.is_empty());
         assert_eq!(rounds[1].versions[&2].ruled("r1"), Some("技术"));
@@ -1210,10 +1210,10 @@ mod tests {
     }
 
     #[test]
-    fn human_issue_lists_the_issue_it_supersedes() {
+    fn user_issue_lists_the_issue_it_supersedes() {
         let comments = comments!("agenda-40-comments.json");
         let old = issue_ref("mouriya-s-lab/meerkat-e2e-agenda#39");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(
             rounds[0].versions[&1].draft.marker.supersedes,
             std::slice::from_ref(&old)
@@ -1226,10 +1226,10 @@ mod tests {
     #[test]
     fn superseded_issue_shows_who_changed_it() {
         let comments = comments!("agenda-39-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds.len(), 1);
         match rounds[0].events.as_slice() {
-            [RoundEvent::Superseded(superseded), RoundEvent::Panel(_)] => {
+            [RoundEvent::Superseded(superseded), RoundEvent::Review(_)] => {
                 assert_eq!(
                     superseded.marker.by,
                     issue_ref("mouriya-s-lab/meerkat-e2e-agenda#40")
@@ -1241,30 +1241,30 @@ mod tests {
         assert_eq!(decision_view(&comments), None);
     }
 
-    fn panel(id: u64, minute: u32, event: &str, round: u32, error: &str) -> Comment {
+    fn review(id: u64, minute: u32, event: &str, round: u32, error: &str) -> Comment {
         posted(
             id,
             minute,
             &format!(
-                "<!-- meerkat:panel {{\"v\":1,\"event\":\"{event}\",\"round\":{round},\"sessions\":[],\"prereq\":null,\"error\":{error}}} -->"
+                "<!-- meerkat:review {{\"v\":1,\"event\":\"{event}\",\"round\":{round},\"sessions\":[],\"prereq\":null,\"error\":{error}}} -->"
             ),
         )
     }
 
     #[test]
-    fn a_round_whose_last_panel_event_stops_it_is_stopped() {
+    fn a_round_whose_last_review_event_stops_it_is_stopped() {
         let comments = [
-            panel(1, 0, "started", 1, "null"),
-            panel(
+            review(1, 0, "started", 1, "null"),
+            review(
                 2,
                 1,
                 "failed",
                 1,
-                "\"vote sessions ended without a goal tool\"",
+                "\"vote sessions ended without a completion tool\"",
             ),
-            panel(3, 2, "resumed", 1, "null"),
-            panel(4, 3, "started", 2, "null"),
-            panel(
+            review(3, 2, "resumed", 1, "null"),
+            review(4, 3, "started", 2, "null"),
+            review(
                 5,
                 4,
                 "failed",
@@ -1272,7 +1272,7 @@ mod tests {
                 "\"create issue in mouriya-s-lab/meerkat-e2e-code: GraphQL: Title can't be blank (createIssue)\"",
             ),
         ];
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds.len(), 2);
         assert!(stopped(&rounds[0]).is_none());
         let (stop, posted) = stopped(&rounds[1]).expect("round 2 stopped");
@@ -1292,19 +1292,19 @@ mod tests {
         posted(
             id,
             minute,
-            r#"<!-- meerkat:draft {"v":1,"version":1,"rows":[{"id":"r1","what":"w","where":"x","how":"h","tradeoff":"t","category":"技术","missingDesign":false,"deliver":null},{"id":"r2","what":"w","where":"x","how":"h","tradeoff":"t","category":"技术","missingDesign":false,"deliver":null}],"supersedes":[],"settle":null,"withdrawn":null} -->"#,
+            r#"<!-- meerkat:draft {"v":1,"version":1,"rows":[{"id":"r1","what":"w","where":"x","how":"h","tradeoff":"t","category":"技术","missingDesign":false,"deliver":null},{"id":"r2","what":"w","where":"x","how":"h","tradeoff":"t","category":"技术","missingDesign":false,"deliver":null}],"supersedes":[],"resolve":null,"withdrawn":null} -->"#,
         )
     }
 
     #[test]
     fn rulings_on_one_version_merge_row_by_row() {
         let comments = [
-            panel(1, 0, "started", 1, "null"),
+            review(1, 0, "started", 1, "null"),
             draft_v1(2, 1),
-            posted(3, 2, r#"<!-- meerkat:ruling {"v":1,"seat":"LeadMentor","version":1,"rows":[{"row":"r1","category":"意图"}]} -->"#),
+            posted(3, 2, r#"<!-- meerkat:ruling {"v":1,"seat":"LeadMentor","version":1,"rows":[{"row":"r1","category":"需求"}]} -->"#),
             posted(4, 3, r#"<!-- meerkat:ruling {"v":1,"seat":"LeadMentor","version":1,"rows":[{"row":"r2","category":"技术"},{"row":"r1","category":"技术"}]} -->"#),
         ];
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert!(rounds[0].invalid.is_empty(), "{:?}", rounds[0].invalid);
         let v1 = &rounds[0].versions[&1];
         assert_eq!(v1.rulings.len(), 2);
@@ -1330,12 +1330,12 @@ mod tests {
     fn no_phantom_first_round() {
         let decision_first = [
             posted(1, 0, r#"<!-- meerkat:decision {"v":1,"version":1,"rows":[],"impl":[],"superseded":[]} -->"#),
-            panel(2, 1, "started", 2, "null"),
+            review(2, 1, "started", 2, "null"),
         ];
-        let rounds = panel_history(&decision_first);
+        let rounds = review_history(&decision_first);
         assert_eq!(rounds.iter().map(|r| r.number).collect::<Vec<_>>(), vec![2]);
-        let second_round_only = [panel(1, 0, "started", 2, "null"), draft_v1(2, 1)];
-        let rounds = panel_history(&second_round_only);
+        let second_round_only = [review(1, 0, "started", 2, "null"), draft_v1(2, 1)];
+        let rounds = review_history(&second_round_only);
         assert_eq!(rounds.len(), 1);
         assert_eq!(rounds[0].number, 2);
         assert!(rounds[0].versions.contains_key(&1));
@@ -1344,28 +1344,28 @@ mod tests {
     #[test]
     fn interrupted_and_blocked_rounds_are_stopped_until_resumed() {
         let interrupted = [
-            panel(1, 0, "started", 1, "null"),
-            panel(2, 1, "interrupted", 1, "null"),
+            review(1, 0, "started", 1, "null"),
+            review(2, 1, "interrupted", 1, "null"),
         ];
-        let rounds = panel_history(&interrupted);
+        let rounds = review_history(&interrupted);
         assert_eq!(
             stopped(&rounds[0]).map(|(stop, _)| stop),
             Some(Stop::Interrupted)
         );
-        let blocked = [panel(1, 0, "blocked", 1, "null")];
-        let rounds = panel_history(&blocked);
+        let blocked = [review(1, 0, "blocked", 1, "null")];
+        let rounds = review_history(&blocked);
         assert_eq!(
             stopped(&rounds[0]).map(|(stop, _)| stop),
             Some(Stop::Blocked)
         );
-        let running = [panel(1, 0, "started", 1, "null")];
-        assert!(stopped(&panel_history(&running)[0]).is_none());
+        let running = [review(1, 0, "started", 1, "null")];
+        assert!(stopped(&review_history(&running)[0]).is_none());
     }
 
     #[test]
-    fn panel_invalid_markers_are_kept_with_their_reason() {
+    fn review_invalid_markers_are_kept_with_their_reason() {
         let comments = comments!("agenda-44-handbuilt-invalid-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds.len(), 1);
         let invalid = reasons(&rounds[0].invalid);
         assert_eq!(invalid.len(), 4, "{invalid:?}");
@@ -1403,15 +1403,15 @@ mod tests {
         );
     }
 
-    fn settled<'t>(
+    fn resolved<'t>(
         item: &'t TimelineItem,
-    ) -> (&'t AskThread<'t>, Option<&'t Escalated>, &'t Settlement<'t>) {
+    ) -> (&'t QuestionThread<'t>, Option<&'t Escalated>, &'t Resolution<'t>) {
         match item {
-            TimelineItem::Ask(thread) => match &thread.progress {
-                AskProgress::Settled {
+            TimelineItem::Question(thread) => match &thread.progress {
+                QuestionProgress::Resolved {
                     escalated,
-                    settlement,
-                } => (thread, escalated.as_ref().map(|e| &e.marker), settlement),
+                    resolution,
+                } => (thread, escalated.as_ref().map(|e| &e.marker), resolution),
                 open => panic!("{open:?}"),
             },
             other => panic!("{other:?}"),
@@ -1419,10 +1419,10 @@ mod tests {
     }
 
     #[test]
-    fn replies_pair_with_their_asks_between_impls() {
+    fn replies_pair_with_their_questions_between_impls() {
         let comments = comments!("code-20-comments.json");
         let issue = plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/20");
-        let items = ask_timeline(issue, &comments, at("2026-11-07T01:00:00Z"));
+        let items = question_timeline(issue, &comments, at("2026-11-07T01:00:00Z"));
         assert_eq!(items.len(), 5, "{items:?}");
         for (i, item) in items.iter().enumerate() {
             match (i % 2, item) {
@@ -1430,12 +1430,12 @@ mod tests {
                     assert_eq!(posted.comment.id, comments[i + i / 2].id)
                 }
                 (1, item) => {
-                    let (thread, escalated, settlement) = settled(item);
+                    let (thread, escalated, resolution) = resolved(item);
                     assert!(escalated.is_none());
-                    let Settlement::Reply(reply) = settlement else {
-                        panic!("{settlement:?}")
+                    let Resolution::Reply(reply) = resolution else {
+                        panic!("{resolution:?}")
                     };
-                    assert_eq!(reply.marker.ask, thread.ask.comment.id);
+                    assert_eq!(reply.marker.question, thread.question.comment.id);
                     assert_eq!(reply.marker.decision, None);
                 }
                 (_, other) => panic!("{i}: {other:?}"),
@@ -1449,39 +1449,39 @@ mod tests {
     }
 
     #[test]
-    fn escalated_asks_carry_the_council_settlement() {
+    fn escalated_questions_carry_the_council_resolution() {
         let comments = comments!("code-3-comments.json");
         let issue = plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/3");
-        let items = ask_timeline(issue, &comments, at("2026-11-07T08:00:00Z"));
+        let items = question_timeline(issue, &comments, at("2026-11-07T08:00:00Z"));
         assert_eq!(items.len(), 5, "{items:?}");
         for item in &items[..2] {
-            assert!(settled(item).1.is_none());
+            assert!(resolved(item).1.is_none());
         }
         for (item, agenda) in items[2..].iter().zip([31, 36, 43]) {
             let agenda = issue_ref(&format!("mouriya-s-lab/meerkat-e2e-agenda#{agenda}"));
-            let (thread, escalated, settlement) = settled(item);
+            let (thread, escalated, resolution) = resolved(item);
             let escalated = escalated.unwrap();
             assert_eq!(
-                (escalated.ask, &escalated.agenda),
-                (thread.ask.comment.id, &agenda)
+                (escalated.question, &escalated.agenda),
+                (thread.question.comment.id, &agenda)
             );
-            let Settlement::Reply(reply) = settlement else {
-                panic!("{settlement:?}")
+            let Resolution::Reply(reply) = resolution else {
+                panic!("{resolution:?}")
             };
-            assert_eq!(reply.marker.ask, thread.ask.comment.id);
+            assert_eq!(reply.marker.question, thread.question.comment.id);
             assert_eq!(reply.marker.decision.as_ref(), Some(&agenda));
         }
     }
 
     #[test]
-    fn escalated_open_ask_waits_on_the_council() {
+    fn escalated_open_question_waits_on_the_council() {
         let comments = comments!("code-16-comments.json");
         let issue = plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/16");
-        let items = ask_timeline(issue, &comments, at("2026-11-07T01:17:25Z"));
-        let [TimelineItem::Ask(thread)] = items.as_slice() else {
+        let items = question_timeline(issue, &comments, at("2026-11-07T01:17:25Z"));
+        let [TimelineItem::Question(thread)] = items.as_slice() else {
             panic!("{items:?}")
         };
-        let AskProgress::Open {
+        let QuestionProgress::Open {
             waiting_on: WaitingOn::Council(escalated),
             age,
         } = &thread.progress
@@ -1492,24 +1492,24 @@ mod tests {
             escalated.marker.agenda,
             issue_ref("mouriya-s-lab/meerkat-e2e-agenda#13")
         );
-        assert_eq!(escalated.marker.ask, thread.ask.comment.id);
+        assert_eq!(escalated.marker.question, thread.question.comment.id);
         assert_eq!(*age, SignedDuration::from_mins(90));
     }
 
     #[test]
-    fn unsettled_ask_waits_on_the_guardians() {
+    fn unresolved_question_waits_on_qa() {
         let comments = comments!("code-23-comments.json");
         let issue = plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/23");
         let asked = at(&comments[0].created_at);
         let now = asked.checked_add(SignedDuration::from_secs(42)).unwrap();
-        let items = ask_timeline(issue, &comments, now);
-        let [TimelineItem::Ask(thread)] = items.as_slice() else {
+        let items = question_timeline(issue, &comments, now);
+        let [TimelineItem::Question(thread)] = items.as_slice() else {
             panic!("{items:?}")
         };
         assert_eq!(
             thread.progress,
-            AskProgress::Open {
-                waiting_on: WaitingOn::Guardians,
+            QuestionProgress::Open {
+                waiting_on: WaitingOn::Qa,
                 age: SignedDuration::from_secs(42)
             }
         );
@@ -1528,24 +1528,24 @@ mod tests {
         };
         let now = at("2026-11-07T08:00:00Z");
 
-        let old = ask_timeline(old_issue, &old_comments, now);
+        let old = question_timeline(old_issue, &old_comments, now);
         let [item] = old.as_slice() else {
             panic!("{old:?}")
         };
-        let (thread, escalated, settlement) = settled(item);
+        let (thread, escalated, resolution) = resolved(item);
         assert!(escalated.is_none());
-        let Settlement::Replaced(replaced) = settlement else {
-            panic!("{settlement:?}")
+        let Resolution::Replaced(replaced) = resolution else {
+            panic!("{resolution:?}")
         };
         assert_eq!(replaced.marker.by, issue_ref("mouriya-s-lab/meerkat-e2e-code#13"));
-        assert_eq!(replaced.marker.ask, Some(thread.ask.comment.id));
+        assert_eq!(replaced.marker.question, Some(thread.question.comment.id));
 
-        let new = ask_timeline(new_issue, &[], now);
+        let new = question_timeline(new_issue, &[], now);
         let [TimelineItem::Replaces { issue, marker }] = new.as_slice() else {
             panic!("{new:?}")
         };
         assert_eq!(marker.old, issue_ref("mouriya-s-lab/meerkat-e2e-code#12"));
-        assert_eq!(marker.ask, Some(thread.ask.comment.id));
+        assert_eq!(marker.question, Some(thread.question.comment.id));
         assert_eq!(
             issue.url,
             "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/13"
@@ -1556,10 +1556,10 @@ mod tests {
     fn timeline_invalid_markers_are_kept_with_their_reason() {
         let comments = comments!("code-14-handbuilt-invalid-comments.json");
         let issue = plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/14");
-        let items = ask_timeline(issue, &comments, at("2026-11-07T08:00:00Z"));
+        let items = question_timeline(issue, &comments, at("2026-11-07T08:00:00Z"));
         assert_eq!(items.len(), 7, "{items:?}");
-        let (_, _, settlement) = settled(&items[0]);
-        assert_eq!(settlement.comment().id, comments[1].id);
+        let (_, _, resolution) = resolved(&items[0]);
+        assert_eq!(resolution.comment().id, comments[1].id);
         let invalid: Vec<&Invalid> = items[1..]
             .iter()
             .map(|item| match item {
@@ -1568,12 +1568,12 @@ mod tests {
             })
             .collect();
         let first = "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/14#issuecomment-6698655483";
-        let second = format!("second settlement of ask 6698636994 (first: {first})");
+        let second = format!("second resolution of question 6698636994 (first: {first})");
         assert_eq!(invalid[0].reason, second);
         assert_eq!(invalid[1].reason, second);
         assert_eq!(
             invalid[2].reason,
-            "settles ask 1234, which is no meerkat:ask on this issue"
+            "resolves question 1234, which is no meerkat:question on this issue"
         );
         assert!(
             invalid[3]
@@ -1583,7 +1583,7 @@ mod tests {
             invalid[3].reason
         );
         assert!(invalid[4].reason.starts_with("meerkat:nudge: unknown kind"));
-        assert!(invalid[5].reason.starts_with("meerkat:ask: "));
+        assert!(invalid[5].reason.starts_with("meerkat:question: "));
         for (invalid, comment) in invalid.iter().zip(&comments[2..]) {
             assert_eq!(invalid.comment_url, comment.html_url);
         }
@@ -1592,17 +1592,17 @@ mod tests {
     #[test]
     fn replaces_in_a_comment_and_a_bad_body_marker_are_invalid() {
         let issue = IssueText {
-            body: "正文\n\n<!-- meerkat:replaces {\"v\":1,\"old\":\"bad\",\"ask\":null} -->",
+            body: "正文\n\n<!-- meerkat:replaces {\"v\":1,\"old\":\"bad\",\"question\":null} -->",
             ..plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/13")
         };
         let comments = [Comment {
             id: 2,
-            body: "<!-- meerkat:replaces {\"v\":1,\"old\":\"o/c#1\",\"ask\":null} -->".to_owned(),
+            body: "<!-- meerkat:replaces {\"v\":1,\"old\":\"o/c#1\",\"question\":null} -->".to_owned(),
             html_url: "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/13#issuecomment-2"
                 .to_owned(),
             created_at: "2026-11-06T00:00:00Z".to_owned(),
         }];
-        let items = ask_timeline(issue, &comments, at("2026-11-07T08:00:00Z"));
+        let items = question_timeline(issue, &comments, at("2026-11-07T08:00:00Z"));
         let [TimelineItem::Invalid(body), TimelineItem::Invalid(comment)] = items.as_slice() else {
             panic!("{items:?}")
         };
@@ -1631,7 +1631,7 @@ mod tests {
             version,
             rows,
             supersedes: Vec::new(),
-            settle: None,
+            resolve: None,
             withdrawn: None,
         }
     }
@@ -1692,7 +1692,7 @@ mod tests {
     #[test]
     fn tally_counts_each_glyph_once_and_skips_missing_cells() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(
             rounds[0].versions[&1].tally(0),
             RowTally {
@@ -1717,20 +1717,20 @@ mod tests {
     #[test]
     fn objectors_lists_only_the_seats_that_pushed_back() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         assert_eq!(rounds[0].versions[&1].objectors("r1"), ["ClaudeHigh"]);
         assert!(rounds[0].versions[&1].objectors("r9").is_empty());
         assert!(rounds[1].versions[&2].objectors("r1").is_empty());
 
         let vetoed = comments!("agenda-44-comments.json");
-        let vetoed_rounds = panel_history(&vetoed);
+        let vetoed_rounds = review_history(&vetoed);
         assert_eq!(vetoed_rounds[0].versions[&1].objectors("r1"), ["Argon"]);
     }
 
     #[test]
     fn versions_lists_each_rounds_version_with_its_round() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         let ordered: Vec<(u32, u32)> = versions(&rounds)
             .iter()
             .map(|(round, version)| (*round, version.draft.marker.version))
@@ -1741,7 +1741,7 @@ mod tests {
     #[test]
     fn the_track_revises_each_version_after_the_first() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         let track = steps(&rounds);
         assert_eq!(
             track,
@@ -1762,7 +1762,7 @@ mod tests {
         assert_eq!(track[0].version(), track[0].changed());
 
         let single = comments!("agenda-44-comments.json");
-        let single_rounds = panel_history(&single);
+        let single_rounds = review_history(&single);
         assert_eq!(
             steps(&single_rounds),
             [Step::Draft {
@@ -1775,7 +1775,7 @@ mod tests {
     #[test]
     fn a_revision_marks_the_row_it_rewrote() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         let old = &rounds[0].versions[&1].draft.marker;
         let new = &rounds[1].versions[&2].draft.marker;
         let changes = draft_changes(old, new);
@@ -1822,7 +1822,7 @@ mod tests {
     #[test]
     fn a_session_starting_on_a_rounds_start_belongs_to_it() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         let ms = |text: &str| time::parse_ms(text).unwrap();
         assert_eq!(round_of(&rounds, ms("2026-11-07T06:44:38Z")), 2);
         assert_eq!(round_of(&rounds, ms("2026-11-07T06:39:31Z")), 1);
@@ -1832,9 +1832,9 @@ mod tests {
     }
 
     #[test]
-    fn an_open_ask_outranks_a_running_worker() {
+    fn an_open_question_outranks_a_running_agent() {
         let waiting = comments!("code-16-comments.json");
-        let timeline = ask_timeline(
+        let timeline = question_timeline(
             plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/16"),
             &waiting,
             at("2026-11-07T08:00:00Z"),
@@ -1843,24 +1843,24 @@ mod tests {
         assert_eq!(summary.group, ImplGroup::Waiting);
         assert_eq!(summary.last_impl, None);
         assert_eq!(
-            summary.open_ask,
-            Some(OpenAsk {
+            summary.open_question,
+            Some(OpenQuestion {
                 council: Some(issue_ref("mouriya-s-lab/meerkat-e2e-agenda#13")),
                 since: "2026-11-06T23:47:25Z".to_owned(),
             })
         );
 
-        let guardians = comments!("code-23-comments.json");
-        let gtimeline = ask_timeline(
+        let qa = comments!("code-23-comments.json");
+        let qtimeline = question_timeline(
             plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/23"),
-            &guardians,
+            &qa,
             at("2026-11-07T08:00:00Z"),
         );
-        let gsummary = impl_summary(false, false, Some(&gtimeline));
-        assert_eq!(gsummary.group, ImplGroup::Waiting);
+        let qsummary = impl_summary(false, false, Some(&qtimeline));
+        assert_eq!(qsummary.group, ImplGroup::Waiting);
         assert_eq!(
-            gsummary.open_ask,
-            Some(OpenAsk {
+            qsummary.open_question,
+            Some(OpenQuestion {
                 council: None,
                 since: "2026-11-07T03:58:55Z".to_owned()
             })
@@ -1868,9 +1868,9 @@ mod tests {
     }
 
     #[test]
-    fn settled_asks_with_a_worker_session_are_running_until_closed() {
+    fn resolved_questions_with_an_agent_session_are_running_until_closed() {
         let comments = comments!("code-20-comments.json");
-        let timeline = ask_timeline(
+        let timeline = question_timeline(
             plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/20"),
             &comments,
             at("2026-11-07T01:00:00Z"),
@@ -1884,7 +1884,7 @@ mod tests {
                 "2026-11-07T00:39:59Z".to_owned()
             ))
         );
-        assert_eq!(running.open_ask, None);
+        assert_eq!(running.open_question, None);
         assert_eq!(
             impl_summary(true, false, Some(&timeline)).group,
             ImplGroup::Done
@@ -1892,14 +1892,14 @@ mod tests {
     }
 
     #[test]
-    fn no_timeline_and_no_worker_is_todo() {
+    fn no_timeline_and_no_agent_is_todo() {
         let todo = impl_summary(false, false, None);
         assert_eq!(
             todo,
             ImplSummary {
                 group: ImplGroup::Todo,
                 last_impl: None,
-                open_ask: None
+                open_question: None
             }
         );
         assert_eq!(impl_summary(false, true, None).group, ImplGroup::Running);
@@ -1911,10 +1911,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unsettled_escalation_waits_on_its_agenda_issue() {
+    fn an_unresolved_escalation_waits_on_its_agenda_issue() {
         let comments = comments!("code-16-comments.json");
         let issue = issue_ref("mouriya-s-lab/meerkat-e2e-code#16");
-        let timeline = ask_timeline(
+        let timeline = question_timeline(
             plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/16"),
             &comments,
             at("2026-11-07T01:17:25Z"),
@@ -1922,26 +1922,26 @@ mod tests {
         let open = open_escalations(&issue, &timeline);
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].issue, issue);
-        assert_eq!(open[0].ask, 6698892101);
+        assert_eq!(open[0].question, 6698892101);
         assert_eq!(open[0].agenda, issue_ref("mouriya-s-lab/meerkat-e2e-agenda#13"));
         assert_eq!(open[0].created_at, "2026-11-06T23:48:15Z");
         assert!(open[0].url.ends_with("#issuecomment-6698906382"));
     }
 
     #[test]
-    fn settled_and_never_escalated_asks_leave_nothing_open() {
-        let settled = comments!("code-3-comments.json");
+    fn resolved_and_never_escalated_questions_leave_nothing_open() {
+        let resolved = comments!("code-3-comments.json");
         let issue = issue_ref("mouriya-s-lab/meerkat-e2e-code#3");
-        let timeline = ask_timeline(
+        let timeline = question_timeline(
             plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/3"),
-            &settled,
+            &resolved,
             at("2026-11-07T08:00:00Z"),
         );
         assert!(open_escalations(&issue, &timeline).is_empty());
 
         let plain = comments!("code-23-comments.json");
         let pissue = issue_ref("mouriya-s-lab/meerkat-e2e-code#23");
-        let ptimeline = ask_timeline(
+        let ptimeline = question_timeline(
             plain_issue("https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/23"),
             &plain,
             at("2026-11-07T08:00:00Z"),
@@ -1997,7 +1997,7 @@ mod tests {
     #[test]
     fn sessions_group_by_round_with_drafts_before_votes() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         let issue = issue_ref("mouriya-s-lab/meerkat-e2e-agenda#38");
         let sessions = [
             test_session(
@@ -2086,7 +2086,7 @@ mod tests {
     #[test]
     fn each_seat_shows_its_ballot_or_its_latest_vote_session() {
         let comments = comments!("agenda-38-comments.json");
-        let rounds = panel_history(&comments);
+        let rounds = review_history(&comments);
         let version = &rounds[0].versions[&1];
         let sessions = [
             test_session(

@@ -58,7 +58,7 @@ export const palette = {
   refreshNow: () => say("立即刷新", "Refresh now"),
   showList: () => say("显示议题列表", "Show the issue list"),
   showGraph: () => say("显示依赖图", "Show the dependency graph"),
-  rewarm: (base: string) => say(`重新预热 ${base}`, `Rewarm ${base}`),
+  rewarm: (prewarm: string) => say(`重新预热 ${prewarm}`, `Rewarm ${prewarm}`),
   language: (name: string) => say(`界面语言：${name}`, `Interface language: ${name}`),
   noResults: () => say("没有匹配的结果", "No matching results"),
   hintMove: () => say("选择", "select"),
@@ -94,20 +94,20 @@ export function apiName(api: "rest" | "graphQl"): string {
   return api === "rest" ? "REST" : "GraphQL";
 }
 
-export type ProgramName = "council" | "guardians";
+export type ProgramName = "council" | "qa";
 
 export function program(p: ProgramName): string {
-  return p === "council" ? say("议会", "Council") : say("守护", "Guardians");
+  return p === "council" ? say("议会", "Council") : say("问答", "QA");
 }
 
-export type ReaderName = "council" | "guardians" | "meerkat" | "dispatch";
+export type ReaderName = "council" | "qa" | "meerkat" | "dispatch";
 
 export function reader(r: ReaderName): string {
   switch (r) {
     case "council":
       return say("议会", "Council");
-    case "guardians":
-      return say("守护", "Guardians");
+    case "qa":
+      return say("问答", "QA");
     case "meerkat":
       return "Meerkat";
     case "dispatch":
@@ -137,15 +137,15 @@ export function queueState(state: QueueStateName): string {
     case "blocked":
       return say("等前置", "Blocked");
     case "held":
-      return say("被人类议题挂起", "Held by a human issue");
+      return say("让位用户议题", "Held by a user issue");
     case "deliberating":
-      return say("在审", "Deliberating");
+      return say("评审中", "Deliberating");
     case "interrupted":
       return say("中断", "Interrupted");
     case "failed":
       return say("失败", "Failed");
     case "ready":
-      return say("可召集", "Ready to convene");
+      return say("待评审", "Ready");
   }
 }
 
@@ -162,9 +162,9 @@ export function sessionState(state: SessionStateName): string {
   }
 }
 
-export type BaseStateName = "warming" | "ready" | "failed";
+export type PrewarmStateName = "warming" | "ready" | "failed";
 
-export function baseState(state: BaseStateName): string {
+export function prewarmState(state: PrewarmStateName): string {
   switch (state) {
     case "warming":
       return say("预热中", "Warming");
@@ -182,9 +182,9 @@ export function freshnessLabel(state: FreshnessName): string {
     case "fresh":
       return say("最新", "Fresh");
     case "incremental":
-      return say("增量滞后", "Incremental");
+      return say("增量同步", "Incremental");
     case "rewarmRecommended":
-      return say("建议重热", "Rewarm recommended");
+      return say("建议重新预热", "Rewarm recommended");
     case "stale":
       return say("过期", "Stale");
   }
@@ -209,12 +209,16 @@ export function sessionKind(kind: string): string {
       return say("投票", "vote");
     case "draft":
       return say("起草", "draft");
-    case "base":
-      return say("预热", "warm-up");
-    case "proxy":
-      return say("代读", "proxy read");
-    case "query":
-      return say("询问", "query");
+    case "revise":
+      return say("修订", "revise");
+    case "arbitrate":
+      return say("仲裁", "arbitrate");
+    case "prewarm":
+      return say("预热", "prewarm");
+    case "lookup":
+      return say("仓库检索", "repo lookup");
+    case "question":
+      return say("提问", "question");
     default:
       return kind;
   }

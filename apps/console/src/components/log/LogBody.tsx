@@ -1,6 +1,6 @@
 import { computed, type JSX, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Icon, type DecisionLogView, type IconName, type LogBodyView, type LogMetaView, type Tone } from "meerkat-native";
+import { Icon, type IconName, type LogBodyView, type LogMetaView, type SessionDigestView, type Tone } from "meerkat-native";
 import { logText } from "../../i18n/log";
 import { clock, took } from "../../i18n/time";
 import { Hairline, roleFill, roleInk, roleText } from "../ui";
@@ -44,7 +44,7 @@ function message(title: string, body: LogBodyView, count: boolean): Summary {
 }
 
 function chips(meta: LogMetaView): string[] {
-  return [meta.kind, meta.seat, meta.reference, meta.base, meta.model,
+  return [meta.kind, meta.seat, meta.reference, meta.prewarm, meta.model,
     meta.round === null ? null : logText.round(meta.round), meta.version === null ? null : `v${meta.version}`,
   ].filter((label): label is string => label !== null);
 }
@@ -64,7 +64,7 @@ function summary(line: Line): Summary {
   const item = line.item;
   switch (item.kind) {
     case "opening": return message(logText.opening(), item.body, true);
-    case "programPrompt": return message(logText.programPrompt(), item.body, true);
+    case "runnerPrompt": return message(logText.runnerPrompt(), item.body, true);
     case "assistantText": return message(logText.assistant(), { kind: "text", text: item.text }, false);
     case "continuation": return { ...message(logText.continuation(), item.body, false), icon: "retry", tone: "warn" };
     case "toolCall": {
@@ -113,7 +113,7 @@ function LogRow(props: { line: Line }) {
   );
 }
 
-export function LogBody(props: { log: DecisionLogView; onlyErrors?: boolean }) {
+export function LogBody(props: { log: SessionDigestView; onlyErrors?: boolean }) {
   const shown = computed(() => lines(props.log.entries, props.onlyErrors ?? false));
   return (
     <View class="pb-4">

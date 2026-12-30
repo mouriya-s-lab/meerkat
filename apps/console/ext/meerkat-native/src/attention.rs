@@ -8,16 +8,16 @@ use crate::{
         IssueRef,
         rate::{Api, Bucket, RateLimit},
     },
-    programs::{Base, BaseState, Program, QueueEntry, QueueState, Session, SessionState},
+    programs::{Prewarm, PrewarmState, Program, QueueEntry, QueueState, Session, SessionState},
     time,
 };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Concern {
-    BaseFailed(Base),
-    RewarmFailed(Base),
-    BaseStale(Base),
-    ForkDegraded(Base),
+    PrewarmFailed(Prewarm),
+    RewarmFailed(Prewarm),
+    PrewarmStale(Prewarm),
+    SummaryFallback(Prewarm),
     Auth(AuthProblem),
     SessionFailed {
         program: Program,
@@ -45,50 +45,50 @@ pub struct ProgramView<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Inputs<'a> {
-    pub bases: Option<&'a [Base]>,
+    pub prewarms: Option<&'a [Prewarm]>,
     pub auth: &'a [AuthProblem],
     pub queue: Option<&'a [QueueEntry]>,
     pub escalations: Option<&'a [OpenEscalation]>,
     pub rate: Option<&'a RateLimit>,
     pub council: ProgramView<'a>,
-    pub guardians: ProgramView<'a>,
+    pub qa: ProgramView<'a>,
     pub now_ms: f64,
 }
 
 pub fn concerns(inputs: Inputs<'_>, settings: &Attention) -> Vec<Concern> {
     let mut concerns = Vec::new();
-    let bases = inputs.bases.unwrap_or_default();
+    let prewarms = inputs.prewarms.unwrap_or_default();
     concerns.extend(
-        bases
+        prewarms
             .iter()
-            .filter(|base| base.state == BaseState::Failed)
+            .filter(|prewarm| prewarm.state == PrewarmState::Failed)
             .cloned()
-            .map(Concern::BaseFailed),
+            .map(Concern::PrewarmFailed),
     );
     concerns.extend(
-        bases
+        prewarms
             .iter()
-            .filter(|base| base.state == BaseState::Ready && base.rewarm_failed().is_some())
+            .filter(|prewarm| prewarm.state == PrewarmState::Ready && prewarm.rewarm_failed().is_some())
             .cloned()
             .map(Concern::RewarmFailed),
     );
     concerns.extend(
-        bases
+        prewarms
             .iter()
-            .filter(|base| base.needs_rewarm() && base.state == BaseState::Ready)
+            .filter(|prewarm| prewarm.needs_rewarm() && prewarm.state == PrewarmState::Ready)
             .cloned()
-            .map(Concern::BaseStale),
+            .map(Concern::PrewarmStale),
     );
     concerns.extend(
-        bases
+        prewarms
             .iter()
-            .filter(|base| base.fork_degraded && base.state != BaseState::Failed)
+            .filter(|prewarm| prewarm.summary_fallback && prewarm.state != PrewarmState::Failed)
             .cloned()
-            .map(Concern::ForkDegraded),
+            .map(Concern::SummaryFallback),
     );
     concerns.extend(inputs.auth.iter().cloned().map(Concern::Auth));
     let window_ms = f64::from(settings.session_failure_hours.get()) * 3_600_000.0;
-    for view in [inputs.council, inputs.guardians] {
+    for view in [inputs.council, inputs.qa] {
         concerns.extend(
             view.sessions
                 .unwrap_or_default()
@@ -121,7 +121,7 @@ pub fn concerns(inputs: Inputs<'_>, settings: &Attention) -> Vec<Concern> {
             .cloned()
             .map(Concern::EscalationOpen),
     );
-    for view in [inputs.council, inputs.guardians] {
+    for view in [inputs.council, inputs.qa] {
         if let Some((error, last_success)) = view.unreachable {
             concerns.push(Concern::Unreachable {
                 program: view.program,
@@ -144,14 +144,14 @@ pub fn concerns(inputs: Inputs<'_>, settings: &Attention) -> Vec<Concern> {
 impl Concern {
     pub fn failure(&self) -> bool {
         match self {
-            Concern::BaseFailed(_)
+            Concern::PrewarmFailed(_)
             | Concern::RewarmFailed(_)
             | Concern::SessionFailed { .. }
             | Concern::AgendaFailed(_)
             | Concern::Auth(_)
             | Concern::Unreachable { .. } => true,
-            Concern::BaseStale(_)
-            | Concern::ForkDegraded(_)
+            Concern::PrewarmStale(_)
+            | Concern::SummaryFallback(_)
             | Concern::EscalationOpen(_)
             | Concern::RateLow { .. } => false,
         }
@@ -159,13 +159,13 @@ impl Concern {
 
     pub fn at_ms(&self) -> Option<f64> {
         match self {
-            Concern::BaseFailed(base) | Concern::RewarmFailed(base) => base
+            Concern::PrewarmFailed(prewarm) | Concern::RewarmFailed(prewarm) => prewarm
                 .last_warm
                 .as_ref()
                 .and_then(|last| time::parse_ms(&last.at))
-                .or_else(|| base.warmed_at.as_deref().and_then(time::parse_ms)),
-            Concern::BaseStale(base) | Concern::ForkDegraded(base) => {
-                base.warmed_at.as_deref().and_then(time::parse_ms)
+                .or_else(|| prewarm.warmed_at.as_deref().and_then(time::parse_ms)),
+            Concern::PrewarmStale(prewarm) | Concern::SummaryFallback(prewarm) => {
+                prewarm.warmed_at.as_deref().and_then(time::parse_ms)
             }
             Concern::SessionFailed { session, .. } => {
                 time::parse_ms(session.ended_at.as_deref().unwrap_or(&session.started_at))
@@ -226,10 +226,10 @@ impl Need {
         match self {
             Need::One(Concern::AgendaFailed(_)) => 0,
             Need::One(Concern::Unreachable { .. } | Concern::Auth(_)) => 1,
-            Need::One(Concern::BaseFailed(_) | Concern::RewarmFailed(_)) => 2,
+            Need::One(Concern::PrewarmFailed(_) | Concern::RewarmFailed(_)) => 2,
             Need::Sessions(_) | Need::One(Concern::SessionFailed { .. }) => 3,
             Need::One(Concern::EscalationOpen(_)) => 4,
-            Need::One(Concern::BaseStale(_) | Concern::ForkDegraded(_)) => 5,
+            Need::One(Concern::PrewarmStale(_) | Concern::SummaryFallback(_)) => 5,
             Need::One(Concern::RateLow { .. }) => 6,
         }
     }
@@ -341,7 +341,7 @@ mod tests {
     use crate::{
         auth::AuthRuntime,
         config::RepoName,
-        programs::{AgendaKind, Freshness, LastWarm, WarmOutcome},
+        programs::{Freshness, IssueKind, LastWarm, WarmOutcome},
         views::shell::ProgramId,
     };
 
@@ -375,11 +375,11 @@ mod tests {
     #[test]
     fn failed_sessions_group_by_program_and_kind_with_their_causes() {
         let needs = needs(vec![
-            session(Program::Guardians, failed("a", "proxy", 1, "timeout", 30)),
-            session(Program::Guardians, failed("b", "proxy", 5, "timeout", 38)),
-            session(Program::Guardians, failed("c", "proxy", 3, "aborted", 30)),
+            session(Program::Qa, failed("a", "lookup", 1, "timeout", 30)),
+            session(Program::Qa, failed("b", "lookup", 5, "timeout", 38)),
+            session(Program::Qa, failed("c", "lookup", 3, "aborted", 30)),
             session(Program::Council, failed("d", "vote", 4, "ECONNRESET", 45)),
-            session(Program::Guardians, failed("e", "proxy", 2, "timeout", 30)),
+            session(Program::Qa, failed("e", "lookup", 2, "timeout", 30)),
         ]);
         assert_eq!(needs.len(), 2);
         let Need::Sessions(vote) = &needs[1] else {
@@ -389,21 +389,21 @@ mod tests {
             (vote.program, vote.kind.as_str()),
             (Program::Council, "vote")
         );
-        let Need::Sessions(proxy) = &needs[0] else {
+        let Need::Sessions(lookup) = &needs[0] else {
             panic!("{needs:?}")
         };
-        assert_eq!(proxy.kind, "proxy");
-        let ids: Vec<&str> = proxy.sessions.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(lookup.kind, "lookup");
+        let ids: Vec<&str> = lookup.sessions.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec!["b", "c", "e", "a"]);
-        assert_eq!(proxy.issues(), vec![(issue(30), 3), (issue(38), 1)]);
-        let causes: Vec<(&str, usize)> = proxy
+        assert_eq!(lookup.issues(), vec![(issue(30), 3), (issue(38), 1)]);
+        let causes: Vec<(&str, usize)> = lookup
             .causes
             .iter()
             .map(|c| (c.line.as_str(), c.count))
             .collect();
         assert_eq!(causes, vec![("timeout", 3), ("aborted", 1)]);
-        assert_eq!(proxy.causes[0].issues, vec![(issue(30), 2), (issue(38), 1)]);
-        assert_eq!(proxy.models(), vec!["m"]);
+        assert_eq!(lookup.causes[0].issues, vec![(issue(30), 2), (issue(38), 1)]);
+        assert_eq!(lookup.models(), vec!["m"]);
     }
 
     #[test]
@@ -411,12 +411,12 @@ mod tests {
         let entry = QueueEntry {
             reference: issue(41),
             agenda: Some("D41".to_owned()),
-            kind: AgendaKind::Agenda,
+            kind: IssueKind::Proposal,
             status: None,
             blocked_by: Vec::new(),
             state: QueueState::Failed,
             notes: Vec::new(),
-            panel: None,
+            review: None,
         };
         let needs = needs(vec![
             Concern::RateLow {
@@ -429,12 +429,12 @@ mod tests {
             },
             session(Program::Council, failed("d", "vote", 4, "x", 45)),
             Concern::Unreachable {
-                program: Program::Guardians,
+                program: Program::Qa,
                 error: Failure::Said("refused".to_owned()),
                 last_success: None,
             },
             Concern::AgendaFailed(entry),
-            Concern::ForkDegraded(base(BaseState::Ready, false, None)),
+            Concern::SummaryFallback(prewarm(PrewarmState::Ready, false, None)),
             Concern::Auth(AuthProblem::SignedOut {
                 runtime: AuthRuntime::Agy,
                 provider: "google".to_owned(),
@@ -451,23 +451,23 @@ mod tests {
     }
 
     #[test]
-    fn a_degraded_fork_needs_a_rewarm_unless_the_base_already_failed() {
-        let degraded = |state| Base { fork_degraded: true, ..base(state, false, None) };
+    fn a_summary_fallback_needs_a_rewarm_unless_the_prewarm_already_failed() {
+        let fallback = |state| Prewarm { summary_fallback: true, ..prewarm(state, false, None) };
         assert!(matches!(
-            base_concerns(&[degraded(BaseState::Ready)]).as_slice(),
-            [Concern::ForkDegraded(_)]
+            prewarm_concerns(&[fallback(PrewarmState::Ready)]).as_slice(),
+            [Concern::SummaryFallback(_)]
         ));
         assert!(matches!(
-            base_concerns(&[degraded(BaseState::Failed)]).as_slice(),
-            [Concern::BaseFailed(_)]
+            prewarm_concerns(&[fallback(PrewarmState::Failed)]).as_slice(),
+            [Concern::PrewarmFailed(_)]
         ));
-        assert!(base_concerns(&[base(BaseState::Ready, false, None)]).is_empty());
+        assert!(prewarm_concerns(&[prewarm(PrewarmState::Ready, false, None)]).is_empty());
     }
 
-    fn base(state: BaseState, stale: bool, last_warm: Option<(&str, WarmOutcome)>) -> Base {
-        Base {
+    fn prewarm(state: PrewarmState, stale: bool, last_warm: Option<(&str, WarmOutcome)>) -> Prewarm {
+        Prewarm {
             id: "b".to_owned(),
-            guardian: "g".to_owned(),
+            agent: "g".to_owned(),
             repo: "o/code".to_owned(),
             model: "m".to_owned(),
             state,
@@ -476,7 +476,7 @@ mod tests {
             error: None,
             freshness: None,
             delta: None,
-            reload: None,
+            fork_read: None,
             stale,
             stale_reason: if stale { "branch moved".to_owned() } else { String::new() },
             last_warm: last_warm.map(|(at, outcome)| LastWarm {
@@ -484,11 +484,11 @@ mod tests {
                 outcome,
                 error: (outcome == WarmOutcome::Failed).then(|| "session timeout after 300s".to_owned()),
             }),
-            fork_degraded: false,
+            summary_fallback: false,
         }
     }
 
-    fn base_concerns(bases: &[Base]) -> Vec<Concern> {
+    fn prewarm_concerns(prewarms: &[Prewarm]) -> Vec<Concern> {
         let settings: crate::config::schema::Meerkat = serde_yaml_ng::from_str(include_str!(
             "../../../../../config.example/meerkat/meerkat.yaml"
         ))
@@ -496,13 +496,13 @@ mod tests {
         let quiet = |program| ProgramView { program, unreachable: None, sessions: None };
         concerns(
             Inputs {
-                bases: Some(bases),
+                prewarms: Some(prewarms),
                 auth: &[],
                 queue: None,
                 escalations: None,
                 rate: None,
                 council: quiet(Program::Council),
-                guardians: quiet(Program::Guardians),
+                qa: quiet(Program::Qa),
                 now_ms: 0.0,
             },
             &settings.attention,
@@ -510,39 +510,39 @@ mod tests {
     }
 
     #[test]
-    fn a_warming_stale_base_is_not_stale_yet() {
-        assert!(base_concerns(&[base(BaseState::Warming, true, None)]).is_empty());
+    fn a_warming_stale_prewarm_is_not_stale_yet() {
+        assert!(prewarm_concerns(&[prewarm(PrewarmState::Warming, true, None)]).is_empty());
         assert!(matches!(
-            base_concerns(&[base(BaseState::Ready, true, None)]).as_slice(),
-            [Concern::BaseStale(_)]
+            prewarm_concerns(&[prewarm(PrewarmState::Ready, true, None)]).as_slice(),
+            [Concern::PrewarmStale(_)]
         ));
     }
 
     #[test]
-    fn freshness_gates_base_stale_concerns() {
-        let with_freshness = |freshness, stale| Base {
+    fn freshness_gates_prewarm_stale_concerns() {
+        let with_freshness = |freshness, stale| Prewarm {
             freshness: Some(freshness),
             stale,
-            stale_reason: "reload ratio 42% >= 35%".to_owned(),
-            ..base(BaseState::Ready, stale, None)
+            stale_reason: "fork read ratio 42% reached threshold 35%".to_owned(),
+            ..prewarm(PrewarmState::Ready, stale, None)
         };
-        assert!(base_concerns(&[with_freshness(Freshness::Fresh, false)]).is_empty());
-        assert!(base_concerns(&[with_freshness(Freshness::Incremental, false)]).is_empty());
-        assert!(base_concerns(&[with_freshness(Freshness::Incremental, true)]).is_empty());
+        assert!(prewarm_concerns(&[with_freshness(Freshness::Fresh, false)]).is_empty());
+        assert!(prewarm_concerns(&[with_freshness(Freshness::Incremental, false)]).is_empty());
+        assert!(prewarm_concerns(&[with_freshness(Freshness::Incremental, true)]).is_empty());
         assert!(matches!(
-            base_concerns(&[with_freshness(Freshness::RewarmRecommended, true)]).as_slice(),
-            [Concern::BaseStale(_)]
+            prewarm_concerns(&[with_freshness(Freshness::RewarmRecommended, true)]).as_slice(),
+            [Concern::PrewarmStale(_)]
         ));
         assert!(matches!(
-            base_concerns(&[with_freshness(Freshness::Stale, true)]).as_slice(),
-            [Concern::BaseStale(_)]
+            prewarm_concerns(&[with_freshness(Freshness::Stale, true)]).as_slice(),
+            [Concern::PrewarmStale(_)]
         ));
     }
 
     #[test]
-    fn a_failed_rewarm_of_a_ready_base_needs_a_person() {
-        let found = base_concerns(&[base(
-            BaseState::Ready,
+    fn a_failed_rewarm_of_a_ready_prewarm_needs_a_person() {
+        let found = prewarm_concerns(&[prewarm(
+            PrewarmState::Ready,
             false,
             Some(("2026-11-07T11:00:00Z", WarmOutcome::Failed)),
         )]);
@@ -550,10 +550,10 @@ mod tests {
             panic!("{found:?}")
         };
         assert_eq!(Concern::RewarmFailed(failed.clone()).at_ms(), time::parse_ms("2026-11-07T11:00:00Z"));
-        assert!(base_concerns(&[base(BaseState::Ready, false, Some(("2026-11-07T11:00:00Z", WarmOutcome::Done)))]).is_empty());
+        assert!(prewarm_concerns(&[prewarm(PrewarmState::Ready, false, Some(("2026-11-07T11:00:00Z", WarmOutcome::Done)))]).is_empty());
         assert!(matches!(
-            base_concerns(&[base(BaseState::Failed, false, Some(("2026-11-07T11:00:00Z", WarmOutcome::Failed)))]).as_slice(),
-            [Concern::BaseFailed(_)]
+            prewarm_concerns(&[prewarm(PrewarmState::Failed, false, Some(("2026-11-07T11:00:00Z", WarmOutcome::Failed)))]).as_slice(),
+            [Concern::PrewarmFailed(_)]
         ));
     }
 }

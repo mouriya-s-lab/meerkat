@@ -223,7 +223,7 @@ mod tests {
     use futures_util::FutureExt;
     use std::rc::Rc;
 
-    fn ready(council: Vec<Session>, guardians: Vec<Session>) -> Ready {
+    fn ready(council: Vec<Session>, qa: Vec<Session>) -> Ready {
         let config = config::load(
             &ConfigSource::Dir {
                 path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/config").into(),
@@ -243,15 +243,15 @@ mod tests {
             )),
             github,
             council: Rc::new(ProgramClient::new(Program::Council, ep.council.clone(), None)),
-            guardians: Rc::new(ProgramClient::new(Program::Guardians, ep.guardians.clone(), None)),
+            qa: Rc::new(ProgramClient::new(Program::Qa, ep.qa.clone(), None)),
         };
         let mut store = Store::default();
         store.council.sessions.value = Some(Loaded {
             data: council,
             at: 0.,
         });
-        store.guardians.sessions.value = Some(Loaded {
-            data: guardians,
+        store.qa.sessions.value = Some(Loaded {
+            data: qa,
             at: 0.,
         });
         Ready {
@@ -302,7 +302,7 @@ mod tests {
             ))
             .unwrap(),
             serde_json::from_str(include_str!(
-                "../../tests/fixtures/responses/guardians-sessions.json"
+                "../../tests/fixtures/responses/qa-sessions.json"
             ))
             .unwrap(),
         );
@@ -310,7 +310,7 @@ mod tests {
             program: Some(ProgramId::Council),
             state: Some(SessionState::Failed),
             open: Some(SessionKey {
-                program: ProgramId::Guardians,
+                program: ProgramId::Qa,
                 id: "01a1b5fb-644b-75ae-afd5-64c399d22848".into(),
             }),
             ..Default::default()

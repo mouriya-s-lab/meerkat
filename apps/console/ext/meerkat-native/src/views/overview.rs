@@ -17,7 +17,7 @@ use crate::{
     console::{Console, Ready, SourceId},
     dag::{Fallback, Graph, Node, NodeKind, NodeState},
     gh::{IssueRef, project::Status},
-    programs::{Base, BaseState, Freshness, Program, QueueState, Session, SessionState},
+    programs::{Freshness, Prewarm, PrewarmState, Program, QueueState, Session, SessionState},
     time,
 };
 
@@ -28,12 +28,12 @@ pub struct OverviewView {
     programs: Vec<OverviewProgram>,
     motion: Option<QueueMotion>,
     failures: usize,
-    asks: usize,
+    questions: usize,
     stale: usize,
     low: bool,
     needs: Vec<OverviewNeed>,
     queue: Option<Vec<OverviewNode>>,
-    bases: Option<OverviewBases>,
+    prewarms: Option<OverviewPrewarms>,
     activity: OverviewActivity,
 }
 
@@ -91,19 +91,19 @@ pub enum NeedSubject {
     Escalation {
         agenda: String,
         issue: String,
-        ask: u64,
+        question: u64,
         origin: NeedAction,
     },
-    BaseFailed {
+    PrewarmFailed {
         name: String,
         line: String,
     },
-    BaseStale {
+    PrewarmStale {
         name: String,
         reason: String,
         freshness: RuntimeFreshness,
     },
-    ForkDegraded {
+    SummaryFallback {
         name: String,
     },
     SignedOut {
@@ -155,11 +155,11 @@ pub enum NeedAction {
     },
     Rewarm {
         id: String,
-        guardian: String,
+        agent: String,
         repo: String,
         model: String,
     },
-    RetryPanel {
+    RetryReview {
         issue: String,
     },
     SignIn,
@@ -170,7 +170,7 @@ pub enum NeedAction {
 pub struct OverviewNode {
     issue: String,
     agenda: String,
-    human: bool,
+    user: bool,
     title: String,
     verdict: OverviewVerdict,
     progress: Option<OverviewProgress>,
@@ -214,17 +214,17 @@ pub enum OverviewProgress {
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct OverviewBases {
+pub struct OverviewPrewarms {
     ready: usize,
     total: usize,
     stale: usize,
     oldest: Option<f64>,
-    rows: Vec<OverviewBase>,
+    rows: Vec<OverviewPrewarm>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct OverviewBase {
+pub struct OverviewPrewarm {
     repo: String,
     model: String,
     freshness: Option<RuntimeFreshness>,
@@ -327,31 +327,31 @@ fn group_row(
     )
 }
 
-fn base_action(base: &Base) -> Option<NeedAction> {
+fn prewarm_action(prewarm: &Prewarm) -> Option<NeedAction> {
     Some(NeedAction::Rewarm {
-        id: base.id.clone(),
-        guardian: base.guardian.clone(),
-        repo: base.repo.clone(),
-        model: base.model.clone(),
+        id: prewarm.id.clone(),
+        agent: prewarm.agent.clone(),
+        repo: prewarm.repo.clone(),
+        model: prewarm.model.clone(),
     })
 }
-fn base_name(b: &Base) -> String {
-    format!("{} · {}", short(&b.repo), short(&b.model))
+fn prewarm_name(p: &Prewarm) -> String {
+    format!("{} · {}", short(&p.repo), short(&p.model))
 }
 
 fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
     let at = need.at_ms();
     let failure = need.failure();
     let secondary = match &need {
-        Need::One(Concern::AgendaFailed(e)) => Some(NeedAction::RetryPanel {
+        Need::One(Concern::AgendaFailed(e)) => Some(NeedAction::RetryReview {
             issue: e.reference.to_string(),
         }),
         Need::Sessions(_)
         | Need::One(
-            Concern::BaseFailed(_)
+            Concern::PrewarmFailed(_)
             | Concern::RewarmFailed(_)
-            | Concern::BaseStale(_)
-            | Concern::ForkDegraded(_)
+            | Concern::PrewarmStale(_)
+            | Concern::SummaryFallback(_)
             | Concern::Auth(_)
             | Concern::SessionFailed { .. }
             | Concern::EscalationOpen(_)
@@ -405,7 +405,7 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
             Some(NeedAction::Retry {
                 source: match program {
                     Program::Council => SourceId::CouncilHealth,
-                    Program::Guardians => SourceId::GuardiansHealth,
+                    Program::Qa => SourceId::QaHealth,
                 },
             }),
         ),
@@ -413,7 +413,7 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
             NeedSubject::Escalation {
                 agenda: label(graph, &e.agenda),
                 issue: e.issue.to_string(),
-                ask: e.ask,
+                question: e.question,
                 origin: NeedAction::Implementation {
                     issue: e.issue.to_string(),
                 },
@@ -422,39 +422,39 @@ fn need_row(need: Need, graph: Option<&Graph>, now: f64) -> OverviewNeed {
                 issue: e.agenda.to_string(),
             }),
         ),
-        Need::One(Concern::BaseFailed(b)) => (
-            NeedSubject::BaseFailed {
-                name: base_name(&b),
-                line: first_line(b.error.as_deref().unwrap_or_default()).into(),
+        Need::One(Concern::PrewarmFailed(p)) => (
+            NeedSubject::PrewarmFailed {
+                name: prewarm_name(&p),
+                line: first_line(p.error.as_deref().unwrap_or_default()).into(),
             },
-            base_action(&b),
+            prewarm_action(&p),
         ),
-        Need::One(Concern::RewarmFailed(b)) => (
-            NeedSubject::BaseFailed {
-                name: base_name(&b),
+        Need::One(Concern::RewarmFailed(p)) => (
+            NeedSubject::PrewarmFailed {
+                name: prewarm_name(&p),
                 line: first_line(
-                    b.rewarm_failed()
+                    p.rewarm_failed()
                         .and_then(|w| w.error.as_deref())
                         .unwrap_or_default(),
                 )
                 .into(),
             },
-            base_action(&b),
+            prewarm_action(&p),
         ),
-        Need::One(Concern::BaseStale(b)) => (
-            NeedSubject::BaseStale {
-                name: base_name(&b),
-                reason: b.stale_reason.clone(),
-                freshness: b
+        Need::One(Concern::PrewarmStale(p)) => (
+            NeedSubject::PrewarmStale {
+                name: prewarm_name(&p),
+                reason: p.stale_reason.clone(),
+                freshness: p
                     .effective_freshness()
                     .unwrap_or(Freshness::Stale)
                     .into(),
             },
-            base_action(&b),
+            prewarm_action(&p),
         ),
-        Need::One(Concern::ForkDegraded(b)) => (
-            NeedSubject::ForkDegraded { name: base_name(&b) },
-            base_action(&b),
+        Need::One(Concern::SummaryFallback(p)) => (
+            NeedSubject::SummaryFallback { name: prewarm_name(&p) },
+            prewarm_action(&p),
         ),
         Need::One(Concern::Auth(AuthProblem::SignedOut {
             runtime,
@@ -526,15 +526,15 @@ fn queue_rows(graph: &Graph, fields: &Fields) -> Vec<OverviewNode> {
                     }
                 }
             };
-            let progress = if let Some(p) = n
-                .panel
+            let progress = if let Some(r) = n
+                .review
                 .as_ref()
                 .filter(|_| matches!(verdict, OverviewVerdict::Deliberating))
             {
                 Some(OverviewProgress::Round {
-                    round: p.round,
-                    voted: p.votes.len(),
-                    seats: p.votes.len() + p.pending.len(),
+                    round: r.round,
+                    voted: r.votes.len(),
+                    seats: r.votes.len() + r.pending.len(),
                 })
             } else if n.sub_issues.total > 0 {
                 Some(OverviewProgress::Implemented {
@@ -554,7 +554,7 @@ fn queue_rows(graph: &Graph, fields: &Fields) -> Vec<OverviewNode> {
             Some(OverviewNode {
                 issue: n.issue.to_string(),
                 agenda: n.agenda.clone().unwrap_or_default(),
-                human: n.kind == NodeKind::Human,
+                user: n.kind == NodeKind::User,
                 title: n.title.clone(),
                 verdict,
                 progress,
@@ -623,7 +623,7 @@ fn build(ready: &Ready, now: f64) -> OverviewView {
             .filter(|e| e.state == QueueState::Deliberating)
             .count()
     });
-    let programs = [Program::Council, Program::Guardians]
+    let programs = [Program::Council, Program::Qa]
         .into_iter()
         .map(|p| {
             let slots = store.program(p);
@@ -636,9 +636,9 @@ fn build(ready: &Ready, now: f64) -> OverviewView {
                 short: h.map(|h| h.short_version().into()),
                 work: match p {
                     Program::Council => deliberating,
-                    Program::Guardians => slots.sessions.data().map(|ss| {
+                    Program::Qa => slots.sessions.data().map(|ss| {
                         ss.iter()
-                            .filter(|s| s.kind == "query" && s.state == SessionState::Running)
+                            .filter(|s| s.kind == "question" && s.state == SessionState::Running)
                             .count()
                     }),
                 },
@@ -654,22 +654,22 @@ fn build(ready: &Ready, now: f64) -> OverviewView {
                 QueueMotion::Idle
             }
         });
-    let bases = store.bases.data().map(|bases| {
-        let rows: Vec<_> = bases
+    let prewarms = store.prewarms.data().map(|prewarms| {
+        let rows: Vec<_> = prewarms
             .iter()
-            .map(|b| OverviewBase {
-                repo: short(&b.repo).into(),
-                model: short(&b.model).into(),
-                freshness: b.effective_freshness().map(RuntimeFreshness::from),
-                stale: b.needs_rewarm(),
-                warmed: b.warmed_at.as_deref().and_then(time::parse_ms),
+            .map(|p| OverviewPrewarm {
+                repo: short(&p.repo).into(),
+                model: short(&p.model).into(),
+                freshness: p.effective_freshness().map(RuntimeFreshness::from),
+                stale: p.needs_rewarm(),
+                warmed: p.warmed_at.as_deref().and_then(time::parse_ms),
             })
             .collect();
-        OverviewBases {
-            ready: bases.iter().filter(|b| b.state == BaseState::Ready).count(),
-            total: bases.len(),
-            stale: bases.iter().filter(|b| b.needs_rewarm()).count(),
-            oldest: rows.iter().filter_map(|b| b.warmed).min_by(f64::total_cmp),
+        OverviewPrewarms {
+            ready: prewarms.iter().filter(|p| p.state == PrewarmState::Ready).count(),
+            total: prewarms.len(),
+            stale: prewarms.iter().filter(|p| p.needs_rewarm()).count(),
+            oldest: rows.iter().filter_map(|p| p.warmed).min_by(f64::total_cmp),
             rows,
         }
     });
@@ -680,9 +680,9 @@ fn build(ready: &Ready, now: f64) -> OverviewView {
         failures: needs.iter().filter(|n| n.failure).count(),
         stale: needs
             .iter()
-            .filter(|n| matches!(n.subject, NeedSubject::BaseStale { .. }))
+            .filter(|n| matches!(n.subject, NeedSubject::PrewarmStale { .. }))
             .count(),
-        asks: needs
+        questions: needs
             .iter()
             .filter(|n| matches!(n.subject, NeedSubject::Escalation { .. }))
             .count(),
@@ -691,7 +691,7 @@ fn build(ready: &Ready, now: f64) -> OverviewView {
             .any(|n| matches!(n.subject, NeedSubject::Rate { .. })),
         needs,
         queue: graph.as_ref().map(|g| queue_rows(g, &ready.config.fields)),
-        bases,
+        prewarms,
         activity: activity(&shell::sessions(ready), now, hours),
     }
 }
@@ -713,7 +713,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn errors_group_failed_sessions_not_post_goal_aborts() {
+    fn errors_group_failed_sessions_not_post_completion_aborts() {
         let make = |state, error: &str| Session {
             id: String::new(),
             kind: String::new(),

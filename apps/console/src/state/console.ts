@@ -20,13 +20,13 @@ const DIRECT: readonly SourceId[] = [
   "councilSessions",
   "councilConfig",
   "queue",
-  "guardiansHealth",
-  "guardiansSessions",
-  "guardiansConfig",
-  "bases",
+  "qaHealth",
+  "qaSessions",
+  "qaConfig",
+  "prewarms",
   "listing",
   "councilAuth",
-  "guardiansAuth",
+  "qaAuth",
 ];
 
 export function bump(): void {
@@ -66,36 +66,36 @@ export async function fetchSource(source: SourceId): Promise<void> {
   if (source === "project") await fetchSource("implementations");
 }
 
-export async function rewarm(base: string): Promise<RewarmView> {
-  const outcome = await meerkat.rewarm(base);
-  await fetchSource("bases");
+export async function rewarm(prewarm: string): Promise<RewarmView> {
+  const outcome = await meerkat.rewarm(prewarm);
+  await fetchSource("prewarms");
   return outcome;
 }
 
-export type QueueNotice = { kind: "sending" } | { kind: "settled"; outcome: QueueActionView };
+export type QueueNotice = { kind: "sending" } | { kind: "done"; outcome: QueueActionView };
 
 export const rebuildNotice = signal<QueueNotice | null>(null);
 
 export async function rebuildQueue(): Promise<QueueActionView> {
   rebuildNotice.set({ kind: "sending" });
   const outcome = await meerkat.rebuildQueue();
-  rebuildNotice.set({ kind: "settled", outcome });
+  rebuildNotice.set({ kind: "done", outcome });
   if (outcome.kind === "accepted") await fetchSource("queue");
   return outcome;
 }
 
 export const retryNotices = signal<ReadonlyMap<string, QueueNotice>>(new Map());
 
-export async function retryPanel(issue: string): Promise<QueueActionView> {
+export async function retryReview(issue: string): Promise<QueueActionView> {
   retryNotices.update(previous => new Map(previous).set(issue, { kind: "sending" }));
-  const outcome = await meerkat.retryPanel(issue);
-  retryNotices.update(previous => new Map(previous).set(issue, { kind: "settled", outcome }));
+  const outcome = await meerkat.retryReview(issue);
+  retryNotices.update(previous => new Map(previous).set(issue, { kind: "done", outcome }));
   if (outcome.kind === "accepted") await fetchSource("queue");
   return outcome;
 }
 
 export async function refreshAuth(programs: readonly ProgramId[]): Promise<void> {
-  await Promise.all(programs.map(p => fetchSource(p === "council" ? "councilAuth" : "guardiansAuth")));
+  await Promise.all(programs.map(p => fetchSource(p === "council" ? "councilAuth" : "qaAuth")));
 }
 
 export function refresh(): void {
