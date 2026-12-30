@@ -1,11 +1,4 @@
 #!/bin/sh
-# Builds Meerkat.app from this checkout and installs it as
-# ~/Applications/Meerkat.app for this Mac. The app reads the Meerkat config
-# checkout MEERKAT_CONFIG_DIR names and asks the `gh` on its PATH for every
-# GitHub request; an app opened from Finder gets neither from a shell, so
-# both go into the bundle's LSEnvironment and the bundle is signed again
-# (ad hoc, as nsh signs it).
-# Usage: deploy/install-macos.sh <meerkat-config checkout>
 set -eu
 usage='usage: deploy/install-macos.sh <meerkat-config checkout>'
 config=$(cd "${1:?$usage}" && pwd)

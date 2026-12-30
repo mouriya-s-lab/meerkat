@@ -3,20 +3,20 @@ config:
   branch: main
   readers:
     council/: [council]
-    guardians/: [guardians]
+    qa/: [qa]
     meerkat/: [meerkat]
     dispatch/: [dispatch]
-    shared/: [council, guardians, meerkat, dispatch]
+    shared/: [council, qa, meerkat, dispatch]
 targets:
   macos:
     githubApi: https://api.github.com
     council: http://127.0.0.1:7421
-    guardians: http://127.0.0.1:7410
+    qa: http://127.0.0.1:7410
     dispatch: http://127.0.0.1:47593
   web:
     githubApi: http://127.0.0.1:8088/gh
     council: http://127.0.0.1:8088/council
-    guardians: http://127.0.0.1:8088/guardians
+    qa: http://127.0.0.1:8088/qa
     dispatch: http://127.0.0.1:8088/dispatch
 refreshSeconds: 30
 attention:
@@ -24,14 +24,12 @@ attention:
   rateLimitPercent: 10
 digest:
   keepTools:
-    # council plugin
     - meerkat_draft
     - meerkat_vote
     - meerkat_ruling
     - meerkat_read_issue
-    - meerkat_proxy_read
-    # guardians plugin
-    - meerkat_base_ready
+    - meerkat_lookup_repo
+    - meerkat_prewarm_ready
     - meerkat_return_facts
     - meerkat_reply
     - meerkat_replace
@@ -43,7 +41,6 @@ digest:
   showAssistantText: true
   maxBytes: 8000000
 filters:
-  # Folds every settled issue: decided, superseded and closed.
   hideDecided: true
-  humanOnly: false
+  userOnly: false
 appearance: system
