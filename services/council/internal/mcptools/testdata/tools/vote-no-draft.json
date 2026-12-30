@@ -17,8 +17,8 @@
     }
   },
   {
-    "name": "meerkat_proxy_read",
-    "description": "Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. Repositories you may have read: Org/Code. Models: opus, sonnet (default opus).",
+    "name": "meerkat_lookup_repo",
+    "description": "Ask repository QA to look up a code, design or omp repository for you and return facts with sources. Repositories you may query: Org/Code. Models: opus, sonnet (default opus).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -31,7 +31,11 @@
           "description": "What to find out in that repository"
         },
         "model": {
-          "description": "Proxy model; default opus",
+          "description": "Lookup model; default opus",
+          "type": "string"
+        },
+        "agent": {
+          "description": "Optional QA agent id; omit to use the repository's default route",
           "type": "string"
         }
       },
@@ -73,7 +77,7 @@
                 ]
               },
               "citation": {
-                "description": "Human issue ref the veto cites; required for veto",
+                "description": "User issue ref the veto cites; required for veto",
                 "type": [
                   "string",
                   "null"

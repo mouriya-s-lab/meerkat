@@ -13,7 +13,7 @@ var ErrStopped = errors.New("daemon stopped")
 type UnknownIssueError struct{ Number int }
 
 func (e UnknownIssueError) Error() string {
-	return fmt.Sprintf("issue #%d is not an agenda or human issue on the queue", e.Number)
+	return fmt.Sprintf("issue #%d is not a user or proposal issue on the queue", e.Number)
 }
 
 type ConflictError struct {
@@ -24,7 +24,7 @@ type ConflictError struct {
 
 func (e ConflictError) Error() string {
 	if e.Live {
-		return fmt.Sprintf("%s has a live panel", e.Ref)
+		return fmt.Sprintf("%s has a live review", e.Ref)
 	}
 	return fmt.Sprintf("%s is %s; only failed, deliberating or interrupted issues can be retried", e.Ref, e.State)
 }
@@ -45,7 +45,7 @@ func (d *Daemon) send(ctx context.Context, c command) error {
 	}
 }
 
-func (d *Daemon) ask(ctx context.Context, c command, reply <-chan error) error {
+func (d *Daemon) request(ctx context.Context, c command, reply <-chan error) error {
 	if err := d.send(ctx, c); err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func (c rebuildCommand) reject(err error) {
 
 func (d *Daemon) Rebuild(ctx context.Context) error {
 	accepted := make(chan error, 1)
-	return d.ask(ctx, rebuildCommand{accepted: accepted}, accepted)
+	return d.request(ctx, rebuildCommand{accepted: accepted}, accepted)
 }
 
 type retryCommand struct {
@@ -117,5 +117,5 @@ func (d *Daemon) admitRetry(number int) error {
 
 func (d *Daemon) Retry(ctx context.Context, number int) error {
 	reply := make(chan error, 1)
-	return d.ask(ctx, retryCommand{number: number, reply: reply}, reply)
+	return d.request(ctx, retryCommand{number: number, reply: reply}, reply)
 }

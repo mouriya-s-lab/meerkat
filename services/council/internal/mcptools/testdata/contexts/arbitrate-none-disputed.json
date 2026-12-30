@@ -12,7 +12,7 @@
     "design": [],
     "omp": []
   },
-  "proxy": {
+  "repoAccess": {
     "seat": "Judge",
     "default": "opus",
     "others": [],
@@ -21,12 +21,12 @@
     ],
     "note": ""
   },
-  "humanIssues": [],
+  "userIssues": [],
   "draft": null,
   "escalation": null,
   "categories": [
-    "intent",
-    "design"
+    "需求",
+    "技术"
   ],
   "disputed": []
 }

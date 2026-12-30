@@ -1,13 +1,13 @@
 [
   {
     "name": "meerkat_read_issue",
-    "description": "Read an issue of the agenda repository Org/Agenda: title, body and every comment.",
+    "description": "Read an issue of the agenda repository Acme/Board: title, body and every comment.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "ref": {
           "type": "string",
-          "description": "Issue reference Org/Agenda#<number>"
+          "description": "Issue reference Acme/Board#<number>"
         }
       },
       "required": [
@@ -17,8 +17,8 @@
     }
   },
   {
-    "name": "meerkat_proxy_read",
-    "description": "Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. Repositories you may have read: none. Models: opus (default opus).",
+    "name": "meerkat_lookup_repo",
+    "description": "Ask repository QA to look up a code, design or omp repository for you and return facts with sources. Repositories you may query: none. Models: none (default none).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -31,7 +31,11 @@
           "description": "What to find out in that repository"
         },
         "model": {
-          "description": "Proxy model; default opus",
+          "description": "Lookup model; default none",
+          "type": "string"
+        },
+        "agent": {
+          "description": "Optional QA agent id; omit to use the repository's default route",
           "type": "string"
         }
       },
@@ -44,7 +48,7 @@
   },
   {
     "name": "meerkat_draft",
-    "description": "Submit this panel's decision table; a successful call ends your task. The program assigns the version.",
+    "description": "Submit this review's decision table; a successful call ends your task. The program assigns the version.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -71,13 +75,13 @@
               },
               "category": {
                 "type": "string",
-                "description": "One of: intent"
+                "description": "One of: 需求"
               },
               "missingDesign": {
                 "type": "boolean"
               },
               "deliver": {
-                "description": "Implementation issue to create in one of Org/Code; omit this field (do not pass a key at all) when the row has no implementation issue",
+                "description": "Implementation issue to create in one of no repository; omit this field (do not pass a key at all) when the row has no implementation issue",
                 "anyOf": [
                   {
                     "type": "object",
@@ -122,10 +126,10 @@
           "items": {
             "type": "string"
           },
-          "description": "Old agenda issue refs a human issue changes; [] for agenda issues"
+          "description": "Old proposal issue refs a user issue supersedes; [] for proposal issues"
         },
-        "settle": {
-          "description": "How the escalated ask is settled; null when the issue was not raised from an ask",
+        "resolve": {
+          "description": "How the escalated question is resolved; null when the issue was not raised from a question",
           "anyOf": [
             {
               "type": "object",

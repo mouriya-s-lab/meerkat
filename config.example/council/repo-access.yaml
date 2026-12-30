@@ -13,7 +13,7 @@ seats:
     default: futureppo-pool/minimax-m3.1-flash
     others: []
     content: [design]
-    note: Argon 守护用户意图，不读代码；只核对设计书是否与原话一致
+    note: Argon 审查用户需求，不读代码；只核对设计书是否与用户议题原话一致
   - seat: LeadMentor
     default: futureppo-pool/minimax-m3.1-flash
     others: []

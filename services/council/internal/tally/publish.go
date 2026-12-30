@@ -15,20 +15,13 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
-// Publication is a decided draft version of an agenda issue: the draft and Evaluate's rows.
 type Publication struct {
 	Ref    queue.Ref
-	Agenda string // the Agenda field
+	Agenda string
 	Draft  markers.Draft
 	Rows   []markers.DecisionRow
 }
 
-// Publish carries the decision of p out on GitHub, in order: implementation issues for passed rows
-// with deliver; meerkat:decision; the superseded issues of a human issue; the escalated ask's
-// settlement; the archive commit; the agenda issue closed and Status=Done. Every step first reads
-// GitHub and skips what is already there, so a publish cut short anywhere is finished by running
-// it again. Once a meerkat:decision of the version exists, its impl and superseded lists are the
-// decision, and p.Rows is not used.
 func (t *Tally) Publish(ctx context.Context, p Publication) error {
 	repo, n, ok := queue.ParseRef(string(p.Ref))
 	if !ok {
@@ -93,7 +86,7 @@ func (pb *publish) run(ctx context.Context) error {
 	if err := pb.supersede(ctx, dec.Superseded); err != nil {
 		return err
 	}
-	if err := pb.settle(ctx, dec, replacement); err != nil {
+	if err := pb.resolve(ctx, dec, replacement); err != nil {
 		return err
 	}
 	if err := pb.archive(ctx, dec, ms); err != nil {
@@ -102,7 +95,6 @@ func (pb *publish) run(ctx context.Context) error {
 	return pb.finish(ctx)
 }
 
-// decisionOf returns the latest meerkat:decision of version.
 func decisionOf(ms []markers.Marker, version int) (markers.Decision, bool) {
 	for i := len(ms) - 1; i >= 0; i-- {
 		if d, ok := ms[i].(markers.Decision); ok && d.Version == version {
@@ -112,8 +104,6 @@ func decisionOf(ms []markers.Marker, version int) (markers.Decision, bool) {
 	return markers.Decision{}, false
 }
 
-// passedDeliverRows are the draft rows that passed and have a deliver, in draft order. The
-// decision's impl list follows this order.
 func passedDeliverRows(d markers.Draft, rows []markers.DecisionRow) []markers.Row {
 	passed := map[string]bool{}
 	for _, r := range rows {
@@ -128,9 +118,6 @@ func passedDeliverRows(d markers.Draft, rows []markers.DecisionRow) []markers.Ro
 	return out
 }
 
-// checkDeliver rejects a delivered row whose deliver is unusable for issue creation: the rule
-// meerkat_draft enforces on submission, applied to every row the publish would turn into an issue. The
-// error names the row and the field, so the panel fails before any GitHub write.
 func checkDeliver(r markers.Row, repos []config.CodeRepo) error {
 	fields := []struct {
 		name  string
@@ -147,29 +134,22 @@ func checkDeliver(r markers.Row, repos []config.CodeRepo) error {
 	return nil
 }
 
-// replacement is the index in deliver of the row whose issue replaces the escalated
-// implementation issue: the first one in that issue's repository when the draft settles the ask
-// by replacing it; -1 otherwise.
 func (pb *publish) replacement(deliver []markers.Row) int {
-	s := pb.p.Draft.Settle
-	if pb.esc == nil || s == nil || s.Kind != markers.SettleReplace {
+	r := pb.p.Draft.Resolve
+	if pb.esc == nil || r == nil || r.Kind != markers.ResolveReplace {
 		return -1
 	}
 	escRepo, _, ok := queue.ParseRef(pb.esc.Issue)
 	if !ok {
 		return -1
 	}
-	return slices.IndexFunc(deliver, func(r markers.Row) bool { return sameRepo(r.Deliver.Repo, escRepo) })
+	return slices.IndexFunc(deliver, func(row markers.Row) bool { return sameRepo(row.Deliver.Repo, escRepo) })
 }
 
 func sameRepo(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-// implIssues makes sure each row of deliver has its implementation issue: found
-// among the agenda's sub-issues by repository and title, or created as one; its body carries the
-// numbered launch link; it is a Project item with Kind=Implementation and Proposer set, and
-// Status=Todo when it has none.
 func (pb *publish) implIssues(ctx context.Context, deliver []markers.Row, replacement int) ([]string, error) {
 	refs := []string{}
 	if len(deliver) == 0 {
@@ -186,7 +166,7 @@ func (pb *publish) implIssues(ctx context.Context, deliver []markers.Row, replac
 		}
 		d := config.ImplIssueData{Ref: string(pb.p.Ref), Agenda: pb.p.Agenda, Row: r}
 		if k == replacement {
-			d.Replaces = &config.ReplacesData{Old: pb.esc.Issue, Ask: pb.esc.Ask}
+			d.Replaces = &config.ReplacesData{Old: pb.esc.Issue, Question: pb.esc.Question}
 		}
 		title, err := pb.cfg.Council.ImplIssue.RenderTitle(d)
 		if err != nil {
@@ -235,7 +215,6 @@ func (pb *publish) codeRepo(repo string) (config.CodeRepo, bool) {
 	return pb.cfg.Repos.Code[i], true
 }
 
-// implBody renders the body; a replacing issue's body ends with its meerkat:replaces marker.
 func (pb *publish) implBody(d config.ImplIssueData) (string, error) {
 	body, err := pb.cfg.Council.ImplIssue.RenderBody(d)
 	if err != nil {
@@ -244,7 +223,7 @@ func (pb *publish) implBody(d config.ImplIssueData) (string, error) {
 	if d.Replaces == nil {
 		return body, nil
 	}
-	return markers.Comment(body, markers.Replaces{Old: d.Replaces.Old, Ask: &d.Replaces.Ask})
+	return markers.Comment(body, markers.Replaces{Old: d.Replaces.Old, Question: &d.Replaces.Question})
 }
 
 func (pb *publish) implItem(ctx context.Context, is github.SubIssue) error {
@@ -263,10 +242,10 @@ func (pb *publish) implItem(ctx context.Context, is github.SubIssue) error {
 	for _, s := range []struct {
 		field     github.Select
 		name, opt string
-		onlyUnset bool // Status: dispatch moves it on; set only the first value
+		onlyUnset bool
 	}{
 		{pb.project.Kind, f.Kind.Name, f.Kind.Options.Implementation, false},
-		{pb.project.Proposer, f.Proposer.Name, f.Proposer.Options.CouncilSeat, false},
+		{pb.project.Proposer, f.Proposer.Name, f.Proposer.Options.Coordination, false},
 		{pb.project.Status, f.Status.Name, f.Status.Options.Todo, true},
 	} {
 		cur := it.Fields[s.name]
@@ -280,9 +259,6 @@ func (pb *publish) implItem(ctx context.Context, is github.SubIssue) error {
 	return nil
 }
 
-// supersedable splits the final draft's supersedes into the issues this human issue changes and
-// refusals: a human issue, a decided issue, or one that is not an agenda issue of the Project.
-// Only a human issue whose draft is not withdrawn changes issues.
 func (pb *publish) supersedable(ctx context.Context) (accepted, refusals []string, err error) {
 	accepted = []string{}
 	if pb.p.Draft.Withdrawn != nil || len(pb.p.Draft.Supersedes) == 0 {
@@ -293,7 +269,7 @@ func (pb *publish) supersedable(ctx context.Context) (accepted, refusals []strin
 		return nil, nil, err
 	}
 	f := pb.cfg.Project.Fields
-	if !ok || it.Fields[f.Kind.Name] != f.Kind.Options.Human {
+	if !ok || it.Fields[f.Kind.Name] != f.Kind.Options.User {
 		return accepted, nil, nil
 	}
 	for _, ref := range pb.p.Draft.Supersedes {
@@ -328,10 +304,10 @@ func (pb *publish) refusal(ctx context.Context, ref string) (string, error) {
 	switch {
 	case !ok:
 		return "not in the Project", nil
-	case it.Fields[f.Kind.Name] == f.Kind.Options.Human:
-		return "a human issue", nil
-	case it.Fields[f.Kind.Name] != f.Kind.Options.Agenda:
-		return "not an agenda issue", nil
+	case it.Fields[f.Kind.Name] == f.Kind.Options.User:
+		return "a user issue", nil
+	case it.Fields[f.Kind.Name] != f.Kind.Options.Proposal:
+		return "not a proposal issue", nil
 	case it.Fields[f.Status.Name] == f.Status.Options.Done:
 		return "already decided", nil
 	}
@@ -348,7 +324,6 @@ func (pb *publish) refusal(ctx context.Context, ref string) (string, error) {
 	return "", nil
 }
 
-// withRefusals appends every refusal to every row's reason.
 func withRefusals(rows []markers.DecisionRow, refusals []string) []markers.DecisionRow {
 	out := slices.Clone(rows)
 	if out == nil {
@@ -362,8 +337,6 @@ func withRefusals(rows []markers.DecisionRow, refusals []string) []markers.Decis
 	return out
 }
 
-// supersede marks, sets Status=Superseded and closes as not planned each issue the decision
-// changes, skipping what is already done.
 func (pb *publish) supersede(ctx context.Context, refs []string) error {
 	for _, ref := range refs {
 		repo, n, ok := queue.ParseRef(ref)
@@ -378,7 +351,7 @@ func (pb *publish) supersede(ctx context.Context, refs []string) error {
 			return err
 		}
 		if !superseded {
-			text := fmt.Sprintf("本议题被人类议题 %s 变更，不再审议。", pb.p.Ref)
+			text := fmt.Sprintf("本议题已被用户议题 %s 取代，不再评审。", pb.p.Ref)
 			if _, err := pb.post(ctx, repo, n, text, markers.Superseded{By: string(pb.p.Ref)}); err != nil {
 				return err
 			}
@@ -391,8 +364,6 @@ func (pb *publish) supersede(ctx context.Context, refs []string) error {
 	return nil
 }
 
-// closeAs sets the issue's Status to status when it is a Project item, then closes it with reason
-// when it is open.
 func (pb *publish) closeAs(ctx context.Context, repo string, n int, status string, reason github.CloseReason) error {
 	it, ok, err := pb.gh.IssueItem(ctx, repo, n, pb.project.ID)
 	if err != nil {
@@ -413,11 +384,7 @@ func (pb *publish) closeAs(ctx context.Context, repo string, n int, status strin
 	return nil
 }
 
-// settle settles the ask the agenda issue was raised from exactly once: a
-// replacing implementation issue was created in step 1, so the old issue gets meerkat:replaced, is
-// superseded and closed; otherwise it gets a meerkat:reply naming this agenda issue. A reply or
-// replaced already naming the ask ends it (a replaced one is still superseded and closed).
-func (pb *publish) settle(ctx context.Context, dec markers.Decision, replacement int) error {
+func (pb *publish) resolve(ctx context.Context, dec markers.Decision, replacement int) error {
 	if pb.esc == nil {
 		return nil
 	}
@@ -429,9 +396,9 @@ func (pb *publish) settle(ctx context.Context, dec markers.Decision, replacement
 	if err := pb.gh.CommentMarkers(ctx, repo, n, func(m markers.Marker) error {
 		switch m := m.(type) {
 		case markers.Reply:
-			replied = replied || m.Ask == pb.esc.Ask
+			replied = replied || m.Question == pb.esc.Question
 		case markers.Replaced:
-			replaced = replaced || m.Ask != nil && *m.Ask == pb.esc.Ask
+			replaced = replaced || m.Question != nil && *m.Question == pb.esc.Question
 		}
 		return nil
 	}); err != nil {
@@ -446,31 +413,29 @@ func (pb *publish) settle(ctx context.Context, dec markers.Decision, replacement
 				return fmt.Errorf("decision of %s lists %d implementation issues; the replacement is number %d", pb.p.Ref, len(dec.Impl), replacement+1)
 			}
 			by := dec.Impl[replacement]
-			text := fmt.Sprintf("本 issue 被 %s 取代：议题 %s 定案时这样了结询问 %d。", by, pb.p.Ref, pb.esc.Ask)
-			if _, err := pb.post(ctx, repo, n, text, markers.Replaced{Ask: &pb.esc.Ask, By: by}); err != nil {
+			text := fmt.Sprintf("本 issue 已被 %s 取代：议题 %s 定案时据此处理提问 %d。", by, pb.p.Ref, pb.esc.Question)
+			if _, err := pb.post(ctx, repo, n, text, markers.Replaced{Question: &pb.esc.Question, By: by}); err != nil {
 				return err
 			}
-			slog.Info("ask settled: replaced", "issue", pb.esc.Issue, "ask", pb.esc.Ask, "by", by)
+			slog.Info("question resolved: replaced", "issue", pb.esc.Issue, "question", pb.esc.Question, "by", by)
 		}
 		return pb.closeAs(ctx, repo, n, pb.cfg.Project.Fields.Status.Options.Superseded, github.NotPlanned)
 	}
 	text := ""
-	if s := pb.p.Draft.Settle; s != nil {
-		text = s.Text
+	if r := pb.p.Draft.Resolve; r != nil {
+		text = r.Text
 	}
 	body, err := pb.cfg.Council.Reply.RenderBody(config.ReplyData{Ref: string(pb.p.Ref), Agenda: pb.p.Agenda, Text: text, Table: decisionTable(dec)})
 	if err != nil {
 		return fmt.Errorf("reply.body: %w", err)
 	}
-	if _, err := pb.post(ctx, repo, n, body, markers.Reply{Ask: pb.esc.Ask, Decision: new(string(pb.p.Ref))}); err != nil {
+	if _, err := pb.post(ctx, repo, n, body, markers.Reply{Question: pb.esc.Question, Decision: new(string(pb.p.Ref))}); err != nil {
 		return err
 	}
-	slog.Info("ask settled: reply", "issue", pb.esc.Issue, "ask", pb.esc.Ask, "decision", pb.p.Ref)
+	slog.Info("question resolved: reply", "issue", pb.esc.Issue, "question", pb.esc.Question, "decision", pb.p.Ref)
 	return nil
 }
 
-// archive commits the decision file and one file per voting seat to the agenda repository's default
-// branch, unless the decision file already exists there.
 func (pb *publish) archive(ctx context.Context, dec markers.Decision, ms []markers.Marker) error {
 	a := pb.cfg.Council.Archive
 	if a == nil {
@@ -506,8 +471,6 @@ func (pb *publish) archive(ctx context.Context, dec markers.Decision, ms []marke
 	return nil
 }
 
-// finish closes the agenda issue as completed, then sets Status=Done: Done is the last write, so
-// a decided issue without it still has its publish to finish.
 func (pb *publish) finish(ctx context.Context) error {
 	if !pb.agenda.Closed {
 		if err := pb.gh.CloseIssue(ctx, pb.repo, pb.number, github.Completed); err != nil {
@@ -528,7 +491,6 @@ func (pb *publish) finish(ctx context.Context) error {
 	return nil
 }
 
-// DraftText is the human-readable body of a meerkat:draft comment.
 func DraftText(d markers.Draft) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "决策表第 %d 版。\n\n| id | what | where | how | 取舍 | 分类 | 缺失设计 | 落到 |\n|---|---|---|---|---|---|---|---|\n", d.Version)
@@ -542,10 +504,10 @@ func DraftText(d markers.Draft) string {
 			cell.Replace(r.Tradeoff), cell.Replace(r.Category), r.MissingDesign, deliver)
 	}
 	if len(d.Supersedes) > 0 {
-		fmt.Fprintf(&b, "\n变更的旧议题：%s\n", strings.Join(d.Supersedes, "、"))
+		fmt.Fprintf(&b, "\n取代的旧议题：%s\n", strings.Join(d.Supersedes, "、"))
 	}
-	if d.Settle != nil {
-		fmt.Fprintf(&b, "\n询问的了结方式：%s\n\n%s\n", d.Settle.Kind, d.Settle.Text)
+	if d.Resolve != nil {
+		fmt.Fprintf(&b, "\n提问的处理方式：%s\n\n%s\n", d.Resolve.Kind, d.Resolve.Text)
 	}
 	if d.Withdrawn != nil {
 		fmt.Fprintf(&b, "\n撤回：%s\n", *d.Withdrawn)
@@ -553,7 +515,6 @@ func DraftText(d markers.Draft) string {
 	return b.String()
 }
 
-// decisionTable is the decision's row table.
 func decisionTable(d markers.Decision) string {
 	var b strings.Builder
 	b.WriteString("| 行 | 结果 | 赞成 | 门槛 | 理由 |\n|---|---|---|---|---|\n")
@@ -563,8 +524,6 @@ func decisionTable(d markers.Decision) string {
 	return b.String()
 }
 
-// decisionText is the human-readable body of a meerkat:decision comment, with one line per refused
-// supersede.
 func decisionText(d markers.Decision, refusals []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "决策表第 %d 版定案。\n\n%s", d.Version, decisionTable(d))
@@ -572,12 +531,12 @@ func decisionText(d markers.Decision, refusals []string) string {
 		fmt.Fprintf(&b, "\n实现 issue：%s\n", strings.Join(d.Impl, "、"))
 	}
 	if len(d.Superseded) > 0 {
-		fmt.Fprintf(&b, "\n变更的旧议题：%s\n", strings.Join(d.Superseded, "、"))
+		fmt.Fprintf(&b, "\n取代的旧议题：%s\n", strings.Join(d.Superseded, "、"))
 	}
 	if len(refusals) > 0 {
 		b.WriteString("\n")
 		for _, r := range refusals {
-			fmt.Fprintf(&b, "未变更：%s\n", r)
+			fmt.Fprintf(&b, "未取代：%s\n", r)
 		}
 	}
 	return b.String()

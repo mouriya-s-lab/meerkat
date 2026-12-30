@@ -1,6 +1,3 @@
-// Package tally is the council's tally component: RecordVote and RecordRuling record a seat's
-// meerkat_vote or meerkat_ruling as a marker on the agenda issue, Evaluate decides a draft version from its
-// votes and rulings, and Publish carries a decision out on GitHub.
 package tally
 
 import (
@@ -15,7 +12,6 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
-// GitHub is the part of the GitHub client the tally uses.
 type GitHub interface {
 	Issue(ctx context.Context, repo string, number int) (github.Issue, error)
 	CommentMarkers(ctx context.Context, repo string, number int, fn func(m markers.Marker) error) error
@@ -42,8 +38,6 @@ func New(cfg *config.Config, gh GitHub, project github.Project) *Tally {
 	return &Tally{cfg: cfg, gh: gh, project: project}
 }
 
-// RecordVote posts seat's meerkat:vote on draft version of the issue ref. It re-reads the issue's markers
-// first and drops the vote when that seat already voted on that version.
 func (t *Tally) RecordVote(ctx context.Context, ref queue.Ref, seat string, version int, rows []markers.VoteRow) error {
 	repo, n, ms, err := t.markers(ctx, ref)
 	if err != nil {
@@ -64,8 +58,6 @@ func (t *Tally) RecordVote(ctx context.Context, ref queue.Ref, seat string, vers
 	return nil
 }
 
-// RecordRuling posts seat's meerkat:ruling on draft version of the issue ref. It re-reads the issue's
-// markers first and drops the ruling when every row it rules already has a ruling on that version.
 func (t *Tally) RecordRuling(ctx context.Context, ref queue.Ref, seat string, version int, rows []markers.RulingRow) error {
 	repo, n, ms, err := t.markers(ctx, ref)
 	if err != nil {

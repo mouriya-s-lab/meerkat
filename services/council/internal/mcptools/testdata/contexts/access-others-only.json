@@ -14,7 +14,7 @@
     ],
     "omp": []
   },
-  "proxy": {
+  "repoAccess": {
     "seat": "Scout",
     "default": "",
     "others": [
@@ -26,11 +26,11 @@
     ],
     "note": ""
   },
-  "humanIssues": [],
+  "userIssues": [],
   "draft": null,
   "escalation": null,
   "categories": [
-    "intent",
+    "需求",
     "code"
   ],
   "disputed": []

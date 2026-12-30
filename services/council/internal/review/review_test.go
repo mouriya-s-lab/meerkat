@@ -1,4 +1,4 @@
-package panel
+package review
 
 import (
 	"context"
@@ -21,22 +21,22 @@ import (
 )
 
 func TestEndMarker(t *testing.T) {
-	killed := []markers.PanelSession{{Seat: "Argon", Kind: "vote", Session: "s1", File: "/x/s1.jsonl"}}
-	reason := "omp exited before a goal tool [meerkat_vote] succeeded: boom"
+	killed := []markers.ReviewSession{{Seat: "Argon", Kind: "vote", Session: "s1", File: "/x/s1.jsonl"}}
+	reason := "omp exited before a completion tool [meerkat_vote] succeeded: boom"
 	for _, tc := range []struct {
 		name  string
 		cause error
-		open  []markers.PanelSession
-		want  markers.Panel
+		open  []markers.ReviewSession
+		want  markers.Review
 		post  bool
 	}{
 		{"interrupted lists the killed sessions", fmt.Errorf("wrapped: %w", ErrInterrupted), killed,
-			markers.Panel{Event: markers.PanelInterrupted, Round: 2, Sessions: killed}, true},
+			markers.Review{Event: markers.ReviewInterrupted, Round: 2, Sessions: killed}, true},
 		{"interrupted with none killed", ErrInterrupted, nil,
-			markers.Panel{Event: markers.PanelInterrupted, Round: 2, Sessions: []markers.PanelSession{}}, true},
+			markers.Review{Event: markers.ReviewInterrupted, Round: 2, Sessions: []markers.ReviewSession{}}, true},
 		{"failed carries the error and no sessions", nil, killed,
-			markers.Panel{Event: markers.PanelFailed, Round: 2, Sessions: []markers.PanelSession{}, Error: &reason}, true},
-		{"daemon stopping posts nothing", sessions.Shutdown(time.Now()), killed, markers.Panel{}, false},
+			markers.Review{Event: markers.ReviewFailed, Round: 2, Sessions: []markers.ReviewSession{}, Error: &reason}, true},
+		{"daemon stopping posts nothing", sessions.Shutdown(time.Now()), killed, markers.Review{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, post := endMarker(tc.cause, errors.New(reason), 2, tc.open)
@@ -49,8 +49,8 @@ func TestEndMarker(t *testing.T) {
 
 func TestDerive(t *testing.T) {
 	voters := []string{"Coordination", "ClaudeHigh", "Argon"}
-	pn := func(ev markers.PanelEvent, round int) markers.Panel {
-		return markers.Panel{Event: ev, Round: round, Sessions: []markers.PanelSession{}}
+	rv := func(ev markers.ReviewEvent, round int) markers.Review {
+		return markers.Review{Event: ev, Round: round, Sessions: []markers.ReviewSession{}}
 	}
 	draft := func(v int) markers.Draft {
 		return markers.Draft{Version: v, Rows: []markers.Row{{ID: "D1-01"}}, Supersedes: []string{}}
@@ -67,25 +67,25 @@ func TestDerive(t *testing.T) {
 		want Step
 	}{
 		{"no markers: draft v1 of round 1", nil, Step{Kind: StepDraft, Round: 1, Version: 1}},
-		{"started: draft v1", []markers.Marker{pn(markers.PanelStarted, 1)}, Step{Kind: StepDraft, Round: 1, Version: 1}},
-		{"draft v1: every voter pending", []markers.Marker{pn(markers.PanelStarted, 1), d1},
+		{"started: draft v1", []markers.Marker{rv(markers.ReviewStarted, 1)}, Step{Kind: StepDraft, Round: 1, Version: 1}},
+		{"draft v1: every voter pending", []markers.Marker{rv(markers.ReviewStarted, 1), d1},
 			Step{Kind: StepVote, Round: 1, Version: 1, Draft: &d1, Pending: voters}},
 		{"some voted; duplicate votes count once", []markers.Marker{
-			pn(markers.PanelStarted, 1), d1, vote("Argon", 1), vote("Argon", 1),
-			pn(markers.PanelInterrupted, 1), pn(markers.PanelResumed, 1), vote("Coordination", 1),
+			rv(markers.ReviewStarted, 1), d1, vote("Argon", 1), vote("Argon", 1),
+			rv(markers.ReviewInterrupted, 1), rv(markers.ReviewResumed, 1), vote("Coordination", 1),
 		}, Step{Kind: StepVote, Round: 1, Version: 1, Draft: &d1, Pending: []string{"ClaudeHigh"}}},
 		{"all voted: done", []markers.Marker{
-			pn(markers.PanelStarted, 1), d1, vote("Argon", 1), vote("ClaudeHigh", 1), vote("Coordination", 1),
+			rv(markers.ReviewStarted, 1), d1, vote("Argon", 1), vote("ClaudeHigh", 1), vote("Coordination", 1),
 		}, Step{Kind: StepDone, Round: 1, Version: 1, Draft: &d1}},
 		{"votes on another version do not count", []markers.Marker{
-			pn(markers.PanelStarted, 2), d1, d2, vote("Argon", 1), vote("ClaudeHigh", 2),
+			rv(markers.ReviewStarted, 2), d1, d2, vote("Argon", 1), vote("ClaudeHigh", 2),
 		}, Step{Kind: StepVote, Round: 2, Version: 2, Draft: &d2, Pending: []string{"Coordination", "Argon"}}},
-		{"a later round revises the draft below it", []markers.Marker{pn(markers.PanelStarted, 1), d1, pn(markers.PanelStarted, 2)},
+		{"a later round revises the draft below it", []markers.Marker{rv(markers.ReviewStarted, 1), d1, rv(markers.ReviewStarted, 2)},
 			Step{Kind: StepDraft, Round: 2, Version: 2, Draft: &d1}},
-		{"a withdrawn draft is not voted on", []markers.Marker{pn(markers.PanelStarted, 2), d1, withdrawn},
+		{"a withdrawn draft is not voted on", []markers.Marker{rv(markers.ReviewStarted, 2), d1, withdrawn},
 			Step{Kind: StepDone, Round: 2, Version: 2, Draft: &withdrawn}},
 		{"failed during voting resumes the vote step", []markers.Marker{
-			pn(markers.PanelStarted, 1), d1, vote("Argon", 1), pn(markers.PanelFailed, 1),
+			rv(markers.ReviewStarted, 1), d1, vote("Argon", 1), rv(markers.ReviewFailed, 1),
 		}, Step{Kind: StepVote, Round: 1, Version: 1, Draft: &d1, Pending: []string{"Coordination", "ClaudeHigh"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,13 +128,13 @@ func TestForkFile(t *testing.T) {
 	r := &run{Runner: &Runner{}, job: Job{Ref: queue.Ref("o/r#7")}}
 	for _, tc := range []struct {
 		name string
-		fork *markers.PanelSession
+		fork *markers.ReviewSession
 		want string
 	}{
 		{"nil fork starts fresh", nil, ""},
-		{"empty file starts fresh", &markers.PanelSession{Seat: "Argon", Kind: "vote"}, ""},
-		{"missing file starts fresh", &markers.PanelSession{Seat: "Argon", Kind: "vote", File: missing}, ""},
-		{"existing file forks", &markers.PanelSession{Seat: "Argon", Kind: "vote", File: existing}, existing},
+		{"empty file starts fresh", &markers.ReviewSession{Seat: "Argon", Kind: "vote"}, ""},
+		{"missing file starts fresh", &markers.ReviewSession{Seat: "Argon", Kind: "vote", File: missing}, ""},
+		{"existing file forks", &markers.ReviewSession{Seat: "Argon", Kind: "vote", File: existing}, existing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := r.forkFile(config.KindVote, "Argon", tc.fork); got != tc.want {
@@ -144,22 +144,21 @@ func TestForkFile(t *testing.T) {
 	}
 }
 
-func TestContextOfSeatWithoutProxyMapping(t *testing.T) {
+func TestContextOfSeatWithoutRepoAccessMapping(t *testing.T) {
 	r := &run{Runner: &Runner{cfg: &config.Config{}}, job: Job{Ref: queue.Ref("o/agenda#7")}}
 	seat := config.Seat{ID: "Judge", Rights: []config.Right{config.RightArbitrate}}
 	b, err := json.Marshal(r.contextOf(seat, Step{}, issue{}, []string{"D7-01"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"others":[]`, `"content":[]`, `"design":[]`, `"omp":[]`, `"humanIssues":[]`} {
+	for _, want := range []string{`"repoAccess":`, `"others":[]`, `"content":[]`, `"design":[]`, `"omp":[]`, `"userIssues":[]`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("MEERKAT_CONTEXT %s lacks %s", b, want)
 		}
 	}
 }
 
-// omittedDeliverArgs is what a real draft session sends: rows whose deliver key is absent.
-const omittedDeliverArgs = `{"rows":[{"id":"S1-01","what":"决策:结论","where":"X.md","how":"读X后给结论","tradeoff":"无","category":"意图","missingDesign":false}],"supersedes":[],"settle":null,"withdrawn":null}`
+const omittedDeliverArgs = `{"rows":[{"id":"S1-01","what":"决策:结论","where":"X.md","how":"读X后给结论","tradeoff":"无","category":"需求","missingDesign":false}],"supersedes":[],"resolve":null,"withdrawn":null}`
 
 func TestNormalizeDeliver(t *testing.T) {
 	rows, err := normalizeDeliver(json.RawMessage(omittedDeliverArgs))
@@ -169,7 +168,6 @@ func TestNormalizeDeliver(t *testing.T) {
 	if len(rows) != 1 || rows[0].ID != "S1-01" || rows[0].Deliver != nil {
 		t.Fatalf("rows = %+v", rows)
 	}
-	// The decoded rows must format as a marker whose deliver is an explicit null.
 	d := markers.Draft{Version: 1, Rows: rows, Supersedes: []string{}}
 	body, err := markers.Comment("text", d)
 	if err != nil {
@@ -181,14 +179,13 @@ func TestNormalizeDeliver(t *testing.T) {
 	if _, err := markers.Parse(body); err != nil {
 		t.Errorf("marker body does not parse back: %v", err)
 	}
-	// An explicit null deliver stays null; an object deliver keeps the object.
 	for _, tc := range []struct {
 		name        string
 		raw         string
-		wantDeliver bool // want a non-nil Deliver
+		wantDeliver bool
 	}{
-		{"explicit null", `{"rows":[{"id":"S1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"意图","missingDesign":false,"deliver":null}],"supersedes":[],"settle":null,"withdrawn":null}`, false},
-		{"object", `{"rows":[{"id":"S1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"意图","missingDesign":false,"deliver":{"repo":"o/c","title":"t","body":"b"}}],"supersedes":[],"settle":null,"withdrawn":null}`, true},
+		{"explicit null", `{"rows":[{"id":"S1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"需求","missingDesign":false,"deliver":null}],"supersedes":[],"resolve":null,"withdrawn":null}`, false},
+		{"object", `{"rows":[{"id":"S1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"需求","missingDesign":false,"deliver":{"repo":"o/c","title":"t","body":"b"}}],"supersedes":[],"resolve":null,"withdrawn":null}`, true},
 	} {
 		rows, err := normalizeDeliver(json.RawMessage(tc.raw))
 		if err != nil {
@@ -200,7 +197,6 @@ func TestNormalizeDeliver(t *testing.T) {
 	}
 }
 
-// draftGitHub is an issue with fixed comments that records the comments a panel posts.
 type draftGitHub struct {
 	comments []string
 	posted   []string
@@ -224,11 +220,8 @@ func (g *draftGitHub) PostComment(_ context.Context, _ string, _ int, body strin
 }
 func (g *draftGitHub) SetOption(context.Context, string, string, string, string) error { return nil }
 
-// TestPostDraftOmittedNullables: meerkat_draft may omit settle and withdrawn (issue #43); the posted
-// meerkat:draft is the same as with explicit nulls, and a draft session's withdrawal is refused with
-// the plugin's wording.
 func TestPostDraftOmittedNullables(t *testing.T) {
-	const row = `{"id":"S1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"意图","missingDesign":false}`
+	const row = `{"id":"S1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"需求","missingDesign":false}`
 	post := func(t *testing.T, comments []string, st Step, args string) (*draftGitHub, error) {
 		t.Helper()
 		gh := &draftGitHub{comments: comments}
@@ -238,13 +231,13 @@ func TestPostDraftOmittedNullables(t *testing.T) {
 	}
 	first := Step{Kind: StepDraft, Round: 1}
 
-	nulls, err := post(t, nil, first, `{"rows":[`+row+`],"supersedes":[],"settle":null,"withdrawn":null}`)
+	nulls, err := post(t, nil, first, `{"rows":[`+row+`],"supersedes":[],"resolve":null,"withdrawn":null}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	omitted, err := post(t, nil, first, `{"rows":[`+row+`],"supersedes":[]}`)
 	if err != nil {
-		t.Fatalf("draft without settle and withdrawn: %v", err)
+		t.Fatalf("draft without resolve and withdrawn: %v", err)
 	}
 	if len(omitted.posted) != 1 || len(nulls.posted) != 1 {
 		t.Fatalf("posted %d and %d drafts, want 1 each", len(omitted.posted), len(nulls.posted))
@@ -252,7 +245,7 @@ func TestPostDraftOmittedNullables(t *testing.T) {
 	if omitted.posted[0] != nulls.posted[0] {
 		t.Errorf("omitted keys posted\n%s\nexplicit nulls posted\n%s", omitted.posted[0], nulls.posted[0])
 	}
-	for _, want := range []string{`"settle":null`, `"withdrawn":null`, `"deliver":null`} {
+	for _, want := range []string{`"resolve":null`, `"withdrawn":null`, `"deliver":null`} {
 		if !strings.Contains(omitted.posted[0], want) {
 			t.Errorf("meerkat:draft %q lacks %s", omitted.posted[0], want)
 		}
@@ -261,7 +254,7 @@ func TestPostDraftOmittedNullables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("meerkat:draft does not parse back: %v", err)
 	}
-	if d, ok := m.(markers.Draft); !ok || d.Version != 1 || d.Settle != nil || d.Withdrawn != nil {
+	if d, ok := m.(markers.Draft); !ok || d.Version != 1 || d.Resolve != nil || d.Withdrawn != nil {
 		t.Errorf("meerkat:draft = %#v", m)
 	}
 
@@ -273,8 +266,7 @@ func TestPostDraftOmittedNullables(t *testing.T) {
 		t.Errorf("a refused withdrawal posted %q", gh.posted)
 	}
 
-	// A revise session that omits withdrawn posts the next version, not withdrawn.
-	d1 := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "S1-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "意图"}}, Supersedes: []string{}}
+	d1 := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "S1-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "需求"}}, Supersedes: []string{}}
 	c1, err := markers.Comment("v1", d1)
 	if err != nil {
 		t.Fatal(err)

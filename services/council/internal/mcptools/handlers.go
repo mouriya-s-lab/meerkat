@@ -107,85 +107,92 @@ func renderThread(repo string, number int, t github.Thread) string {
 	return b.String()
 }
 
-type proxyReadArgs struct {
+type lookupRepoArgs struct {
 	Repo     string  `json:"repo"`
 	Question string  `json:"question"`
 	Model    *string `json:"model"`
+	Agent    *string `json:"agent"`
 }
 
-type proxyReadRequest struct {
+type lookupRepoRequest struct {
 	Seat     string `json:"seat"`
 	Model    string `json:"model"`
 	Repo     string `json:"repo"`
 	Question string `json:"question"`
 	Agenda   string `json:"agenda"`
+	Agent    string `json:"agent,omitempty"`
 }
 
-type proxyReadResponse struct {
+type lookupRepoResponse struct {
 	Session string  `json:"session"`
 	Facts   *string `json:"facts"`
 }
 
-func (h *handlers) proxyRead() tool {
-	repos := orElse(joined(h.proxyRepos), "none")
-	models := orElse(joined(h.proxyModels), "none")
-	def := orElse(h.c.Proxy.Default, "none")
+func (h *handlers) lookupRepo() tool {
+	repos := orElse(joined(h.accessRepos), "none")
+	models := orElse(joined(h.accessModels), "none")
+	def := orElse(h.c.RepoAccess.Default, "none")
 	input := object{
 		req("repo", str{}, "Repository owner/name, one of: "+repos),
 		req("question", str{}, "What to find out in that repository"),
-		opt("model", str{}, "Proxy model; default "+def),
+		opt("model", str{}, "Lookup model; default "+def),
+		opt("agent", str{}, "Optional QA agent id; omit to use the repository's default route"),
 	}
-	description := "Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. " +
-		fmt.Sprintf("Repositories you may have read: %s. Models: %s (default %s).", repos, models, def)
-	return bind("meerkat_proxy_read", description, input, h.proxyReadCall)
+	description := "Ask repository QA to look up a code, design or omp repository for you and return facts with sources. " +
+		fmt.Sprintf("Repositories you may query: %s. Models: %s (default %s).", repos, models, def)
+	return bind("meerkat_lookup_repo", description, input, h.lookupRepoCall)
 }
 
-func (h *handlers) proxyReadCall(ctx context.Context, a proxyReadArgs) (string, error) {
-	model := h.c.Proxy.Default
+func (h *handlers) lookupRepoCall(ctx context.Context, a lookupRepoArgs) (string, error) {
+	model := h.c.RepoAccess.Default
 	if a.Model != nil {
 		model = *a.Model
 	}
-	if !slices.Contains(h.proxyModels, model) {
-		return "", fmt.Errorf("model %s is not in the proxy-read mapping of seat %s (proxy-readers.yaml: default %s, others [%s])",
-			orElse(model, "(none)"), h.c.Seat, orElse(h.c.Proxy.Default, "none"), joined(h.c.Proxy.Others))
+	if !slices.Contains(h.accessModels, model) {
+		return "", fmt.Errorf("model %s is not in the repo-access mapping of seat %s (repo-access.yaml: default %s, others [%s])",
+			orElse(model, "(none)"), h.c.Seat, orElse(h.c.RepoAccess.Default, "none"), joined(h.c.RepoAccess.Others))
 	}
-	i := slices.IndexFunc(h.proxyRepos, func(r string) bool { return sameRef(r, a.Repo) })
+	i := slices.IndexFunc(h.accessRepos, func(r string) bool { return sameRef(r, a.Repo) })
 	if i < 0 {
-		return "", fmt.Errorf("repo %s is not readable by seat %s: proxy-readers.yaml content [%s] covers [%s]",
-			a.Repo, h.c.Seat, joined(h.proxyContent), joined(h.proxyRepos))
+		return "", fmt.Errorf("repo %s is not readable by seat %s: repo-access.yaml content [%s] covers [%s]",
+			a.Repo, h.c.Seat, joined(h.accessContent), joined(h.accessRepos))
 	}
-	body, err := marshal(proxyReadRequest{Seat: h.c.Seat, Model: model, Repo: h.proxyRepos[i], Question: a.Question, Agenda: string(h.c.Ref)})
+	payload := lookupRepoRequest{Seat: h.c.Seat, Model: model, Repo: h.accessRepos[i], Question: a.Question, Agenda: string(h.c.Ref)}
+	if a.Agent != nil && *a.Agent != "" {
+		payload.Agent = *a.Agent
+	}
+	body, err := marshal(payload)
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.guardians+"/v1/proxy-reads", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.qaURL+"/v1/lookups", bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("meerkat-guardians: %w", err)
+		return "", fmt.Errorf("meerkat-qa: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := h.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("meerkat-guardians: %w", err)
+		return "", fmt.Errorf("meerkat-qa: %w", err)
 	}
 	defer resp.Body.Close()
 	text, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("meerkat-guardians: reading the response: %w", err)
+		return "", fmt.Errorf("meerkat-qa: reading the response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("meerkat-guardians %d: %s", resp.StatusCode, text)
+		return "", fmt.Errorf("meerkat-qa %d: %s", resp.StatusCode, text)
 	}
-	var res proxyReadResponse
+	var res lookupRepoResponse
 	if err := json.Unmarshal(text, &res); err != nil {
-		return "", fmt.Errorf("meerkat-guardians: invalid response: %w", err)
+		return "", fmt.Errorf("meerkat-qa: invalid response: %w", err)
 	}
 	if res.Facts == nil {
-		return "", errors.New("meerkat-guardians: the response has no facts")
+		return "", errors.New("meerkat-qa: the response has no facts")
 	}
 	return *res.Facts, nil
 }
 
-type settleArgs struct {
+type resolveArgs struct {
 	Kind string `json:"kind"`
 	Text string `json:"text"`
 }
@@ -197,9 +204,9 @@ type draftRow struct {
 }
 
 type draftArgs struct {
-	Rows      []draftRow  `json:"rows"`
-	Settle    *settleArgs `json:"settle"`
-	Withdrawn *string     `json:"withdrawn"`
+	Rows      []draftRow   `json:"rows"`
+	Resolve   *resolveArgs `json:"resolve"`
+	Withdrawn *string      `json:"withdrawn"`
 }
 
 func (h *handlers) draft() tool {
@@ -224,15 +231,15 @@ func (h *handlers) draft() tool {
 	}
 	input := object{
 		req("rows", array{row}, ""),
-		req("supersedes", array{str{}}, "Old agenda issue refs a human issue changes; [] for agenda issues"),
-		opt("settle", nullable{object{
+		req("supersedes", array{str{}}, "Old proposal issue refs a user issue supersedes; [] for proposal issues"),
+		opt("resolve", nullable{object{
 			req("kind", enum{"reply", "replace"}, ""),
 			req("text", str{}, ""),
-		}}, "How the escalated ask is settled; null when the issue was not raised from an ask"),
+		}}, "How the escalated question is resolved; null when the issue was not raised from a question"),
 		opt("withdrawn", nullable{str{}}, withdrawnDesc),
 	}
 	return bind("meerkat_draft",
-		"Submit this panel's decision table; a successful call ends your task. The program assigns the version.",
+		"Submit this review's decision table; a successful call ends your task. The program assigns the version.",
 		input, h.draftCall)
 }
 
@@ -269,8 +276,8 @@ func (h *handlers) draftCall(_ context.Context, a draftArgs) (string, error) {
 			return "", err
 		}
 	}
-	if h.c.Escalation != nil && a.Settle == nil {
-		return "", fmt.Errorf("settle required: %s ask %d", h.c.Escalation.Issue, h.c.Escalation.Ask)
+	if h.c.Escalation != nil && a.Resolve == nil {
+		return "", fmt.Errorf("resolve required: %s question %d", h.c.Escalation.Issue, h.c.Escalation.Question)
 	}
 	return recorded, nil
 }
@@ -298,7 +305,7 @@ func (h *handlers) vote() tool {
 			req("row", str{}, "Row id of the draft"),
 			req("choice", enum{choiceApprove, choiceOppose, choiceVeto}, ""),
 			req("counterexample", nullable{str{}}, "Reproducible counterexample; required for oppose"),
-			req("citation", nullable{str{}}, "Human issue ref the veto cites; required for veto"),
+			req("citation", nullable{str{}}, "User issue ref the veto cites; required for veto"),
 			req("classification", nullable{str{}}, "Your view of the row's category, or null"),
 		}}, ""),
 	}
@@ -334,8 +341,8 @@ func (h *handlers) voteCall(_ context.Context, a voteArgs) (string, error) {
 			if !slices.Contains(h.c.Rights, config.RightVeto) {
 				return "", fmt.Errorf("rows[%d] (%s): seat %s has no veto right", i, r.Row, h.c.Seat)
 			}
-			if r.Citation == nil || *r.Citation == "" || !slices.ContainsFunc(h.humanRefs, func(ref string) bool { return sameRef(ref, *r.Citation) }) {
-				return "", fmt.Errorf("rows[%d] (%s): veto must cite a human issue: [%s]", i, r.Row, joined(h.humanRefs))
+			if r.Citation == nil || *r.Citation == "" || !slices.ContainsFunc(h.userRefs, func(ref string) bool { return sameRef(ref, *r.Citation) }) {
+				return "", fmt.Errorf("rows[%d] (%s): veto must cite a user issue: [%s]", i, r.Row, joined(h.userRefs))
 			}
 		case choiceApprove:
 		}

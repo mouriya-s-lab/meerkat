@@ -17,8 +17,8 @@
     }
   },
   {
-    "name": "meerkat_proxy_read",
-    "description": "Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. Repositories you may have read: Org/Code, Org/Tools, Org/Design, Org/Omp. Models: opus, sonnet, haiku (default opus).",
+    "name": "meerkat_lookup_repo",
+    "description": "Ask repository QA to look up a code, design or omp repository for you and return facts with sources. Repositories you may query: Org/Code, Org/Tools, Org/Design, Org/Omp. Models: opus, sonnet, haiku (default opus).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -31,7 +31,11 @@
           "description": "What to find out in that repository"
         },
         "model": {
-          "description": "Proxy model; default opus",
+          "description": "Lookup model; default opus",
+          "type": "string"
+        },
+        "agent": {
+          "description": "Optional QA agent id; omit to use the repository's default route",
           "type": "string"
         }
       },
@@ -44,7 +48,7 @@
   },
   {
     "name": "meerkat_draft",
-    "description": "Submit this panel's decision table; a successful call ends your task. The program assigns the version.",
+    "description": "Submit this review's decision table; a successful call ends your task. The program assigns the version.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -71,7 +75,7 @@
               },
               "category": {
                 "type": "string",
-                "description": "One of: intent, design, code"
+                "description": "One of: 需求, 技术, code"
               },
               "missingDesign": {
                 "type": "boolean"
@@ -122,10 +126,10 @@
           "items": {
             "type": "string"
           },
-          "description": "Old agenda issue refs a human issue changes; [] for agenda issues"
+          "description": "Old proposal issue refs a user issue supersedes; [] for proposal issues"
         },
-        "settle": {
-          "description": "How the escalated ask is settled; null when the issue was not raised from an ask",
+        "resolve": {
+          "description": "How the escalated question is resolved; null when the issue was not raised from a question",
           "anyOf": [
             {
               "type": "object",

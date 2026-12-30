@@ -12,18 +12,18 @@
     "design": [],
     "omp": []
   },
-  "proxy": {
+  "repoAccess": {
     "seat": "Reader",
     "default": "opus",
     "others": [],
     "content": [],
     "note": ""
   },
-  "humanIssues": [],
+  "userIssues": [],
   "draft": null,
   "escalation": null,
   "categories": [
-    "intent"
+    "需求"
   ],
   "disputed": []
 }

@@ -18,7 +18,7 @@
       "Org/Omp"
     ]
   },
-  "proxy": {
+  "repoAccess": {
     "seat": "Architect",
     "default": "opus",
     "others": [
@@ -32,7 +32,7 @@
     ],
     "note": "reads code, design and omp"
   },
-  "humanIssues": [
+  "userIssues": [
     {
       "ref": "Org/Agenda#3",
       "decided": true
@@ -45,8 +45,8 @@
   "draft": null,
   "escalation": null,
   "categories": [
-    "intent",
-    "design",
+    "需求",
+    "技术",
     "code"
   ],
   "disputed": []

@@ -1,9 +1,5 @@
 package github
 
-// Paginated streaming: EachComment visits every comment across pages oldest
-// first and releases each page before fetching the next. The stub serves two
-// pages; the Link header chains them exactly like GitHub's rel="next".
-
 import (
 	"context"
 	"encoding/json"
@@ -40,12 +36,10 @@ func stubComments(t *testing.T, bodies []string) (*Client, func()) {
 		AuthToken: "test",
 		Host:      u.Hostname(),
 		Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-			// Rewrite the request at the stub server regardless of the
-			// api.<host> prefix go-gh builds for non-localhost hosts.
 			r2 := r.Clone(r.Context())
 			r2.URL.Scheme = u.Scheme
 			r2.URL.Host = u.Host
-			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api/v3")
+			r2.URL.Path = strings.TrimPrefix(r2.URL.Path, "/api/v3")
 			if r2.URL.Path == "" {
 				r2.URL.Path = "/"
 			}
@@ -140,7 +134,7 @@ func TestCommentMarkersSkipsNonMarkers(t *testing.T) {
 	bodies := []string{
 		"plain discussion",
 		"with marker\n\n<!-- meerkat:superseded {\"v\":1,\"by\":\"o/agenda#9\"} -->",
-		"<!-- meerkat:ask {\"v\":1} -->", // malformed for the council: skipped
+		"<!-- meerkat:question {\"v\":1} -->",
 	}
 	c, close := stubComments(t, bodies)
 	defer close()
