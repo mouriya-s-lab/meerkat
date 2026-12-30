@@ -1,4 +1,4 @@
-package panel
+package review
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
 )
 
-const fakeSeatDirEnv = "PANEL_VOTE_TEST_DIR"
+const fakeSeatDirEnv = "REVIEW_VOTE_TEST_DIR"
 
 func TestMain(m *testing.M) {
 	if os.Getenv("FAKE_ACP") == "1" {
@@ -59,7 +59,7 @@ func fakeSeat(dir string, args []string) int {
 			fmt.Fprintln(os.Stderr, "the failing seat never started")
 			return 2
 		}
-		os.Setenv("FAKE_OMP_PLAN", "goal")
+		os.Setenv("FAKE_OMP_PLAN", "complete")
 		os.Setenv("FAKE_OMP_DELAY_MS", "500")
 		os.Setenv("FAKE_OMP_ARGS", filepath.Join(dir, "ballot-"+model+".json"))
 	case strings.HasPrefix(model, "stall-"):
@@ -170,7 +170,7 @@ func voteRun(t *testing.T, dir string, rec *voteRecorder, models map[string]stri
 	cfg.Runtime.SessionTimeoutSeconds = 120
 	r := New(cfg, &draftGitHub{}, github.Project{}, sessions.NewRegistry(sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)}), rec)
 	p := &run{Runner: r, job: Job{Ref: "o/agenda#7", Agenda: "D7"}, repo: "o/agenda", number: 7, cwd: t.TempDir()}
-	draft := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "S1-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "c"}}, Supersedes: []string{}}
+	draft := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "S1-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "需求"}}, Supersedes: []string{}}
 	return p, Step{Kind: StepVote, Round: 1, Version: 1, Draft: &draft, Pending: pending}
 }
 
@@ -178,7 +178,7 @@ func TestAgySeatVotesThroughTheGoMCPTools(t *testing.T) {
 	t.Setenv("FAKE_ACP", "1")
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	t.Setenv("FAKE_ACP_PLAN", "mcp:meerkat_vote")
-	t.Setenv("FAKE_ACP_GOALS", "meerkat_vote")
+	t.Setenv("FAKE_ACP_COMPLETIONS", "meerkat_vote")
 	t.Setenv("FAKE_ACP_ARGS", `{"rows":[{"row":"S1-01","choice":"oppose","counterexample":"double counts","citation":null,"classification":null}]}`)
 	dir := t.TempDir()
 	rec := &voteRecorder{}
@@ -192,7 +192,7 @@ func TestAgySeatVotesThroughTheGoMCPTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer agy.Close()
-	deps := mcptools.Deps{GuardiansURL: p.cfg.Runtime.GuardiansURL}
+	deps := mcptools.Deps{QAURL: p.cfg.Runtime.QAURL}
 	p.sessions = sessions.NewRegistry(sessions.Runners{Agy: agy, Tools: func(kind config.SessionKind, file string) (agentrpc.Toolset, error) {
 		return mcptools.FromContextFile(kind, file, deps)
 	}})
@@ -239,7 +239,7 @@ func TestAgySeatWithAnInvalidBallotFailsWithTheToolError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer agy.Close()
-	deps := mcptools.Deps{GuardiansURL: p.cfg.Runtime.GuardiansURL}
+	deps := mcptools.Deps{QAURL: p.cfg.Runtime.QAURL}
 	p.sessions = sessions.NewRegistry(sessions.Runners{Agy: agy, Tools: func(kind config.SessionKind, file string) (agentrpc.Toolset, error) {
 		return mcptools.FromContextFile(kind, file, deps)
 	}})
@@ -307,7 +307,7 @@ func TestVoteStopsEverySeatWhenTheContextIsCancelled(t *testing.T) {
 	defer cancel(nil)
 
 	type outcome struct {
-		open []markers.PanelSession
+		open []markers.ReviewSession
 		err  error
 	}
 	done := make(chan outcome, 1)

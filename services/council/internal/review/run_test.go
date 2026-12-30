@@ -1,4 +1,4 @@
-package panel
+package review
 
 import (
 	"context"
@@ -99,7 +99,7 @@ func TestSyncCheckoutFollowsADefaultBranchRename(t *testing.T) {
 	}
 }
 
-func TestSyncCheckoutGivesEachPanelItsOwnTree(t *testing.T) {
+func TestSyncCheckoutGivesEachReviewItsOwnTree(t *testing.T) {
 	o := newOrigin(t)
 	r := checkoutRunner(t, o)
 	ctx := context.Background()
@@ -113,13 +113,13 @@ func TestSyncCheckoutGivesEachPanelItsOwnTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if wt7 == wt8 {
-		t.Fatalf("panels 7 and 8 share the working tree %s", wt7)
+		t.Fatalf("reviews 7 and 8 share the working tree %s", wt7)
 	}
 	if got := readFile(t, filepath.Join(wt8, "README.md")); got != "v2" {
-		t.Fatalf("panel 8 README.md = %q, want v2", got)
+		t.Fatalf("review 8 README.md = %q, want v2", got)
 	}
 	if got := readFile(t, filepath.Join(wt7, "README.md")); got != "v1" {
-		t.Fatalf("panel 7 README.md = %q: another panel's sync changed it under its sessions", got)
+		t.Fatalf("review 7 README.md = %q: another review's sync changed it under its sessions", got)
 	}
 }
 
@@ -142,19 +142,19 @@ func mustComment(t *testing.T, m markers.Marker) string {
 	return c
 }
 
-func TestAFailedPublishOfAPostedDecisionPostsNoPanelMarker(t *testing.T) {
+func TestAFailedPublishOfAPostedDecisionPostsNoReviewMarker(t *testing.T) {
 	o := newOrigin(t)
 	r := checkoutRunner(t, o)
 	r.cfg.Seats = []config.Seat{{ID: "A", Rights: []config.Right{config.RightDraft, config.RightVote}}}
 	r.cfg.Council.Resume = config.ResumeFork
 	reason := "archive: 422"
-	draft := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "D7-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "c"}}, Supersedes: []string{}}
+	draft := markers.Draft{Version: 1, Rows: []markers.Row{{ID: "D7-01", What: "w", Where: "x", How: "h", Tradeoff: "t", Category: "需求"}}, Supersedes: []string{}}
 	gh := &draftGitHub{comments: []string{
-		mustComment(t, markers.Panel{Event: markers.PanelStarted, Round: 1, Sessions: []markers.PanelSession{}}),
+		mustComment(t, markers.Review{Event: markers.ReviewStarted, Round: 1, Sessions: []markers.ReviewSession{}}),
 		mustComment(t, draft),
 		mustComment(t, markers.Vote{Seat: "A", Version: 1, Rows: []markers.VoteRow{{Row: "D7-01", Choice: markers.ChoiceApprove}}}),
 		mustComment(t, markers.Decision{Version: 1, Rows: []markers.DecisionRow{{Row: "D7-01", Outcome: markers.OutcomePassed, Approve: 1, Threshold: 1, Reason: "ok"}}, Impl: []string{}, Superseded: []string{}}),
-		mustComment(t, markers.Panel{Event: markers.PanelFailed, Round: 1, Sessions: []markers.PanelSession{}, Error: &reason}),
+		mustComment(t, markers.Review{Event: markers.ReviewFailed, Round: 1, Sessions: []markers.ReviewSession{}, Error: &reason}),
 	}}
 	r.gh = gh
 	r.tally = failingTally{err: errors.New("update o/agenda main: HTTP 422")}
@@ -162,6 +162,44 @@ func TestAFailedPublishOfAPostedDecisionPostsNoPanelMarker(t *testing.T) {
 	r.Run(context.Background(), Job{Ref: "o/agenda#7", Agenda: "D7", Start: queue.StartResume})
 	if len(gh.posted) != 0 {
 		t.Fatalf("posted %d comments on a decided issue, want none:\n%s", len(gh.posted), strings.Join(gh.posted, "\n---\n"))
+	}
+}
+
+func TestReviewEventCommentsUseFinalizedWording(t *testing.T) {
+	o := newOrigin(t)
+	r := checkoutRunner(t, o)
+	r.cfg.Seats = []config.Seat{{ID: "A", Rights: []config.Right{config.RightDraft, config.RightVote}}}
+	r.cfg.Project.Fields.Status.Options.InProgress = "In Progress"
+	r.project.Status.Options = map[string]string{"In Progress": "opt-in-progress"}
+	gh := &draftGitHub{}
+	r.gh = gh
+	r.tally = failingTally{err: errors.New("boom")}
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(ErrInterrupted)
+	r.Run(ctx, Job{Ref: "o/agenda#7", Agenda: "D7", Start: queue.StartConvene})
+	if len(gh.posted) != 2 {
+		t.Fatalf("posted %d comments, want 2: %q", len(gh.posted), gh.posted)
+	}
+	if !strings.Contains(gh.posted[0], "开始第 1 轮评审。") {
+		t.Errorf("start comment = %q", gh.posted[0])
+	}
+	if !strings.Contains(gh.posted[1], "因用户议题抢占，第 1 轮评审已暂停") || !strings.Contains(gh.posted[1], "<!-- meerkat:review ") {
+		t.Errorf("interrupted comment = %q", gh.posted[1])
+	}
+
+	gh2 := &draftGitHub{comments: []string{mustComment(t, markers.Review{Event: markers.ReviewInterrupted, Round: 2, Sessions: []markers.ReviewSession{}})}}
+	r.gh = gh2
+	r.cloneBase = "file:///nonexistent/"
+	r.Run(context.Background(), Job{Ref: "o/agenda#8", Agenda: "D8", Start: queue.StartResume})
+	if len(gh2.posted) != 2 {
+		t.Fatalf("posted %d comments, want 2: %q", len(gh2.posted), gh2.posted)
+	}
+	if !strings.Contains(gh2.posted[0], "恢复第 2 轮评审。") {
+		t.Errorf("resume comment = %q", gh2.posted[0])
+	}
+	if !strings.Contains(gh2.posted[1], "第 2 轮评审失败：") || !strings.Contains(gh2.posted[1], "<!-- meerkat:review ") {
+		t.Errorf("failed comment = %q", gh2.posted[1])
 	}
 }
 

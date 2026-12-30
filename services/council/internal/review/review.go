@@ -1,10 +1,4 @@
-// Package panel convenes and runs one council panel per agenda issue: a draft session for the
-// seat with the draft right, one vote session per voting seat, then the tally: an arbitrate
-// session for category disputes, a new round with a revise session for counterexamples, or the
-// decision's publication. It keeps no progress of its own: before every step it re-reads the
-// issue and derives the next step from the meerkat:panel, meerkat:draft, meerkat:vote, meerkat:ruling
-// and meerkat:decision markers. The daemon owns the panel's lifetime through ctx.
-package panel
+package review
 
 import (
 	"context"
@@ -30,7 +24,6 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
 )
 
-// GitHub is the part of the GitHub client a panel uses.
 type GitHub interface {
 	Issue(ctx context.Context, repo string, number int) (github.Issue, error)
 	Comment(ctx context.Context, repo string, id int64) (string, error)
@@ -39,37 +32,29 @@ type GitHub interface {
 	SetOption(ctx context.Context, projectID, itemID, fieldID, optionID string) error
 }
 
-// Tally records votes and rulings and publishes decisions (internal/tally).
 type Tally interface {
 	RecordVote(ctx context.Context, ref queue.Ref, seat string, version int, rows []markers.VoteRow) error
 	RecordRuling(ctx context.Context, ref queue.Ref, seat string, version int, rows []markers.RulingRow) error
 	Publish(ctx context.Context, p tally.Publication) error
 }
 
-// ErrInterrupted is the cancel cause the daemon gives a panel it stops for a human issue.
-var ErrInterrupted = errors.New("interrupted for a human issue")
+var ErrInterrupted = errors.New("interrupted for a user issue")
 
-// ErrLeftDeliberation is the cancel cause the daemon gives a panel whose issue was closed or set
-// to done or superseded before it carried a meerkat:decision. The panel is not resumed, so it posts
-// nothing.
 var ErrLeftDeliberation = errors.New("the issue left deliberation")
 
-// HumanIssue is a human issue of the snapshot the panel was started from.
-type HumanIssue struct {
+type UserIssue struct {
 	Ref     queue.Ref `json:"ref"`
 	Decided bool      `json:"decided"`
 }
 
-// Job is one panel to run.
 type Job struct {
-	Ref         queue.Ref
-	ItemID      string // Project item id
-	Agenda      string // Agenda field
-	Start       queue.Start
-	HumanIssues []HumanIssue
+	Ref        queue.Ref
+	ItemID     string
+	Agenda     string
+	Start      queue.Start
+	UserIssues []UserIssue
 }
 
-// Runner runs panels. Its methods may be called from several goroutines.
 type Runner struct {
 	cfg      *config.Config
 	gh       GitHub
@@ -91,32 +76,26 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), detachedWriteTimeout)
 }
 
-// StepKind is the next thing a panel does.
 type StepKind int
 
 const (
-	StepDraft StepKind = iota // no draft of the current round: run the draft (round 1) or revise session
-	StepVote                  // a draft exists: run the vote sessions of the seats that have not voted on it
-	StepDone                  // every voting seat voted on the draft, or it is withdrawn: tally it
+	StepDraft StepKind = iota
+	StepVote
+	StepDone
 )
 
-// Step is the panel's next step derived from the issue's markers.
 type Step struct {
 	Kind    StepKind
 	Round   int
-	Version int // StepDraft: the version to post; otherwise the draft's version
-	// Draft is the draft voted on (StepVote, StepDone) or revised (StepDraft after round 1); nil
-	// for the first draft.
+	Version int
 	Draft   *markers.Draft
-	Pending []string // StepVote: voting seats without a vote on Version, in seat order
+	Pending []string
 }
 
-// Derive returns the next step: the round is the latest meerkat:panel's (1 without one); a draft whose
-// version is below the round does not belong to it. A withdrawn draft is not voted on.
 func Derive(ms []markers.Marker, voters []string) Step {
 	round := 1
-	if p, ok := markers.LastPanel(ms); ok && p.Round > 0 {
-		round = p.Round
+	if r, ok := markers.LastReview(ms); ok && r.Round > 0 {
+		round = r.Round
 	}
 	var draft *markers.Draft
 	for _, m := range ms {
@@ -152,14 +131,10 @@ func Derive(ms []markers.Marker, voters []string) Step {
 	return st
 }
 
-// Run runs the panel until its decision is published, it fails or ctx ends. A failure is posted
-// as meerkat:panel failed; cancellation with cause ErrInterrupted as meerkat:panel interrupted;
-// cancellation with cause ErrLeftDeliberation only logs the killed sessions; a daemon stop
-// (cause sessions.ErrShutdown) posts nothing. The sessions it kills are recorded by sessions.Registry.
 func (r *Runner) Run(ctx context.Context, j Job) {
 	repo, n, ok := queue.ParseRef(string(j.Ref))
 	if !ok {
-		slog.Error("panel: bad issue ref", "issue", j.Ref)
+		slog.Error("review: bad issue ref", "issue", j.Ref)
 		return
 	}
 	p := &run{Runner: r, job: j, repo: repo, number: n}
@@ -172,33 +147,33 @@ func (r *Runner) Run(ctx context.Context, j Job) {
 	}
 	cause := context.Cause(ctx)
 	if errors.Is(cause, ErrLeftDeliberation) {
-		slog.Info("panel stopped: the issue left deliberation", "issue", j.Ref, "killed", open)
+		slog.Info("review stopped: the issue left deliberation", "issue", j.Ref, "killed", open)
 		return
 	}
 	end, post := endMarker(cause, err, round, open)
 	if !post {
-		slog.Info("panel stopped with the daemon", "issue", j.Ref, "err", err)
+		slog.Info("review stopped with the daemon", "issue", j.Ref, "err", err)
 		return
 	}
 	var text string
 	switch end.Event {
-	case markers.PanelInterrupted:
-		slog.Info("panel interrupted", "issue", j.Ref, "killed", open)
-		text = fmt.Sprintf("小组因人类议题被中止（第 %d 轮）；被中止的会话列在标记里，定案后按配置恢复。", round)
-	case markers.PanelFailed:
-		slog.Error("panel failed", "issue", j.Ref, "err", err, "running", open)
+	case markers.ReviewInterrupted:
+		slog.Info("review interrupted", "issue", j.Ref, "killed", open)
+		text = fmt.Sprintf("因用户议题抢占，第 %d 轮评审已暂停；被中止的会话列在标记里，定案后按配置恢复。", round)
+	case markers.ReviewFailed:
+		slog.Error("review failed", "issue", j.Ref, "err", err, "running", open)
 		if p.decisionPosted(ctx) {
-			slog.Info("panel failure not posted: the issue already carries its meerkat:decision; a full rebuild finishes the publish", "issue", j.Ref)
+			slog.Info("review failure not posted: the issue already carries its meerkat:decision; a full rebuild finishes the publish", "issue", j.Ref)
 			return
 		}
-		text = fmt.Sprintf("小组失败（第 %d 轮）：\n\n```text\n%s\n```", round, *end.Error)
-	case markers.PanelStarted, markers.PanelResumed, markers.PanelBlocked:
-		panic(fmt.Sprintf("panel end marker %q", end.Event))
+		text = fmt.Sprintf("第 %d 轮评审失败：\n\n```text\n%s\n```", round, *end.Error)
+	case markers.ReviewStarted, markers.ReviewResumed, markers.ReviewBlocked:
+		panic(fmt.Sprintf("review end marker %q", end.Event))
 	}
 	wctx, cancel := detached(ctx)
 	defer cancel()
-	if err := p.postPanel(wctx, end, text); err != nil {
-		slog.Error("panel: post failed", "issue", j.Ref, "event", end.Event, "err", err)
+	if err := p.postReview(wctx, end, text); err != nil {
+		slog.Error("review: post failed", "issue", j.Ref, "event", end.Event, "err", err)
 	}
 }
 
@@ -207,31 +182,27 @@ func (p *run) decisionPosted(ctx context.Context) bool {
 	defer cancel()
 	is, err := p.read(rctx)
 	if err != nil {
-		slog.Warn("panel: re-reading the issue for a decision failed", "issue", p.job.Ref, "err", err)
+		slog.Warn("review: re-reading the issue for a decision failed", "issue", p.job.Ref, "err", err)
 		return false
 	}
 	_, ok := markers.LastDecision(is.markers)
 	return ok
 }
 
-// endMarker is the meerkat:panel a run that ended with err posts, given ctx's cancel cause: interrupted
-// with the killed sessions, or failed with the error and no sessions (sessions are listed only
-// for interrupted). post is false when the daemon stopped the panel.
-func endMarker(cause, err error, round int, open []markers.PanelSession) (end markers.Panel, post bool) {
+func endMarker(cause, err error, round int, open []markers.ReviewSession) (end markers.Review, post bool) {
 	switch {
 	case errors.Is(cause, ErrInterrupted):
 		if open == nil {
-			open = []markers.PanelSession{}
+			open = []markers.ReviewSession{}
 		}
-		return markers.Panel{Event: markers.PanelInterrupted, Round: round, Sessions: open}, true
+		return markers.Review{Event: markers.ReviewInterrupted, Round: round, Sessions: open}, true
 	case errors.Is(cause, sessions.ErrShutdown):
-		return markers.Panel{}, false
+		return markers.Review{}, false
 	}
 	reason := err.Error()
-	return markers.Panel{Event: markers.PanelFailed, Round: round, Sessions: []markers.PanelSession{}, Error: &reason}, true
+	return markers.Review{Event: markers.ReviewFailed, Round: round, Sessions: []markers.ReviewSession{}, Error: &reason}, true
 }
 
-// run is one panel run of one issue.
 type run struct {
 	*Runner
 	job    Job
@@ -240,22 +211,20 @@ type run struct {
 	cwd    string
 }
 
-// issue is the issue as read before a step.
 type issue struct {
 	title, body string
 	escalation  *markers.Escalation
-	ask         *config.EscalationData
+	question    *config.EscalationData
 	markers     []markers.Marker
 }
 
-// run returns the round reached and, with an error, the sessions that were running when it ended.
-func (p *run) run(ctx context.Context) (int, []markers.PanelSession, error) {
+func (p *run) run(ctx context.Context) (int, []markers.ReviewSession, error) {
 	is, err := p.read(ctx)
 	if err != nil {
 		return 1, nil, err
 	}
 	st := Derive(is.markers, p.voters())
-	var forks []markers.PanelSession
+	var forks []markers.ReviewSession
 	switch p.job.Start {
 	case queue.StartConvene:
 		st.Round = 1
@@ -263,21 +232,19 @@ func (p *run) run(ctx context.Context) (int, []markers.PanelSession, error) {
 		if err := p.gh.SetOption(ctx, p.project.ID, p.job.ItemID, p.project.Status.ID, p.project.Status.Options[inProgress]); err != nil {
 			return st.Round, nil, fmt.Errorf("set %s: %w", inProgress, err)
 		}
-		started := markers.Panel{Event: markers.PanelStarted, Round: 1, Sessions: []markers.PanelSession{}}
-		if err := p.postPanel(ctx, started, "小组开始审议（第 1 轮）。"); err != nil {
+		started := markers.Review{Event: markers.ReviewStarted, Round: 1, Sessions: []markers.ReviewSession{}}
+		if err := p.postReview(ctx, started, "开始第 1 轮评审。"); err != nil {
 			return st.Round, nil, err
 		}
 	case queue.StartResume:
-		last, ok := markers.LastPanel(is.markers)
-		if ok && last.Event == markers.PanelInterrupted && p.cfg.Council.Resume == config.ResumeFork {
+		last, ok := markers.LastReview(is.markers)
+		if ok && last.Event == markers.ReviewInterrupted && p.cfg.Council.Resume == config.ResumeFork {
 			forks = last.Sessions
 		}
-		// An issue whose sessions are all over and whose panel did not stop waits only for its
-		// tally; it is not resumed, or every rebuild would announce it again.
 		_, decided := markers.LastDecision(is.markers)
-		if !decided && (st.Kind != StepDone || ok && last.Event != markers.PanelStarted && last.Event != markers.PanelResumed) {
-			resumed := markers.Panel{Event: markers.PanelResumed, Round: st.Round, Sessions: []markers.PanelSession{}}
-			if err := p.postPanel(ctx, resumed, fmt.Sprintf("小组恢复审议（第 %d 轮）。", st.Round)); err != nil {
+		if !decided && (st.Kind != StepDone || ok && last.Event != markers.ReviewStarted && last.Event != markers.ReviewResumed) {
+			resumed := markers.Review{Event: markers.ReviewResumed, Round: st.Round, Sessions: []markers.ReviewSession{}}
+			if err := p.postReview(ctx, resumed, fmt.Sprintf("恢复第 %d 轮评审。", st.Round)); err != nil {
 				return st.Round, nil, err
 			}
 		}
@@ -305,15 +272,11 @@ func (p *run) run(ctx context.Context) (int, []markers.PanelSession, error) {
 				return st.Round, open, err
 			}
 		}
-		// A killed session is forked only by the first step after the resume.
 		forks = nil
 	}
 }
 
-// decide tallies the voted draft. Arbitrate runs the arbitrate session and records its ruling;
-// Revise opens the next round; Decide publishes the decision and ends the run. A decision already
-// posted for the version is published again, which finishes whatever its publish left undone.
-func (p *run) decide(ctx context.Context, st Step, is issue, forks []markers.PanelSession) (decided bool, open []markers.PanelSession, err error) {
+func (p *run) decide(ctx context.Context, st Step, is issue, forks []markers.ReviewSession) (decided bool, open []markers.ReviewSession, err error) {
 	var (
 		votes   []markers.Vote
 		rulings []markers.Ruling
@@ -334,11 +297,11 @@ func (p *run) decide(ctx context.Context, st Step, is issue, forks []markers.Pan
 	if posted != nil {
 		return true, nil, p.publish(ctx, st, posted.Rows, true)
 	}
-	var humans []string
-	for _, h := range p.job.HumanIssues {
-		humans = append(humans, string(h.Ref))
+	var users []string
+	for _, u := range p.job.UserIssues {
+		users = append(users, string(u.Ref))
 	}
-	switch o := tally.Evaluate(*st.Draft, votes, rulings, p.cfg.Seats, p.cfg.Tally, humans, st.Round).(type) {
+	switch o := tally.Evaluate(*st.Draft, votes, rulings, p.cfg.Seats, p.cfg.Tally, users, st.Round).(type) {
 	case tally.Arbitrate:
 		slog.Info("tally: category dispute", "issue", p.job.Ref, "version", st.Version, "rows", len(o.Disputes))
 		open, err := p.arbitrate(ctx, st, is, o.Disputes, forks)
@@ -346,8 +309,8 @@ func (p *run) decide(ctx context.Context, st Step, is issue, forks []markers.Pan
 	case tally.Revise:
 		round := st.Round + 1
 		slog.Info("tally: counterexamples; next round", "issue", p.job.Ref, "version", st.Version, "rows", o.Rows, "round", round)
-		started := markers.Panel{Event: markers.PanelStarted, Round: round, Sessions: []markers.PanelSession{}}
-		return false, nil, p.postPanel(ctx, started, fmt.Sprintf("小组开始第 %d 轮审议：修订决策表第 %d 版的反例（%s）。", round, st.Version, strings.Join(o.Rows, "、")))
+		started := markers.Review{Event: markers.ReviewStarted, Round: round, Sessions: []markers.ReviewSession{}}
+		return false, nil, p.postReview(ctx, started, fmt.Sprintf("开始第 %d 轮评审：修订决策表第 %d 版的反例（%s）。", round, st.Version, strings.Join(o.Rows, "、")))
 	case tally.Decide:
 		return true, nil, p.publish(ctx, st, o.Rows, false)
 	default:
@@ -355,10 +318,6 @@ func (p *run) decide(ctx context.Context, st Step, is issue, forks []markers.Pan
 	}
 }
 
-// publish publishes the decision of st's draft. An interrupt stops the panel only before the
-// first publish starts; once it has started, or when the decision is already posted (the issue
-// is decided and its publish is being finished), the publish runs to its end, so a human panel
-// never starts beside a half-published decision. The daemon stopping stops it either way.
 func (p *run) publish(ctx context.Context, st Step, rows []markers.DecisionRow, posted bool) error {
 	if ctx.Err() != nil && (!posted || !errors.Is(context.Cause(ctx), ErrInterrupted)) {
 		return context.Cause(ctx)
@@ -376,15 +335,14 @@ func (p *run) publish(ctx context.Context, st Step, rows []markers.DecisionRow, 
 	return p.tally.Publish(pctx, tally.Publication{Ref: p.job.Ref, Agenda: p.job.Agenda, Draft: *st.Draft, Rows: rows})
 }
 
-// arbitrate runs the arbitration seat's session on the disputed rows and records its meerkat_ruling.
-func (p *run) arbitrate(ctx context.Context, st Step, is issue, disputes []tally.Dispute, forks []markers.PanelSession) ([]markers.PanelSession, error) {
+func (p *run) arbitrate(ctx context.Context, st Step, is issue, disputes []tally.Dispute, forks []markers.ReviewSession) ([]markers.ReviewSession, error) {
 	seat, _ := p.cfg.Seat(p.cfg.Tally.Arbitration.Seat)
-	var ps *markers.PanelSession
-	res, err := p.session(ctx, config.KindArbitrate, seat, st, is, fork(forks, config.KindArbitrate, seat.ID), disputes, func(s markers.PanelSession) { ps = &s })
+	var rs *markers.ReviewSession
+	res, err := p.session(ctx, config.KindArbitrate, seat, st, is, fork(forks, config.KindArbitrate, seat.ID), disputes, func(s markers.ReviewSession) { rs = &s })
 	if err != nil {
-		var open []markers.PanelSession
-		if ps != nil {
-			open = []markers.PanelSession{*ps}
+		var open []markers.ReviewSession
+		if rs != nil {
+			open = []markers.ReviewSession{*rs}
 		}
 		return open, err
 	}
@@ -400,14 +358,11 @@ func (p *run) arbitrate(ctx context.Context, st Step, is issue, disputes []tally
 	if err := rulingCovers(a.Rows, disputes, p.cfg.Tally.Categories); err != nil {
 		return nil, fmt.Errorf("%s of session %s: %w", res.ToolName, res.SessionID, err)
 	}
-	// The result is recorded even when an interrupt arrives meanwhile: the session is over.
 	wctx, cancel := detached(ctx)
 	defer cancel()
 	return nil, p.tally.RecordRuling(wctx, p.job.Ref, seat.ID, st.Version, a.Rows)
 }
 
-// rulingCovers checks that rows rule each disputed row exactly once with one of categories (the
-// plugin checks the same; the ruling decides the tally, so the program does not take it on trust).
 func rulingCovers(rows []markers.RulingRow, disputes []tally.Dispute, categories []string) error {
 	want := map[string]bool{}
 	for _, d := range disputes {
@@ -441,8 +396,6 @@ func (p *run) voters() []string {
 	return ids
 }
 
-// read re-reads the issue: title, body, the escalation marker of its body with the ask's text,
-// and its comment markers.
 func (p *run) read(ctx context.Context) (issue, error) {
 	gi, err := p.gh.Issue(ctx, p.repo, p.number)
 	if err != nil {
@@ -455,15 +408,14 @@ func (p *run) read(ctx context.Context) (issue, error) {
 			if !ok {
 				return issue{}, fmt.Errorf("escalation issue %q is not owner/repo#n", e.Issue)
 			}
-			text, err := p.gh.Comment(ctx, repo, e.Ask)
+			text, err := p.gh.Comment(ctx, repo, e.Question)
 			if err != nil {
 				return issue{}, err
 			}
 			is.escalation = &e
-			is.ask = &config.EscalationData{Issue: e.Issue, Ask: e.Ask, AskText: text}
+			is.question = &config.EscalationData{Issue: e.Issue, Question: e.Question, QuestionText: text}
 		}
 	}
-	// Streams page by page without retaining bodies; malformed markers are logged.
 	if err := p.gh.EachComment(ctx, p.repo, p.number, func(body string, _ time.Time) error {
 		m, err := markers.Parse(body)
 		switch {
@@ -480,40 +432,35 @@ func (p *run) read(ctx context.Context) (issue, error) {
 	return is, nil
 }
 
-// draft runs the draft session, or in a later round the revise session, and posts its meerkat_draft.
-func (p *run) draft(ctx context.Context, st Step, is issue, forks []markers.PanelSession) ([]markers.PanelSession, error) {
+func (p *run) draft(ctx context.Context, st Step, is issue, forks []markers.ReviewSession) ([]markers.ReviewSession, error) {
 	seat, kind := p.cfg.DraftSeat(), config.KindDraft
 	if st.Draft != nil {
 		kind = config.KindRevise
 	}
-	var ps *markers.PanelSession
-	res, err := p.session(ctx, kind, seat, st, is, fork(forks, kind, seat.ID), nil, func(s markers.PanelSession) { ps = &s })
+	var rs *markers.ReviewSession
+	res, err := p.session(ctx, kind, seat, st, is, fork(forks, kind, seat.ID), nil, func(s markers.ReviewSession) { rs = &s })
 	if err != nil {
-		var open []markers.PanelSession
-		if ps != nil {
-			open = []markers.PanelSession{*ps}
+		var open []markers.ReviewSession
+		if rs != nil {
+			open = []markers.ReviewSession{*rs}
 		}
 		return open, err
 	}
 	if res.ToolName != config.ToolDraft {
 		return nil, fmt.Errorf("draft session %s ended with %s, not %s", res.SessionID, res.ToolName, config.ToolDraft)
 	}
-	// The result is recorded even when an interrupt arrives meanwhile: the session is over.
 	wctx, cancel := detached(ctx)
 	defer cancel()
 	return nil, p.postDraft(wctx, st, res)
 }
 
 type draftArgs struct {
-	Rows       []markers.Row   `json:"rows"`
-	Supersedes []string        `json:"supersedes"`
-	Settle     *markers.Settle `json:"settle"`
-	Withdrawn  *string         `json:"withdrawn"`
+	Rows       []markers.Row    `json:"rows"`
+	Supersedes []string         `json:"supersedes"`
+	Resolve    *markers.Resolve `json:"resolve"`
+	Withdrawn  *string          `json:"withdrawn"`
 }
 
-// normalizeDeliver makes every row of args carry a present deliver: a row without a deliver gets a
-// explicit null (the marker shape's "no implementation issue"), a row with a null deliver keeps it,
-// and a row with an object keeps the object. It returns the decoded rows; args is only read.
 func normalizeDeliver(args json.RawMessage) ([]markers.Row, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(args, &obj); err != nil {
@@ -556,13 +503,9 @@ func (p *run) postDraft(ctx context.Context, st Step, res sessions.Result) error
 	if a.Supersedes == nil {
 		a.Supersedes = []string{}
 	}
-	// An omitted withdrawn or settle decodes as nil, the same as null: no withdrawal, no settle.
 	if a.Withdrawn != nil && st.Draft == nil {
 		return fmt.Errorf("session %s: withdrawn must be null: only a revise session may withdraw the agenda", res.SessionID)
 	}
-	// meerkat_draft's schema makes deliver optional; an omitted deliver is no delivery, and the
-	// marker shape is a deliver object or "deliver":null — a nil Row across json.Marshal writes no
-	// deliver key, which markers.Parse would refuse. Re-decode with normalization.
 	rows, err := normalizeDeliver(res.Args)
 	if err != nil {
 		return fmt.Errorf("%s arguments of session %s: %w", res.ToolName, res.SessionID, err)
@@ -582,7 +525,7 @@ func (p *run) postDraft(ctx context.Context, st Step, res sessions.Result) error
 		slog.Info("draft dropped: the round already has one", "issue", p.job.Ref, "session", res.SessionID, "version", highest)
 		return nil
 	}
-	d := markers.Draft{Version: highest + 1, Rows: a.Rows, Supersedes: a.Supersedes, Settle: a.Settle, Withdrawn: a.Withdrawn}
+	d := markers.Draft{Version: highest + 1, Rows: a.Rows, Supersedes: a.Supersedes, Resolve: a.Resolve, Withdrawn: a.Withdrawn}
 	body, err := markers.Comment(tally.DraftText(d), d)
 	if err != nil {
 		return fmt.Errorf("draft of session %s: %w", res.SessionID, err)
@@ -595,11 +538,9 @@ func (p *run) postDraft(ctx context.Context, st Step, res sessions.Result) error
 	return nil
 }
 
-// vote runs the vote sessions of the pending seats concurrently and records each vote as it
-// arrives.
-func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.PanelSession) ([]markers.PanelSession, error) {
+func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.ReviewSession) ([]markers.ReviewSession, error) {
 	type slot struct {
-		ps   *markers.PanelSession
+		rs   *markers.ReviewSession
 		done bool
 	}
 	var (
@@ -611,9 +552,9 @@ func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.Panel
 	for i, id := range st.Pending {
 		seat, _ := p.cfg.Seat(id)
 		wg.Go(func() {
-			res, err := p.session(ctx, config.KindVote, seat, st, is, fork(forks, config.KindVote, id), nil, func(s markers.PanelSession) {
+			res, err := p.session(ctx, config.KindVote, seat, st, is, fork(forks, config.KindVote, id), nil, func(s markers.ReviewSession) {
 				mu.Lock()
-				slots[i].ps = &s
+				slots[i].rs = &s
 				mu.Unlock()
 			})
 			if err == nil {
@@ -633,10 +574,10 @@ func (p *run) vote(ctx context.Context, st Step, is issue, forks []markers.Panel
 		})
 	}
 	wg.Wait()
-	var open []markers.PanelSession
+	var open []markers.ReviewSession
 	for _, s := range slots {
-		if s.ps != nil && !s.done {
-			open = append(open, *s.ps)
+		if s.rs != nil && !s.done {
+			open = append(open, *s.rs)
 		}
 	}
 	if ctx.Err() != nil {
@@ -661,12 +602,7 @@ func (p *run) recordVote(ctx context.Context, st Step, seat string, res sessions
 	return p.tally.RecordVote(ctx, p.job.Ref, seat, st.Version, a.Rows)
 }
 
-// forkFile returns the session file to fork from for kind and seat, or "" to start a fresh
-// session. A fork entry whose file no longer exists (the killed session never wrote it before
-// it was interrupted) starts fresh: there is no context to inherit, so its path must not
-// reach --fork. Only a missing file goes fresh; any other stat error keeps the fork so the
-// failure stays visible. The missing-file case logs one line here; callers log nothing for "".
-func (p *run) forkFile(kind config.SessionKind, seat string, fork *markers.PanelSession) string {
+func (p *run) forkFile(kind config.SessionKind, seat string, fork *markers.ReviewSession) string {
 	if fork == nil || fork.File == "" {
 		return ""
 	}
@@ -681,28 +617,26 @@ func (p *run) forkFile(kind config.SessionKind, seat string, fork *markers.Panel
 	return fork.File
 }
 
-// fork returns the killed session of kind and seat to fork, or nil.
-func fork(forks []markers.PanelSession, kind config.SessionKind, seat string) *markers.PanelSession {
-	i := slices.IndexFunc(forks, func(s markers.PanelSession) bool { return s.Kind == string(kind) && s.Seat == seat })
+func fork(forks []markers.ReviewSession, kind config.SessionKind, seat string) *markers.ReviewSession {
+	i := slices.IndexFunc(forks, func(s markers.ReviewSession) bool { return s.Kind == string(kind) && s.Seat == seat })
 	if i < 0 {
 		return nil
 	}
 	return &forks[i]
 }
 
-// sessionContext is the MEERKAT_CONTEXT file of a session.
 type sessionContext struct {
-	Ref         queue.Ref           `json:"ref"`
-	Seat        string              `json:"seat"`
-	Rights      []config.Right      `json:"rights"`
-	AgendaRepo  string              `json:"agendaRepo"`
-	Repos       contextRepos        `json:"repos"`
-	Proxy       config.ProxyReader  `json:"proxy"`
-	HumanIssues []HumanIssue        `json:"humanIssues"`
-	Draft       *markers.Draft      `json:"draft"`
-	Escalation  *markers.Escalation `json:"escalation"`
-	Categories  []string            `json:"categories"`
-	Disputed    []string            `json:"disputed"`
+	Ref        queue.Ref           `json:"ref"`
+	Seat       string              `json:"seat"`
+	Rights     []config.Right      `json:"rights"`
+	AgendaRepo string              `json:"agendaRepo"`
+	Repos      contextRepos        `json:"repos"`
+	RepoAccess config.RepoAccess   `json:"repoAccess"`
+	UserIssues []UserIssue         `json:"userIssues"`
+	Draft      *markers.Draft      `json:"draft"`
+	Escalation *markers.Escalation `json:"escalation"`
+	Categories []string            `json:"categories"`
+	Disputed   []string            `json:"disputed"`
 }
 
 type contextRepos struct {
@@ -711,13 +645,11 @@ type contextRepos struct {
 	OMP    []string `json:"omp"`
 }
 
-// session runs one seat session of kind for step st, forked from fork when it is not nil.
-// disputes are the rows an arbitrate session rules on.
-func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.Seat, st Step, is issue, fork *markers.PanelSession, disputes []tally.Dispute, onReady func(markers.PanelSession)) (sessions.Result, error) {
+func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.Seat, st Step, is issue, fork *markers.ReviewSession, disputes []tally.Dispute, onReady func(markers.ReviewSession)) (sessions.Result, error) {
 	goal := p.cfg.Goals.Of(kind)
 	data := config.OpeningData{
 		Ref: string(p.job.Ref), Title: is.title, Body: is.body, Agenda: p.job.Agenda,
-		Round: st.Round, Version: st.Version, MaxRounds: p.cfg.Tally.MaxRounds, Escalation: is.ask,
+		Round: st.Round, Version: st.Version, MaxRounds: p.cfg.Tally.MaxRounds, Escalation: is.question,
 		Categories: p.cfg.Tally.Categories,
 	}
 	disputed := []string{}
@@ -782,46 +714,46 @@ func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.
 
 	slog.Info("session starting", "issue", p.job.Ref, "kind", kind, "seat", seat.ID, "round", st.Round, "version", st.Version, "fork", forkFile)
 	return p.sessions.Run(ctx, sessions.Spec{
-		Model:        seat.Model,
-		SystemPrompt: seat.Prompt,
-		Tools:        seat.Tools,
-		PluginTools:  kind.PluginTools(),
-		SessionDir:   dir,
-		Cwd:          p.cwd,
-		ForkFrom:     forkFile,
-		GoalTools:    goal.GoalTools,
-		Opening:      opening,
-		Continue:     goal.Continue,
+		Model:           seat.Model,
+		SystemPrompt:    seat.Prompt,
+		Tools:           seat.Tools,
+		PluginTools:     kind.PluginTools(),
+		SessionDir:      dir,
+		Cwd:             p.cwd,
+		ForkFrom:        forkFile,
+		CompletionTools: goal.CompletionTools,
+		Opening:         opening,
+		Continue:        goal.Continue,
 		Meta: sessions.Meta{
 			Kind: kind, Seat: seat.ID, Model: seat.Model, Ref: string(p.job.Ref), Round: st.Round, Version: st.Version,
 		},
 		ContextFile:           contextFile,
-		GuardiansURL:          p.cfg.Runtime.GuardiansURL,
+		QAURL:                 p.cfg.Runtime.QAURL,
 		MaxContinuePrompts:    p.cfg.Runtime.MaxContinuePrompts,
 		SessionTimeoutSeconds: p.cfg.Runtime.SessionTimeoutSeconds,
 		OnReady: func(id, file string) {
 			slog.Info("session ready", "issue", p.job.Ref, "kind", kind, "seat", seat.ID, "session", id, "file", file)
-			onReady(markers.PanelSession{Seat: seat.ID, Kind: string(kind), Session: id, File: file})
+			onReady(markers.ReviewSession{Seat: seat.ID, Kind: string(kind), Session: id, File: file})
 		},
 	})
 }
 
 func (p *run) contextOf(seat config.Seat, st Step, is issue, disputed []string) sessionContext {
-	proxy, _ := p.cfg.ProxyReader(seat.ID)
-	if proxy.Others == nil {
-		proxy.Others = []string{}
+	access, _ := p.cfg.RepoAccessFor(seat.ID)
+	if access.Others == nil {
+		access.Others = []string{}
 	}
-	if proxy.Content == nil {
-		proxy.Content = []config.Content{}
+	if access.Content == nil {
+		access.Content = []config.Content{}
 	}
-	humans := p.job.HumanIssues
-	if humans == nil {
-		humans = []HumanIssue{}
+	users := p.job.UserIssues
+	if users == nil {
+		users = []UserIssue{}
 	}
 	sc := sessionContext{
 		Ref: p.job.Ref, Seat: seat.ID, Rights: seat.Rights, AgendaRepo: p.cfg.Repos.Agenda.Repo,
 		Repos: contextRepos{Code: []string{}, Design: p.cfg.Repos.Design, OMP: p.cfg.Repos.OMP},
-		Proxy: proxy, HumanIssues: humans, Draft: st.Draft, Escalation: is.escalation,
+		RepoAccess: access, UserIssues: users, Draft: st.Draft, Escalation: is.escalation,
 		Categories: p.cfg.Tally.Categories, Disputed: disputed,
 	}
 	if sc.Repos.Design == nil {
@@ -836,7 +768,7 @@ func (p *run) contextOf(seat config.Seat, st Step, is issue, disputed []string) 
 	return sc
 }
 
-func (p *run) postPanel(ctx context.Context, end markers.Panel, text string) error {
+func (p *run) postReview(ctx context.Context, end markers.Review, text string) error {
 	body, err := markers.Comment(text, end)
 	if err != nil {
 		return err
@@ -845,7 +777,7 @@ func (p *run) postPanel(ctx context.Context, end markers.Panel, text string) err
 	if err != nil {
 		return err
 	}
-	slog.Info("panel posted", "issue", p.job.Ref, "event", end.Event, "round", end.Round, "comment", id)
+	slog.Info("review posted", "issue", p.job.Ref, "event", end.Event, "round", end.Round, "comment", id)
 	return nil
 }
 
@@ -854,11 +786,9 @@ func (r *Runner) checkoutDir() string {
 }
 
 func (r *Runner) worktreeDir(number int) string {
-	return filepath.Join(r.cfg.Runtime.CheckoutDir, filepath.FromSlash(r.cfg.Repos.Agenda.Repo)+".panels", strconv.Itoa(number))
+	return filepath.Join(r.cfg.Runtime.CheckoutDir, filepath.FromSlash(r.cfg.Repos.Agenda.Repo)+".reviews", strconv.Itoa(number))
 }
 
-// syncCheckout clones the agenda repository on first use, then fetches and resets it to the remote's
-// default branch. Git authenticates with the host's credential helper.
 func (r *Runner) syncCheckout(ctx context.Context, number int) (string, error) {
 	r.checkoutMu.Lock()
 	defer r.checkoutMu.Unlock()
@@ -900,7 +830,7 @@ func (r *Runner) removeWorktree(number int) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := git(ctx, r.checkoutDir(), "worktree", "remove", "--force", r.worktreeDir(number)); err != nil {
-		slog.Warn("panel: removing the panel's worktree failed", "issue", number, "err", err)
+		slog.Warn("review: removing the review's worktree failed", "issue", number, "err", err)
 	}
 }
 
