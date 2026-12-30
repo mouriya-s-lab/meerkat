@@ -24,8 +24,6 @@ func TestFailureOfShutdownNamesTheStopAndItsCancelTime(t *testing.T) {
 	}
 }
 
-// A shutdown record is read back as the session's failure with the stop's cancel time, so the
-// listing ends the session there, not at the last entry of its file.
 func TestShutdownRecordIsReadBack(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "s-shutdown.jsonl")

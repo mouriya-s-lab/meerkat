@@ -22,13 +22,11 @@ const failed = `{"type":"session","version":3,"id":"s-failed","timestamp":"2026-
 {"type":"message","id":"b","timestamp":"2026-11-06T22:00:01.000Z","message":{"role":"assistant","errorMessage":"429 rate limited"}}
 `
 
-const noGoal = `{"type":"session","version":3,"id":"s-nogoal","timestamp":"2026-11-06T22:30:00.000Z","cwd":"/x"}
+const noCompletion = `{"type":"session","version":3,"id":"s-nocompletion","timestamp":"2026-11-06T22:30:00.000Z","cwd":"/x"}
 {"type":"custom","customType":"meerkat-meta","data":{"kind":"draft","seat":"Coordination","model":"m/a","ref":"o/agenda#2","round":1,"version":1},"id":"a","timestamp":"2026-11-06T22:30:00.100Z"}
 {"type":"message","id":"b","timestamp":"2026-11-06T22:30:01.000Z","message":{"role":"toolResult","toolName":"meerkat_read_issue","isError":false}}
 `
 
-// A fork copies its parent's history, the goal tool result included, before its own header
-// timestamp; that copy does not make the fork done.
 const fork = `{"type":"session","version":3,"id":"s-fork","parentSession":"s-done","timestamp":"2026-11-06T23:00:00.000Z","cwd":"/x"}
 {"type":"custom","customType":"meerkat-meta","data":{"kind":"vote","seat":"Argon","model":"m/a","ref":"o/agenda#1","round":1,"version":1},"id":"a","timestamp":"2026-11-06T21:30:15.100Z"}
 {"type":"message","id":"c","timestamp":"2026-11-06T21:30:17.000Z","message":{"role":"toolResult","toolName":"meerkat_vote","isError":false}}
@@ -38,7 +36,7 @@ const fork = `{"type":"session","version":3,"id":"s-fork","parentSession":"s-don
 func TestList(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"1/done.jsonl": done, "2/failed.jsonl": failed, "2/nogoal.jsonl": noGoal, "1/fork.jsonl": fork,
+		"1/done.jsonl": done, "2/failed.jsonl": failed, "2/nocompletion.jsonl": noCompletion, "1/fork.jsonl": fork,
 		"other.jsonl": `{"type":"x"}` + "\n", "1/context/vote-Argon-r1-v1.json": "{}",
 	} {
 		p := filepath.Join(dir, name)
@@ -53,7 +51,7 @@ func TestList(t *testing.T) {
 	if err := RecordFailure(filepath.Join(dir, "2", "failed.jsonl"), failureRecord{Reason: "omp exited", At: failedAt}); err != nil {
 		t.Fatal(err)
 	}
-	goals := config.Goals{Draft: config.Goal{GoalTools: []string{"meerkat_draft"}}, Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
+	goals := config.Goals{Draft: config.Goal{CompletionTools: []string{"meerkat_draft"}}, Vote: config.Goal{CompletionTools: []string{"meerkat_vote"}}}
 	reg := NewRegistry(Runners{})
 
 	list, err := reg.List(dir, goals, 10)
@@ -63,12 +61,12 @@ func TestList(t *testing.T) {
 	if len(list) != 4 {
 		t.Fatalf("list = %+v", list)
 	}
-	fk, ng, f, d := list[0], list[1], list[2], list[3]
-	if fk.ID != "s-fork" || fk.State != StateFailed || fk.Parent == nil || *fk.Parent != "s-done" || *fk.Error != "ended without a goal tool" {
+	fk, nc, f, d := list[0], list[1], list[2], list[3]
+	if fk.ID != "s-fork" || fk.State != StateFailed || fk.Parent == nil || *fk.Parent != "s-done" || *fk.Error != "ended without a completion tool" {
 		t.Errorf("fork = %+v", fk)
 	}
-	if ng.State != StateFailed || ng.Error == nil || *ng.Error != "ended without a goal tool" || ng.Parent != nil {
-		t.Errorf("no goal = %+v", ng)
+	if nc.State != StateFailed || nc.Error == nil || *nc.Error != "ended without a completion tool" || nc.Parent != nil {
+		t.Errorf("no completion = %+v", nc)
 	}
 	if f.ID != "s-failed" || f.State != StateFailed || f.Error == nil || *f.Error != "omp exited" {
 		t.Errorf("failed = %+v", f)
@@ -78,7 +76,6 @@ func TestList(t *testing.T) {
 		t.Errorf("done = %+v", d)
 	}
 
-	// Without the record the reason falls back to the last failed assistant message.
 	if err := os.Remove(FailurePath(filepath.Join(dir, "2", "failed.jsonl"))); err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +98,6 @@ func TestList(t *testing.T) {
 	}
 }
 
-// A failure record beside the session file outlives the process: a fresh Registry still reports the
-// reason and end time the failed run recorded, and a done session ends at its last entry.
 func TestListDerivesState(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{"1/done.jsonl": done, "2/failed.jsonl": failed} {
@@ -122,7 +117,7 @@ func TestListDerivesState(t *testing.T) {
 	if b, err := os.ReadFile(FailurePath(failedFile)); err != nil || string(b) != `{"reason":"omp exited","at":"2026-11-06T22:00:05.005Z"}` {
 		t.Fatalf("failure record = %s, %v", b, err)
 	}
-	goals := config.Goals{Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
+	goals := config.Goals{Vote: config.Goal{CompletionTools: []string{"meerkat_vote"}}}
 	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +125,7 @@ func TestListDerivesState(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("list = %+v", list)
 	}
-	f, d := list[0], list[1] // newest first
+	f, d := list[0], list[1]
 	if f.ID != "s-failed" || f.State != StateFailed || f.Error == nil || *f.Error != "omp exited" ||
 		f.EndedAt == nil || !f.EndedAt.Equal(failedAt) {
 		t.Errorf("failed = %+v", f)
@@ -141,8 +136,6 @@ func TestListDerivesState(t *testing.T) {
 	}
 }
 
-// A failure record without its session file lists from the record alone: the session id it
-// names reports failed with the kind, seat, ref, model, start, end and error from the record.
 func TestListOrphanFailureRecord(t *testing.T) {
 	dir := t.TempDir()
 	started := time.Date(2026, 11, 6, 22, 0, 0, 0, time.UTC)
@@ -154,7 +147,7 @@ func TestListOrphanFailureRecord(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	goals := config.Goals{Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
+	goals := config.Goals{Vote: config.Goal{CompletionTools: []string{"meerkat_vote"}}}
 	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -184,8 +177,6 @@ func TestFindFileIgnoresOrphanFailureRecords(t *testing.T) {
 	}
 }
 
-// A failure record beside its session file does not add a second row, and the .jsonl's own
-// meerkat-meta still wins over the record: the listing keeps the behavior it had before.
 func TestListFailureRecordWithSessionFile(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "2", "failed.jsonl")
@@ -202,7 +193,7 @@ func TestListFailureRecordWithSessionFile(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	goals := config.Goals{Draft: config.Goal{GoalTools: []string{"meerkat_draft"}}, Vote: config.Goal{GoalTools: []string{"meerkat_vote"}}}
+	goals := config.Goals{Draft: config.Goal{CompletionTools: []string{"meerkat_draft"}}, Vote: config.Goal{CompletionTools: []string{"meerkat_vote"}}}
 	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -220,8 +211,6 @@ func TestListFailureRecordWithSessionFile(t *testing.T) {
 	}
 }
 
-// An old-format record (reason and at only) beside its session file still reads, and alone
-// it names no session, so it adds no row.
 func TestListOldFormatFailureRecord(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "2", "failed.jsonl")
@@ -235,7 +224,7 @@ func TestListOldFormatFailureRecord(t *testing.T) {
 	if err := os.WriteFile(FailurePath(p), []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	goals := config.Goals{Draft: config.Goal{GoalTools: []string{"meerkat_draft"}}}
+	goals := config.Goals{Draft: config.Goal{CompletionTools: []string{"meerkat_draft"}}}
 	list, err := NewRegistry(Runners{}).List(dir, goals, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -271,5 +260,33 @@ func TestOMPRunnerPassesExtraExtensions(t *testing.T) {
 	want := []string{"/ext/pool-router.ts", "/ext/audit.ts"}
 	if !slices.Equal(r.ExtraExtensions, want) {
 		t.Fatalf("ExtraExtensions = %q, want %q", r.ExtraExtensions, want)
+	}
+}
+
+func TestSpecPassesCompletionToolsAndQAURLEnv(t *testing.T) {
+	reg := NewRegistry(Runners{})
+	_, spec, err := reg.spec(Spec{
+		Model:           "m/a",
+		CompletionTools: []string{"meerkat_draft"},
+		Continue:        "keep going",
+		Meta:            Meta{Kind: config.KindDraft},
+		ContextFile:     "/tmp/ctx.json",
+		QAURL:           "http://127.0.0.1:7410",
+	}, []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(spec.CompletionTools, []string{"meerkat_draft"}) {
+		t.Fatalf("CompletionTools = %v", spec.CompletionTools)
+	}
+	wantEnv := []string{
+		"MEERKAT_KIND=draft",
+		"MEERKAT_COMPLETION_TOOLS=meerkat_draft",
+		"MEERKAT_CONTINUE=keep going",
+		"MEERKAT_CONTEXT=/tmp/ctx.json",
+		"MEERKAT_QA_URL=http://127.0.0.1:7410",
+	}
+	if !slices.Equal(spec.Env, wantEnv) {
+		t.Fatalf("Env = %v, want %v", spec.Env, wantEnv)
 	}
 }

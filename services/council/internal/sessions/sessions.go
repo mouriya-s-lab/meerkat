@@ -1,5 +1,3 @@
-// Package sessions runs council seat sessions and derives session records from the omp session
-// files under the sessions directory.
 package sessions
 
 import (
@@ -25,7 +23,6 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 )
 
-// Meta is the meerkat-meta custom entry the council plugin appends at session start.
 type Meta struct {
 	Kind    config.SessionKind `json:"kind"`
 	Seat    string             `json:"seat"`
@@ -35,66 +32,50 @@ type Meta struct {
 	Version int                `json:"version"`
 }
 
-// File is what the program derives from one omp session file and the failure record the program
-// keeps beside it. Entries timestamped before the session header (history copied by a fork) count
-// only for Meta.
 type File struct {
 	Path          string
 	ID            string
 	ParentSession string
 	StartedAt     time.Time
 	LastAt        time.Time
-	Meta          *Meta                // latest meerkat-meta entry
-	ToolOK        map[string]time.Time // tool name -> timestamp of its latest successful tool result
-	LastError     string               // errorMessage of the latest assistant message that failed
-	Failure       string               // why the program's run of this session failed; see FailurePath
-	FailedAt      time.Time            // when the program decided it failed; zero for records without it
+	Meta          *Meta
+	ToolOK        map[string]time.Time
+	LastError     string
+	Failure       string
+	FailedAt      time.Time
 
 	InputTokens      int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
 }
 
-// failureRecord is the file at FailurePath. Records written before the metadata existed carry
-// only reason and at; without an id they cannot name a session on their own.
 type failureRecord struct {
-	Reason string    `json:"reason"`
-	At     time.Time `json:"at,omitzero"` // RFC 3339
-	ID     string    `json:"id,omitzero"`
-	// Kind, Seat, Ref, Model and StartedAt are what Registry.Run knew from its Spec when the
-	// session failed. They let List name a session whose .jsonl omp never wrote.
+	Reason    string             `json:"reason"`
+	At        time.Time          `json:"at,omitzero"`
+	ID        string             `json:"id,omitzero"`
 	Kind      config.SessionKind `json:"kind,omitzero"`
 	Seat      string             `json:"seat,omitzero"`
 	Ref       string             `json:"ref,omitzero"`
 	Model     string             `json:"model,omitzero"`
-	StartedAt time.Time          `json:"startedAt,omitzero"` // RFC 3339
+	StartedAt time.Time          `json:"startedAt,omitzero"`
 }
 
-// FailurePath is where the program records why and when its run of the session in the omp session
-// file path failed (omp exited, a non-retryable error, the continue limit, the session timeout). omp
-// writes the session file and stops writing it when killed; the program owns this record, so the
-// reason and the end time outlive the process.
 func FailurePath(sessionFile string) string {
 	return strings.TrimSuffix(sessionFile, ".jsonl") + ".meerkat-failure.json"
 }
 
-// ErrShutdown is the cancel cause of a daemon stop. Shutdown carries the time of the cancel.
 var ErrShutdown = errors.New("daemon shutdown")
 
-// shutdownReason is the failure a session killed by a daemon stop records.
 const shutdownReason = "守护进程关闭导致会话被终止"
 
-// shutdown is the cancel cause of a daemon stop decided at at.
 type shutdown struct{ at time.Time }
 
 func (s shutdown) Error() string { return ErrShutdown.Error() }
 
 func (s shutdown) Unwrap() error { return ErrShutdown }
 
-// Shutdown returns the cancel cause of a daemon stop decided at at.
 func Shutdown(at time.Time) error { return shutdown{at: at} }
 
-// ShutdownAt reports the cancel time of a daemon stop, when cause is one.
 func ShutdownAt(cause error) (time.Time, bool) {
 	var stop shutdown
 	if errors.As(cause, &stop) {
@@ -103,8 +84,6 @@ func ShutdownAt(cause error) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// failureOf is the failure a session whose run returned err records, given its ctx's cancel cause: a
-// daemon stop names the stop and its cancel time, anything else is err at now.
 func failureOf(err, cause error, now time.Time) (reason string, at time.Time) {
 	if at, ok := ShutdownAt(cause); ok {
 		return shutdownReason, at
@@ -112,9 +91,6 @@ func failureOf(err, cause error, now time.Time) (reason string, at time.Time) {
 	return err.Error(), now
 }
 
-// RecordFailure writes rec for the session in sessionFile, atomically, creating the parent
-// directory when omp died before writing anything there. Records written before
-// the metadata fields existed still read: they carry only reason and at.
 func RecordFailure(sessionFile string, rec failureRecord) error {
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -130,7 +106,6 @@ func RecordFailure(sessionFile string, rec failureRecord) error {
 	return os.Rename(path+".tmp", path)
 }
 
-// ErrNotSession marks a .jsonl file that is not an omp session file (no session header).
 var ErrNotSession = errors.New("not an omp session file")
 
 const maxLineBytes = 64 << 20
@@ -155,7 +130,6 @@ type entry struct {
 	} `json:"message"`
 }
 
-// ParseFile reads an omp session file. Lines before the header may only be title lines.
 func ParseFile(path string) (*File, error) {
 	fh, err := os.Open(path)
 	if err != nil {
@@ -168,7 +142,7 @@ func ParseFile(path string) (*File, error) {
 	for sc.Scan() {
 		var e entry
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			continue // a line being written concurrently
+			continue
 		}
 		if f.ID == "" {
 			switch e.Type {
@@ -237,8 +211,6 @@ func ParseFile(path string) (*File, error) {
 	return f, nil
 }
 
-// backfillMeta fills f.Meta from rec when the session file carries no meerkat-meta entry.
-// It reports whether the record named a session at all.
 func backfillMeta(f *File, rec failureRecord) bool {
 	if rec.ID == "" || rec.Kind == "" {
 		return false
@@ -256,10 +228,6 @@ func backfillMeta(f *File, rec failureRecord) bool {
 	return true
 }
 
-// ScanDir parses every session file under dir (recursively); other .jsonl files are skipped.
-// A failure record whose session file omp never wrote yields an entry of its own, so a
-// session killed before its first write still appears in the list. A missing dir yields no
-// files.
 func ScanDir(dir string) ([]*File, error) { return scan(dir, true) }
 
 func scan(dir string, withOrphans bool) ([]*File, error) {
@@ -305,9 +273,6 @@ func scan(dir string, withOrphans bool) ([]*File, error) {
 	return files, nil
 }
 
-// orphanFile derives the session the failure record at recPath names when its session file
-// does not exist. It reports false when the record is old-format (no id) or the session
-// file exists after all; either way there is no extra entry.
 func orphanFile(recPath string) (*File, bool, error) {
 	sessionFile := strings.TrimSuffix(recPath, ".meerkat-failure.json") + ".jsonl"
 	if _, err := os.Stat(sessionFile); err == nil {
@@ -333,37 +298,30 @@ func orphanFile(recPath string) (*File, bool, error) {
 	return f, true, nil
 }
 
-// Spec is one seat session to run until one of its goal tools succeeds.
 type Spec struct {
-	Model, SystemPrompt string
-	Tools, PluginTools  []string
-	SessionDir, Cwd     string
-	ForkFrom            string // killed session file to fork; empty for a new session
-	GoalTools           []string
-	Opening, Continue   string
-	Meta                Meta
-	ContextFile         string // MEERKAT_CONTEXT
-	GuardiansURL        string // MEERKAT_GUARDIANS_URL
-	MaxContinuePrompts  int
-	// SessionTimeoutSeconds bounds the whole session; Registry.Run passes it as MaxDuration.
+	Model, SystemPrompt   string
+	Tools, PluginTools    []string
+	SessionDir, Cwd       string
+	ForkFrom              string
+	CompletionTools       []string
+	Opening, Continue     string
+	Meta                  Meta
+	ContextFile           string
+	QAURL                 string
+	MaxContinuePrompts    int
 	SessionTimeoutSeconds int
-	// OnReady, if set, is called once the session id and file are known.
-	OnReady func(sessionID, sessionFile string)
+	OnReady               func(sessionID, sessionFile string)
 }
 
-// Result is a session whose goal tool succeeded: ToolName and Args are that call's.
 type Result struct {
 	SessionID, SessionFile, ToolName string
 	Args                             json.RawMessage
 }
 
-// Failure is a session that ended without a goal tool succeeding. Reason is the runtime's verbatim.
 type Failure struct{ Reason string }
 
 func (f *Failure) Error() string { return f.Reason }
 
-// Registry runs sessions and tracks, for this process lifetime, which are live. Why a failed
-// session failed is kept beside its session file; everything else about a session comes from it.
 type Registry struct {
 	runners Runners
 	mu      sync.Mutex
@@ -419,17 +377,17 @@ func (r *Registry) track(model string) func() {
 func (r *Registry) spec(s Spec, meta json.RawMessage) (agentrpc.Runner, agentrpc.SessionSpec, error) {
 	spec := agentrpc.SessionSpec{
 		Model: s.Model, SystemPromptFile: s.SystemPrompt, SessionDir: s.SessionDir, Cwd: s.Cwd, ForkFrom: s.ForkFrom,
-		GoalTools: s.GoalTools, Opening: s.Opening, Continue: s.Continue, Meta: meta,
+		CompletionTools: s.CompletionTools, Opening: s.Opening, Continue: s.Continue, Meta: meta,
 		MaxContinuePrompts: s.MaxContinuePrompts, MaxDuration: time.Duration(s.SessionTimeoutSeconds) * time.Second,
 	}
 	if !acprpc.IsAgyModel(s.Model) {
 		spec.Tools = slices.Concat(s.Tools, s.PluginTools)
 		spec.Env = []string{
 			"MEERKAT_KIND=" + string(s.Meta.Kind),
-			"MEERKAT_GOAL_TOOLS=" + strings.Join(s.GoalTools, ","),
+			"MEERKAT_COMPLETION_TOOLS=" + strings.Join(s.CompletionTools, ","),
 			"MEERKAT_CONTINUE=" + s.Continue,
 			"MEERKAT_CONTEXT=" + s.ContextFile,
-			"MEERKAT_GUARDIANS_URL=" + s.GuardiansURL,
+			"MEERKAT_QA_URL=" + s.QAURL,
 		}
 		return r.runners.OMP, spec, nil
 	}
@@ -444,10 +402,6 @@ func (r *Registry) spec(s Spec, meta json.RawMessage) (agentrpc.Runner, agentrpc
 	return r.runners.Agy, spec, nil
 }
 
-// Run starts the seat's runtime per s (omp, or agy for agy/ models) and records, while it runs,
-// that the session is live; if it fails after its file is known, the failure goes into the record
-// beside that file, with the session metadata from s so the session lists even when the runtime
-// never wrote its file.
 func (r *Registry) Run(ctx context.Context, s Spec) (Result, error) {
 	started := time.Now().UTC()
 	if err := os.MkdirAll(s.SessionDir, 0o755); err != nil {
@@ -498,7 +452,6 @@ func (r *Registry) Run(ctx context.Context, s Spec) (Result, error) {
 	return Result{SessionID: res.SessionID, SessionFile: res.SessionFile, ToolName: res.ToolName, Args: res.Args}, nil
 }
 
-// State is the session state reported by GET /v1/sessions.
 type State string
 
 const (
@@ -507,7 +460,6 @@ const (
 	StateFailed  State = "failed"
 )
 
-// Summary is one row of GET /v1/sessions.
 type Summary struct {
 	ID        string             `json:"id"`
 	Kind      config.SessionKind `json:"kind"`
@@ -542,10 +494,6 @@ func usageOf(f *File) *Usage {
 	}
 }
 
-// List derives session rows from every session file under dir, newest first, at most limit rows.
-// A session killed before omp wrote its file lists from its failure record alone. A session
-// is running while it is live in this process, done when one of its kind's goal tools
-// has a successful result, failed otherwise.
 func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, error) {
 	files, err := ScanDir(dir)
 	if err != nil {
@@ -561,7 +509,7 @@ func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, e
 	for _, f := range files {
 		s := Summary{ID: f.ID, StartedAt: f.StartedAt, Usage: usageOf(f)}
 		var label []string
-		var goalTools []string
+		var completionTools []string
 		if m := f.Meta; m != nil {
 			s.Kind, s.Model = m.Kind, m.Model
 			label = append(label, string(m.Kind))
@@ -573,14 +521,14 @@ func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, e
 				label = append(label, m.Ref)
 			}
 			if slices.Contains(config.SessionKinds, m.Kind) {
-				goalTools = goals.Of(m.Kind).GoalTools
+				completionTools = goals.Of(m.Kind).CompletionTools
 			}
 		}
 		s.Label = strings.Join(label, " ")
 		if f.ParentSession != "" {
 			s.Parent = new(f.ParentSession)
 		}
-		done := slices.ContainsFunc(goalTools, func(t string) bool { _, ok := f.ToolOK[t]; return ok })
+		done := slices.ContainsFunc(completionTools, func(t string) bool { _, ok := f.ToolOK[t]; return ok })
 		switch {
 		case r.live[f.ID]:
 			s.State = StateRunning
@@ -588,7 +536,7 @@ func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, e
 			s.State = StateDone
 		default:
 			s.State = StateFailed
-			reason := "ended without a goal tool"
+			reason := "ended without a completion tool"
 			switch {
 			case f.Failure != "":
 				reason = f.Failure
@@ -608,7 +556,6 @@ func (r *Registry) List(dir string, goals config.Goals, limit int) ([]Summary, e
 	return out, nil
 }
 
-// FindFile returns the session file under dir whose header id is id.
 func FindFile(dir, id string) (string, bool, error) {
 	files, err := scan(dir, false)
 	if err != nil {
