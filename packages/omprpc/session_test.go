@@ -11,10 +11,6 @@ import (
 	"time"
 )
 
-// The session tests drive the fake omp the same way session.go runs real ones: the FAKE_OMP
-// env decides the plan, --session-dir names where the fake writes its session file, and the
-// tests assert the session-file facts RunSession's acceptance cares about.
-
 func runFake(t *testing.T, plan string, maxContinue int, maxDuration time.Duration) (SessionResult, []string, string, error) {
 	t.Helper()
 	exe, err := os.Executable()
@@ -26,10 +22,10 @@ func runFake(t *testing.T, plan string, maxContinue int, maxDuration time.Durati
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	res, err := RunSession(ctx, SessionSpec{
-		Options:            Options{Bin: exe, Env: []string{"FAKE_OMP_PLAN=" + plan, "FAKE_OMP_GOAL=meerkat_return_facts"}, Args: []string{"--session-dir", sessDir}},
+		Options:            Options{Bin: exe, Env: []string{"FAKE_OMP_PLAN=" + plan, "FAKE_OMP_COMPLETION=meerkat_return_facts"}, Args: []string{"--session-dir", sessDir}},
 		Opening:            "open",
 		Continue:           "keep going",
-		GoalTools:          []string{"meerkat_base_ready", "meerkat_return_facts"},
+		CompletionTools:    []string{"meerkat_prewarm_ready", "meerkat_return_facts"},
 		MaxContinuePrompts: maxContinue,
 		ReadyTimeout:       10 * time.Second,
 		ExitGrace:          5 * time.Second,
@@ -39,7 +35,6 @@ func runFake(t *testing.T, plan string, maxContinue int, maxDuration time.Durati
 	return res, ready, sessDir, err
 }
 
-// sessionEntries decodes the fake's session file: type, customType and message role per line.
 func sessionEntries(t *testing.T, dir string) []string {
 	t.Helper()
 	names, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
@@ -73,8 +68,8 @@ func sessionEntries(t *testing.T, dir string) []string {
 	return out
 }
 
-func TestRunSessionGoalReached(t *testing.T) {
-	res, ready, sessDir, err := runFake(t, "goal", 3, 0)
+func TestRunSessionCompletionReached(t *testing.T) {
+	res, ready, sessDir, err := runFake(t, "complete", 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,9 +82,6 @@ func TestRunSessionGoalReached(t *testing.T) {
 	if res.SessionID == "" || !strings.HasPrefix(res.SessionFile, sessDir+"/") {
 		t.Fatalf("result = %+v, want a session file under %s", res, sessDir)
 	}
-	// The session file exists and carries the session header plus the goal call's omp
-	// entries: the assistant toolCall message, both tool_execution custom events and the
-	// toolResult message that closes the call.
 	entries := sessionEntries(t, sessDir)
 	want := "session message:assistant custom:tool_execution_start custom:tool_execution_end message:toolResult"
 	if got := strings.Join(entries, " "); got != want {
@@ -97,13 +89,13 @@ func TestRunSessionGoalReached(t *testing.T) {
 	}
 }
 
-func TestRunSessionContinuesUntilGoal(t *testing.T) {
-	res, _, _, err := runFake(t, "text,retry,goal", 3, 0)
+func TestRunSessionContinuesUntilCompletion(t *testing.T) {
+	res, _, _, err := runFake(t, "text,retry,completion", 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(res.Args) != `{"facts":"keep going"}` {
-		t.Fatalf("goal reached with %s, want the continue prompt", res.Args)
+		t.Fatalf("completion reached with %s, want the continue prompt", res.Args)
 	}
 }
 
@@ -123,8 +115,6 @@ func TestRunSessionContinueLimit(t *testing.T) {
 	}
 }
 
-// A turn that keeps calling a non-goal tool never yields a prompt_result, so only MaxDuration
-// ends the session.
 func TestRunSessionTimeout(t *testing.T) {
 	start := time.Now()
 	_, _, sessDir, err := runFake(t, "loop", 3, 1500*time.Millisecond)
@@ -136,7 +126,5 @@ func TestRunSessionTimeout(t *testing.T) {
 	if elapsed < 1500*time.Millisecond || elapsed > 10*time.Second {
 		t.Fatalf("returned after %v", elapsed)
 	}
-	// loop's tool calls wrote assistant messages, so the timed-out session has its session
-	// file (acceptance row 2).
 	sessionEntries(t, sessDir)
 }
