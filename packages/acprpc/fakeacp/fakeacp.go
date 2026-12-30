@@ -649,7 +649,7 @@ func (a *agent) act(id json.RawMessage, turn int, act string) bool {
 		}
 		a.notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": callID, "status": status,
 			"content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": text}}}})
-		if status == "completed" && slices.Contains(strings.Split(os.Getenv("FAKE_ACP_GOALS"), ","), arg) {
+		if status == "completed" && slices.Contains(strings.Split(os.Getenv("FAKE_ACP_COMPLETIONS"), ","), arg) {
 			a.awaitCancel(5 * time.Second)
 		}
 	case "read":
