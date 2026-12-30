@@ -18,7 +18,7 @@ fn council() -> FileSpec {
                 vec![
                     text("agenda.prefix", false),
                     positive("agenda.first"),
-                    positive("maxConcurrentPanels"),
+                    positive("maxConcurrentReviews"),
                     select("resume", &["fork", "fresh"]),
                 ],
             ),
@@ -107,10 +107,10 @@ fn tally() -> FileSpec {
     }
 }
 
-fn proxy_readers() -> FileSpec {
+fn repo_access() -> FileSpec {
     FileSpec {
         sections: vec![section(
-            "proxyReaders",
+            "repoAccess",
             vec![cards(
                 "seats",
                 false,
@@ -159,7 +159,7 @@ fn runtime() -> FileSpec {
                 vec![
                     text("sessionsDir", true),
                     text("checkoutDir", true),
-                    text("guardiansURL", true),
+                    text("qaURL", true),
                     positive("maxContinuePrompts"),
                     positive("sessionTimeoutSeconds"),
                 ],
@@ -199,13 +199,13 @@ fn goals() -> FileSpec {
                     true,
                     None,
                     vec![
-                        chips("goalTools"),
+                        chips("completionTools"),
                         multiline("opening", "text"),
                         multiline("resume", "text"),
                         multiline("continue", "text"),
                     ],
                     item([
-                        ("goalTools", words(&["meerkat_draft"])),
+                        ("completionTools", words(&["meerkat_draft"])),
                         (
                             "opening",
                             Node::Text("Draft a decision table for {{.Ref}}.".into()),
@@ -232,7 +232,7 @@ pub fn spec(path: &str) -> Option<FileSpec> {
         "council/council.yaml" => council(),
         "council/seats.yaml" => seats(),
         "council/tally.yaml" => tally(),
-        "council/proxy-readers.yaml" => proxy_readers(),
+        "council/repo-access.yaml" => repo_access(),
         "council/runtime.yaml" => runtime(),
         "council/goals.yaml" => goals(),
         _ => return None,
@@ -294,7 +294,7 @@ mod tests {
             "council" => example!("council"),
             "seats" => example!("seats"),
             "tally" => example!("tally"),
-            "proxy-readers" => example!("proxy-readers"),
+            "repo-access" => example!("repo-access"),
             "runtime" => example!("runtime"),
             "goals" => example!("goals"),
             _ => panic!("unknown example: {name}"),
@@ -352,7 +352,7 @@ mod tests {
         let fields = render("council", None);
         assert_eq!(fields["agenda.prefix"].control, txt("D", false));
         assert_eq!(fields["agenda.first"].control, count(1.0));
-        assert_eq!(fields["maxConcurrentPanels"].control, count(2.0));
+        assert_eq!(fields["maxConcurrentReviews"].control, count(2.0));
         assert!(
             matches!(&fields["resume"].control, C::Select { value: Some(v), options } if v == "fork" && options == &["fork", "fresh"])
         );
@@ -420,8 +420,8 @@ mod tests {
     }
 
     #[test]
-    fn proxy_reader_cards_edit_models() {
-        let fields = render("proxy-readers", None);
+    fn repo_access_cards_edit_models() {
+        let fields = render("repo-access", None);
         assert!(
             matches!(&fields["seats"].control, C::Cards { items, .. } if items[2].title == "Argon")
         );
@@ -436,7 +436,7 @@ mod tests {
             matches!(&fields["seats[2].content"].control, C::Flags { options, selected } if options == &["code", "design", "omp"] && selected == &["design"])
         );
         let changed = render(
-            "proxy-readers",
+            "repo-access",
             set("seats[2].default", string("another/model")),
         );
         assert_eq!(
@@ -501,7 +501,7 @@ mod tests {
             ("arbitrate", "meerkat_ruling"),
         ] {
             assert!(
-                matches!(&fields[&format!("{kind}.goalTools")].control, C::Chips {values} if values == &[tool])
+                matches!(&fields[&format!("{kind}.completionTools")].control, C::Chips {values} if values == &[tool])
             );
             for body in ["opening", "continue", "resume"] {
                 assert!(

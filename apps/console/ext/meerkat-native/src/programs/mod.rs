@@ -8,7 +8,7 @@ use crate::{config::BaseUrl, failure::Failure, gh::IssueRef, http, views::Failur
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Program {
     Council,
-    Guardians,
+    Qa,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -43,9 +43,9 @@ pub enum Freshness {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BaseDelta {
+pub struct PrewarmDelta {
     #[serde(default)]
-    pub base_commit: String,
+    pub prewarm_commit: String,
     #[serde(default)]
     pub head_commit: String,
     #[serde(default)]
@@ -60,43 +60,43 @@ pub struct BaseDelta {
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BaseReload {
+pub struct PrewarmForkRead {
     #[serde(default)]
-    pub base_read_bytes: u64,
+    pub prewarm_read_bytes: u64,
     #[serde(default)]
-    pub base_context_tokens: u64,
+    pub prewarm_context_tokens: u64,
     #[serde(default)]
     pub fork_samples: u32,
     #[serde(default)]
-    pub avg_reload_ratio: f64,
+    pub avg_fork_read_ratio: f64,
     #[serde(default)]
-    pub max_reload_ratio: f64,
+    pub max_fork_read_ratio: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Base {
+pub struct Prewarm {
     pub id: String,
-    pub guardian: String,
+    pub agent: String,
     pub repo: String,
     pub model: String,
-    pub state: BaseState,
+    pub state: PrewarmState,
     pub session: Option<String>,
     pub warmed_at: Option<String>,
     pub error: Option<String>,
     #[serde(default)]
     pub freshness: Option<Freshness>,
     #[serde(default)]
-    pub delta: Option<BaseDelta>,
+    pub delta: Option<PrewarmDelta>,
     #[serde(default)]
-    pub reload: Option<BaseReload>,
+    pub fork_read: Option<PrewarmForkRead>,
     pub stale: bool,
     #[serde(default)]
     pub stale_reason: String,
     #[serde(default)]
     pub last_warm: Option<LastWarm>,
     #[serde(default)]
-    pub fork_degraded: bool,
+    pub summary_fallback: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -114,7 +114,7 @@ pub enum WarmOutcome {
     Failed,
 }
 
-impl Base {
+impl Prewarm {
     pub fn rewarm_failed(&self) -> Option<&LastWarm> {
         self.last_warm
             .as_ref()
@@ -123,7 +123,7 @@ impl Base {
 
     pub fn effective_freshness(&self) -> Option<Freshness> {
         self.freshness.or_else(|| {
-            (self.state == BaseState::Ready).then_some(if self.stale {
+            (self.state == PrewarmState::Ready).then_some(if self.stale {
                 Freshness::Stale
             } else {
                 Freshness::Fresh
@@ -142,7 +142,7 @@ impl Base {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum BaseState {
+pub enum PrewarmState {
     Warming,
     Ready,
     Failed,
@@ -236,18 +236,18 @@ pub struct QueueEntry {
     #[serde(rename = "ref")]
     pub reference: IssueRef,
     pub agenda: Option<String>,
-    pub kind: AgendaKind,
+    pub kind: IssueKind,
     pub status: Option<String>,
     pub blocked_by: Vec<IssueRef>,
     pub state: QueueState,
     pub notes: Vec<String>,
-    pub panel: Option<PanelProgress>,
+    pub review: Option<ReviewProgress>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub enum AgendaKind {
-    Human,
-    Agenda,
+pub enum IssueKind {
+    User,
+    Proposal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -265,7 +265,7 @@ pub enum QueueState {
 }
 
 impl QueueState {
-    pub fn settled(self) -> bool {
+    pub fn finished(self) -> bool {
         match self {
             QueueState::Decided | QueueState::Superseded | QueueState::Closed => true,
             QueueState::Blocked
@@ -279,7 +279,7 @@ impl QueueState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PanelProgress {
+pub struct ReviewProgress {
     pub round: u32,
     pub version: Option<u32>,
     pub votes: Vec<String>,
@@ -389,7 +389,7 @@ impl ProgramClient {
         }
     }
 
-    pub async fn retry_panel(&self, number: u64) -> QueueActionView {
+    pub async fn retry_review(&self, number: u64) -> QueueActionView {
         match http::send(self.request(Method::Post, &format!("/v1/queue/{number}/retry"))).await {
             Ok(response) => queue_outcome(response.status(), &response.body),
             Err(failure) => QueueActionView::Transport { error: FailureView::from(&failure) },
@@ -404,16 +404,16 @@ impl ProgramClient {
         self.get(&format!("/v1/sessions?limit={SESSION_WINDOW}")).await
     }
 
-    pub async fn bases(&self) -> Result<Vec<Base>, Failure> {
-        self.get("/v1/bases").await
+    pub async fn prewarms(&self) -> Result<Vec<Prewarm>, Failure> {
+        self.get("/v1/prewarms").await
     }
 
     pub async fn queue(&self) -> Result<Vec<QueueEntry>, Failure> {
         self.get("/v1/queue").await
     }
 
-    pub async fn rewarm(&self, base: &str) -> Result<RewarmOutcome, Failure> {
-        let request = self.request(Method::Post, &format!("/v1/bases/{base}/rewarm")).body(Vec::new());
+    pub async fn rewarm(&self, prewarm: &str) -> Result<RewarmOutcome, Failure> {
+        let request = self.request(Method::Post, &format!("/v1/prewarms/{prewarm}/rewarm")).body(Vec::new());
         let url = request.url.clone();
         let response = http::send(request).await?;
         match response.status() {
@@ -437,7 +437,7 @@ impl ProgramClient {
 mod tests {
     use super::*;
 
-    const ROW: &str = r#"{"id":"01a1b2d6","kind":"proxy","label":"ClaudeHigh","model":"m","startedAt":"2026-11-06T21:49:17.496Z","endedAt":null,"state":"done","error":null,"ref":"mouriya-s-lab/meerkat-e2e-agenda#1""#;
+    const ROW: &str = r#"{"id":"01a1b2d6","kind":"lookup","label":"ClaudeHigh","model":"m","startedAt":"2026-11-06T21:49:17.496Z","endedAt":null,"state":"done","error":null,"ref":"mouriya-s-lab/meerkat-e2e-agenda#1""#;
 
     #[test]
     fn a_session_row_names_its_parent() {

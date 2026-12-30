@@ -1,5 +1,5 @@
 fields:
   status:   { name: Status,   options: { todo: Todo, inProgress: In Progress, done: Done, superseded: Superseded } }
-  kind:     { name: Kind,     options: { human: Human, agenda: Agenda, implementation: Implementation } }
+  kind:     { name: Kind,     options: { user: User, proposal: Proposal, implementation: Implementation } }
   agenda:   { name: Agenda }
-  proposer: { name: Proposer, options: { human: Human, guardians: Guardians, coordination: Coordination } }
+  proposer: { name: Proposer, options: { user: User, qa: QA, coordination: Coordination } }

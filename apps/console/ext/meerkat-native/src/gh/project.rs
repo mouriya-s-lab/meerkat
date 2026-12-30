@@ -69,16 +69,16 @@ pub enum Status {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
-    Human,
-    Agenda,
+    User,
+    Proposal,
     Implementation,
     Other(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proposer {
-    Human,
-    Guardians,
+    User,
+    Qa,
     Coordination,
     Other(String),
 }
@@ -393,8 +393,8 @@ fn status(name: &str, fields: &Fields) -> Status {
 fn kind(name: &str, fields: &Fields) -> Kind {
     let options = &fields.kind.options;
     match name {
-        n if n == options.human.as_str() => Kind::Human,
-        n if n == options.agenda.as_str() => Kind::Agenda,
+        n if n == options.user.as_str() => Kind::User,
+        n if n == options.proposal.as_str() => Kind::Proposal,
         n if n == options.implementation.as_str() => Kind::Implementation,
         n => Kind::Other(n.to_owned()),
     }
@@ -403,8 +403,8 @@ fn kind(name: &str, fields: &Fields) -> Kind {
 fn proposer(name: &str, fields: &Fields) -> Proposer {
     let options = &fields.proposer.options;
     match name {
-        n if n == options.human.as_str() => Proposer::Human,
-        n if n == options.guardians.as_str() => Proposer::Guardians,
+        n if n == options.user.as_str() => Proposer::User,
+        n if n == options.qa.as_str() => Proposer::Qa,
         n if n == options.coordination.as_str() => Proposer::Coordination,
         n => Proposer::Other(n.to_owned()),
     }

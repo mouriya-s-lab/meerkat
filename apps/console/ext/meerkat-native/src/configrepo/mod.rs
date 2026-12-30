@@ -217,7 +217,7 @@ impl ConfigRepoClient {
 
     pub fn reader_files(&self, reader: Reader, listing: &Listing, drafts: &Drafts) -> Vec<String> {
         let mut paths: BTreeSet<String> = match reader {
-            Reader::Council | Reader::Guardians => listing
+            Reader::Council | Reader::Qa => listing
                 .files
                 .iter()
                 .filter(|file| self.readers(&file.path).contains(&reader))
@@ -226,7 +226,7 @@ impl ConfigRepoClient {
             Reader::Dispatch => DISPATCH_FILES.iter().map(|file| (*file).to_owned()).collect(),
             Reader::Meerkat => config::FILES.iter().map(|file| (*file).to_owned()).collect(),
         };
-        if matches!(reader, Reader::Council | Reader::Guardians) {
+        if matches!(reader, Reader::Council | Reader::Qa) {
             paths.extend(
                 drafts
                     .keys()
@@ -245,7 +245,7 @@ impl ConfigRepoClient {
             }
             match listing.sha_of(path) {
                 Some(sha) => self.blob(path, sha).await.map(|text| Some((path.clone(), text))),
-                None if matches!(reader, Reader::Council | Reader::Guardians) => Ok(None),
+                None if matches!(reader, Reader::Council | Reader::Qa) => Ok(None),
                 None => Err(Failure::Said(format!("{path} is not on {}@{}", self.repo(), listing.head))),
             }
         }))
@@ -260,7 +260,7 @@ impl ConfigRepoClient {
         };
         match reader {
             Reader::Council => ask(self.endpoints.council.join("/v1/config/check"), &files).await,
-            Reader::Guardians => ask(self.endpoints.guardians.join("/v1/config/check"), &files).await,
+            Reader::Qa => ask(self.endpoints.qa.join("/v1/config/check"), &files).await,
             Reader::Dispatch => ask(self.endpoints.dispatch.join("/meerkat-config/check"), &files).await,
             Reader::Meerkat => {
                 let bytes = config::FILES.map(|file| files.get(file).map_or(&[][..], |text| text.as_bytes()));
@@ -443,10 +443,10 @@ mod tests {
     #[test]
     fn the_check_answers_parse_into_verdicts() {
         let pass: Running = serde_json::from_str(
-            r#"{"loadedAt":"2026-11-07T12:06:21Z","files":[{"path":"guardians/bases.yaml","sha":"24d7"}]}"#,
+            r#"{"loadedAt":"2026-11-07T12:06:21Z","files":[{"path":"qa/prewarms.yaml","sha":"24d7"}]}"#,
         )
         .unwrap();
-        assert_eq!(pass.files[0].path, "guardians/bases.yaml");
+        assert_eq!(pass.files[0].path, "qa/prewarms.yaml");
         let violation: Violation = serde_json::from_str(
             r#"{"file":"shared/repos.yaml","key":"bogus","message":"unknown field \"bogus\""}"#,
         )
@@ -462,7 +462,7 @@ mod tests {
             ("council/seats.yaml", "a"),
             ("council/omp/prompts/Argon.md", "b"),
             ("shared/repos.yaml", "c"),
-            ("guardians/bases.yaml", "d"),
+            ("qa/prewarms.yaml", "d"),
             ("README.md", "e"),
         ]);
         let mut drafts = Drafts::new();
@@ -477,8 +477,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            client.reader_files(Reader::Guardians, &branch, &Drafts::new()),
-            vec!["guardians/bases.yaml", "shared/repos.yaml"]
+            client.reader_files(Reader::Qa, &branch, &Drafts::new()),
+            vec!["qa/prewarms.yaml", "shared/repos.yaml"]
         );
         assert_eq!(client.reader_files(Reader::Meerkat, &branch, &Drafts::new()).len(), 4);
     }
@@ -491,7 +491,7 @@ mod tests {
         drafts.insert("shared/repos.yaml".to_owned(), String::new());
         assert_eq!(
             client.readers_of(&drafts),
-            vec![Reader::Council, Reader::Guardians, Reader::Meerkat, Reader::Dispatch]
+            vec![Reader::Council, Reader::Qa, Reader::Meerkat, Reader::Dispatch]
         );
         drafts.remove("shared/repos.yaml");
         assert_eq!(client.readers_of(&drafts), vec![Reader::Council]);

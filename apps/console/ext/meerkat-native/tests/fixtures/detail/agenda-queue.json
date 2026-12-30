@@ -5,6 +5,6 @@
 // agenda#39（D37，Kind=Agenda，Status=Superseded）带 meerkat:superseded by #40（tests/fixtures/agenda-39-comments.json），state superseded。
 // 读取时去掉以 // 开头的行。
 [
-  {"ref":"mouriya-s-lab/meerkat-e2e-agenda#40","agenda":"D38","kind":"Human","status":"Done","blockedBy":[],"state":"decided","notes":[],"panel":{"round":1,"version":1,"votes":["Coordination","ClaudeHigh","Argon","LeadMentor"],"pending":[]}},
-  {"ref":"mouriya-s-lab/meerkat-e2e-agenda#39","agenda":"D37","kind":"Agenda","status":"Superseded","blockedBy":[],"state":"superseded","notes":[],"panel":null}
+  {"ref":"mouriya-s-lab/meerkat-e2e-agenda#40","agenda":"D38","kind":"User","status":"Done","blockedBy":[],"state":"decided","notes":[],"review":{"round":1,"version":1,"votes":["Coordination","ClaudeHigh","Argon","LeadMentor"],"pending":[]}},
+  {"ref":"mouriya-s-lab/meerkat-e2e-agenda#39","agenda":"D37","kind":"Proposal","status":"Superseded","blockedBy":[],"state":"superseded","notes":[],"review":null}
 ]

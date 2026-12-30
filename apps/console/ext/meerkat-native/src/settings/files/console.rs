@@ -4,7 +4,7 @@ use crate::settings::form::{
     FieldSpec, FileSpec, chips, flags, map, number, section, select, text, toggle,
 };
 
-const READERS: &[&str] = &["council", "guardians", "meerkat", "dispatch"];
+const READERS: &[&str] = &["council", "qa", "meerkat", "dispatch"];
 
 fn positive_u32(path: &'static str) -> FieldSpec {
     number(path, Some(1.0), Some(f64::from(u32::MAX)), 1.0, true)
@@ -33,7 +33,7 @@ pub fn spec(path: &str) -> Option<FileSpec> {
                 vec![
                     text("targets.macos.githubApi", true),
                     text("targets.macos.council", true),
-                    text("targets.macos.guardians", true),
+                    text("targets.macos.qa", true),
                     text("targets.macos.dispatch", true),
                 ],
             ),
@@ -42,7 +42,7 @@ pub fn spec(path: &str) -> Option<FileSpec> {
                 vec![
                     text("targets.web.githubApi", true),
                     text("targets.web.council", true),
-                    text("targets.web.guardians", true),
+                    text("targets.web.qa", true),
                     text("targets.web.dispatch", true),
                 ],
             ),
@@ -71,7 +71,7 @@ pub fn spec(path: &str) -> Option<FileSpec> {
             ),
             section(
                 "filters",
-                vec![toggle("filters.hideDecided"), toggle("filters.humanOnly")],
+                vec![toggle("filters.hideDecided"), toggle("filters.userOnly")],
             ),
             section(
                 "appearance",

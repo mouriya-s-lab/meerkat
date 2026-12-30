@@ -287,7 +287,7 @@ pub struct SettingsIssue {
 #[serde(rename_all = "camelCase")]
 pub enum SettingsReader {
     Council,
-    Guardians,
+    Qa,
     Meerkat,
     Dispatch,
 }
@@ -313,7 +313,7 @@ impl From<Reader> for SettingsReader {
     fn from(reader: Reader) -> Self {
         match reader {
             Reader::Council => Self::Council,
-            Reader::Guardians => Self::Guardians,
+            Reader::Qa => Self::Qa,
             Reader::Meerkat => Self::Meerkat,
             Reader::Dispatch => Self::Dispatch,
         }
@@ -619,7 +619,7 @@ fn derived(v: &Value, path: &KeyPath, label: &str) -> SettingsField {
                     let p = path.index(i);
                     Some(SettingsCard {
                         path: p.to_string(),
-                        title: ["id", "name", "repo", "guardian"]
+                        title: ["id", "name", "repo", "agent"]
                             .iter()
                             .find_map(|k| scalar_text(v.get(*k)?))
                             .unwrap_or_else(|| (i + 1).to_string()),
@@ -976,7 +976,7 @@ mod tests {
             select("appearance", &["system", "light", "dark"]),
             map(
                 "config.readers",
-                vec![flags("", &["council", "guardians", "meerkat", "dispatch"]).label("readers")],
+                vec![flags("", &["council", "qa", "meerkat", "dispatch"]).label("readers")],
                 Node::List(vec![]),
             ),
             chips("digest.keepTools"),
@@ -1049,7 +1049,7 @@ mod tests {
         assert_eq!(r.cells[1].path, r.path);
         assert_eq!(r.cells[1].label, "readers");
         assert!(
-            matches!(&r.cells[1].control, Control::Flags { selected, options } if selected == &["council"] && options.contains(&"guardians".into()))
+            matches!(&r.cells[1].control, Control::Flags { selected, options } if selected == &["council"] && options.contains(&"qa".into()))
         );
         assert_eq!(sections[1].id, "other");
         assert_eq!(

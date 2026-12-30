@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::{config::Digest as Rules, programs::Usage};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DecisionLog {
+pub struct SessionDigest {
     pub entries: Vec<Entry>,
     pub truncated: Option<Truncation>,
     pub unreadable: usize,
@@ -29,7 +29,7 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DigestItem {
     Opening(Body),
-    ProgramPrompt(Body),
+    RunnerPrompt(Body),
     AssistantText(String),
     ToolCall {
         name: String,
@@ -85,7 +85,7 @@ pub struct MeerkatMeta {
     #[serde(rename = "ref")]
     pub reference: Option<String>,
     pub seat: Option<String>,
-    pub base: Option<String>,
+    pub prewarm: Option<String>,
     pub model: Option<String>,
     pub round: Option<u32>,
     pub version: Option<u32>,
@@ -106,7 +106,7 @@ pub fn tail_start(record: &[u8], max: usize) -> usize {
     }
 }
 
-pub fn parse(record: &[u8], rules: &Rules) -> DecisionLog {
+pub fn parse(record: &[u8], rules: &Rules) -> SessionDigest {
     let start = tail_start(record, rules.max_bytes.get() as usize);
     let truncated = (start > 0).then_some(Truncation {
         total: record.len(),
@@ -126,7 +126,7 @@ pub fn parse(record: &[u8], rules: &Rules) -> DecisionLog {
         log.line(line);
     }
     let (input, read, write) = log.tokens;
-    DecisionLog {
+    SessionDigest {
         entries: log.entries,
         usage: truncated.is_none().then(|| Usage::of(input, read, write)).flatten(),
         truncated,
@@ -215,7 +215,7 @@ impl Reducer<'_> {
             Message::User { content } => {
                 let text = Body::of(content.text());
                 let item = if self.opened {
-                    DigestItem::ProgramPrompt(text)
+                    DigestItem::RunnerPrompt(text)
                 } else {
                     self.opened = true;
                     DigestItem::Opening(text)
@@ -423,39 +423,39 @@ mod tests {
                 .collect()
         };
         Rules {
-            keep_tools: names(&["meerkat_return_facts", "meerkat_base_ready", "meerkat_vote"]),
+            keep_tools: names(&["meerkat_return_facts", "meerkat_prewarm_ready", "meerkat_vote"]),
             fold_tools: names(&["read", "grep", "glob"]),
             show_assistant_text: true,
             max_bytes: NonZeroU32::new(max_bytes).unwrap(),
         }
     }
 
-    fn items(log: &DecisionLog) -> Vec<&DigestItem> {
+    fn items(log: &SessionDigest) -> Vec<&DigestItem> {
         log.entries.iter().map(|e| &e.item).collect()
     }
 
-    const PROXY_FORK: &[u8] = include_bytes!("../tests/fixtures/guardians-proxy-fork.jsonl");
+    const LOOKUP_FORK: &[u8] = include_bytes!("../tests/fixtures/qa-lookup-fork.jsonl");
     const CONTINUATION: &[u8] =
-        include_bytes!("../tests/fixtures/guardians-proxy-continuation.jsonl");
-    const BASE: &[u8] = include_bytes!("../tests/fixtures/guardians-base.jsonl");
+        include_bytes!("../tests/fixtures/qa-lookup-continuation.jsonl");
+    const PREWARM: &[u8] = include_bytes!("../tests/fixtures/qa-prewarm.jsonl");
     const RETRIES: &[u8] = include_bytes!("../tests/fixtures/omp-retries-exhausted.jsonl");
     const RECOVERED: &[u8] = include_bytes!("../tests/fixtures/omp-retry-recovered.jsonl");
 
     #[test]
     fn a_fork_shows_its_own_steps_and_both_meta_entries() {
-        let log = parse(PROXY_FORK, &rules(u32::MAX));
+        let log = parse(LOOKUP_FORK, &rules(u32::MAX));
         assert_eq!(log.truncated, None);
         assert_eq!(log.unreadable, 0);
         let items = items(&log);
         assert_eq!(items.len(), 4, "{items:#?}");
-        assert!(matches!(items[0], DigestItem::Meta(m) if m.kind == "base" && m.reference.is_none()));
+        assert!(matches!(items[0], DigestItem::Meta(m) if m.kind == "prewarm" && m.reference.is_none()));
         let DigestItem::Meta(meta) = items[1] else {
             panic!("{:?}", items[1])
         };
-        assert_eq!(meta.kind, "proxy");
+        assert_eq!(meta.kind, "lookup");
         assert_eq!(meta.reference.as_deref(), Some("mouriya-s-lab/meerkat-e2e-agenda#1"));
         assert_eq!(meta.seat.as_deref(), Some("ClaudeHigh"));
-        assert!(matches!(items[2], DigestItem::Opening(Body::Text(t)) if t.contains("代读仓库 mouriya-s-lab/meerkat-e2e-code") && t.contains("列出入口文件路径")));
+        assert!(matches!(items[2], DigestItem::Opening(Body::Text(t)) if t.contains("仓库 mouriya-s-lab/meerkat-e2e-code") && t.contains("列出入口文件路径")));
         let DigestItem::ToolCall { name, args, result } = items[3] else {
             panic!("{:?}", items[3])
         };
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn folded_tools_count_their_consecutive_calls_and_thinking_goes() {
-        let log = parse(BASE, &rules(u32::MAX));
+        let log = parse(PREWARM, &rules(u32::MAX));
         let items = items(&log);
         let folded: Vec<_> = items
             .iter()
@@ -537,10 +537,10 @@ mod tests {
         let DigestItem::ToolCall { name, result, .. } = items.last().unwrap() else {
             panic!("{items:?}")
         };
-        assert_eq!(name, "meerkat_base_ready");
+        assert_eq!(name, "meerkat_prewarm_ready");
         assert!(result.as_ref().is_some_and(|r| !r.is_error));
         let thinking = "We need inspect repo thoroughly";
-        assert!(BASE.windows(thinking.len()).any(|w| w == thinking.as_bytes()));
+        assert!(PREWARM.windows(thinking.len()).any(|w| w == thinking.as_bytes()));
         assert!(!format!("{items:?}").contains(thinking));
     }
 
@@ -596,16 +596,16 @@ mod tests {
 
     #[test]
     fn a_long_record_is_parsed_from_its_tail_and_says_so() {
-        let max = u32::try_from(PROXY_FORK.len() / 2).unwrap();
-        let log = parse(PROXY_FORK, &rules(max));
+        let max = u32::try_from(LOOKUP_FORK.len() / 2).unwrap();
+        let log = parse(LOOKUP_FORK, &rules(max));
         let truncation = log.truncated.unwrap();
-        assert_eq!(truncation.total, PROXY_FORK.len());
-        assert_eq!(PROXY_FORK[truncation.skipped - 1], b'\n');
-        assert!(truncation.skipped >= PROXY_FORK.len() - max as usize);
+        assert_eq!(truncation.total, LOOKUP_FORK.len());
+        assert_eq!(LOOKUP_FORK[truncation.skipped - 1], b'\n');
+        assert!(truncation.skipped >= LOOKUP_FORK.len() - max as usize);
         assert_eq!(log.unreadable, 0);
         let items = items(&log);
-        assert!(matches!(items[0], DigestItem::Meta(m) if m.kind == "proxy"), "{items:#?}");
-        assert!(matches!(items[1], DigestItem::ProgramPrompt(Body::Text(t)) if t.contains("列出入口文件路径")));
+        assert!(matches!(items[0], DigestItem::Meta(m) if m.kind == "lookup"), "{items:#?}");
+        assert!(matches!(items[1], DigestItem::RunnerPrompt(Body::Text(t)) if t.contains("列出入口文件路径")));
         assert!(!items.iter().any(|i| matches!(i, DigestItem::Opening(_))));
         assert!(!items.iter().any(|i| matches!(i, DigestItem::Folded { .. })));
         assert!(matches!(items.last().unwrap(), DigestItem::ToolCall { result: Some(_), .. }));
@@ -613,13 +613,13 @@ mod tests {
 
     #[test]
     fn a_result_whose_call_was_cut_off_is_dropped() {
-        let at = PROXY_FORK
+        let at = LOOKUP_FORK
             .windows(b"\"role\":\"toolResult\",\"toolCallId\":\"call-d1d2".len())
             .position(|w| w == b"\"role\":\"toolResult\",\"toolCallId\":\"call-d1d2")
             .unwrap();
-        let line_start = PROXY_FORK[..at].iter().rposition(|&b| b == b'\n').unwrap();
-        let max = u32::try_from(PROXY_FORK.len() - line_start).unwrap();
-        let log = parse(PROXY_FORK, &rules(max));
+        let line_start = LOOKUP_FORK[..at].iter().rposition(|&b| b == b'\n').unwrap();
+        let max = u32::try_from(LOOKUP_FORK.len() - line_start).unwrap();
+        let log = parse(LOOKUP_FORK, &rules(max));
         assert!(log.truncated.is_some());
         assert_eq!(log.unreadable, 0);
         assert!(!log.entries.iter().any(|e| matches!(e.item, DigestItem::ToolCall { .. })));
@@ -662,10 +662,10 @@ mod tests {
 
     #[test]
     fn lines_that_are_not_json_are_counted() {
-        let mut record = BASE.to_vec();
+        let mut record = PREWARM.to_vec();
         record.extend_from_slice(b"{\"type\":\"message\",\"timest");
         let log = parse(&record, &rules(u32::MAX));
         assert_eq!(log.unreadable, 1);
-        assert_eq!(log.entries, parse(BASE, &rules(u32::MAX)).entries);
+        assert_eq!(log.entries, parse(PREWARM, &rules(u32::MAX)).entries);
     }
 }

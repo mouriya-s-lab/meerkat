@@ -305,14 +305,14 @@ impl Session {
             Ok(text) => {
                 self.opens.remove(&ticket.path);
                 self.blobs.insert(ticket.sha.clone(), text);
-                let settled: Vec<String> = self
+                let clean_paths: Vec<String> = self
                     .drafts
                     .iter()
                     .filter(|(_, draft)| draft.base.as_deref() == Some(ticket.sha.as_str()))
                     .map(|(path, _)| path.clone())
                     .collect();
-                for path in settled {
-                    self.settle(&path);
+                for path in clean_paths {
+                    self.reconcile(&path);
                 }
             }
             Err(failure) => {
@@ -324,7 +324,7 @@ impl Session {
         true
     }
 
-    fn settle(&mut self, path: &str) {
+    fn reconcile(&mut self, path: &str) {
         let clean = self.drafts.get(path).is_some_and(|draft| match &draft.base {
             Some(sha) => self.blobs.get(sha).is_some_and(|text| *text == draft.text),
             None => draft.text.is_empty(),
@@ -629,7 +629,7 @@ impl Session {
         if stale {
             self.outcomes.remove(path);
         }
-        self.settle(path);
+        self.reconcile(path);
         true
     }
 
@@ -843,7 +843,7 @@ mod tests {
         for path in [MEERKAT, SEATS, REPOS] {
             session.edit(path, "x: 2\n".to_owned()).unwrap();
         }
-        pass(&mut session, &[Reader::Council, Reader::Guardians, Reader::Meerkat, Reader::Dispatch]);
+        pass(&mut session, &[Reader::Council, Reader::Qa, Reader::Meerkat, Reader::Dispatch]);
         let ticket = session.begin_save(&none()).unwrap();
         assert_eq!(ticket.drafts.len(), 3);
         assert_eq!(session.begin_save(&none()).unwrap_err(), Refused::Busy);
@@ -879,7 +879,7 @@ mod tests {
             vec![
                 (Reader::Council, Verdict::Unreachable(Failure::Said("connection refused".to_owned()))),
                 (Reader::Dispatch, Verdict::NoInput(Failure::Said("dispatch/delivery.yaml is missing".to_owned()))),
-                (Reader::Guardians, Verdict::Pass),
+                (Reader::Qa, Verdict::Pass),
             ],
         ));
         assert_eq!(
@@ -893,7 +893,7 @@ mod tests {
         assert_eq!(session.gate(&none()), Gate::Checking);
         assert!(session.finish_check(
             retry.seq,
-            vec![(Reader::Council, Verdict::Pass), (Reader::Dispatch, Verdict::Pass), (Reader::Guardians, Verdict::Pass)],
+            vec![(Reader::Council, Verdict::Pass), (Reader::Dispatch, Verdict::Pass), (Reader::Qa, Verdict::Pass)],
         ));
         assert_eq!(session.gate(&none()), Gate::Pass);
         assert!(session.begin_save(&none()).is_ok());

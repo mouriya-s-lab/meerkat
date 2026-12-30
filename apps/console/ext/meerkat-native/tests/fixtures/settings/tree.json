@@ -67,7 +67,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/de9fb69d63988a88d0e0705cf670cb2c832e0a32"
     },
     {
-      "path": "council/proxy-readers.yaml",
+      "path": "council/repo-access.yaml",
       "mode": "100644",
       "type": "blob",
       "sha": "c881b9c37b4be1641ab02180b7cf104f78aa25db",
@@ -99,7 +99,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/841fb9343447744f6e01bc511fa4d2d15800b234"
     },
     {
-      "path": "guardians/bases.yaml",
+      "path": "qa/prewarms.yaml",
       "mode": "100644",
       "type": "blob",
       "sha": "38a7f3bb40295bccb55fd6a5e0cb104bee96f982",
@@ -107,7 +107,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/38a7f3bb40295bccb55fd6a5e0cb104bee96f982"
     },
     {
-      "path": "guardians/goals.yaml",
+      "path": "qa/goals.yaml",
       "mode": "100644",
       "type": "blob",
       "sha": "c8330ee5520b25f08c051c42d941c86d3b42c48d",
@@ -115,7 +115,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/c8330ee5520b25f08c051c42d941c86d3b42c48d"
     },
     {
-      "path": "guardians/guardians.yaml",
+      "path": "qa/qa.yaml",
       "mode": "100644",
       "type": "blob",
       "sha": "eec16ed0f5b233715e113c06a246a43d5fa08916",
@@ -123,7 +123,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/eec16ed0f5b233715e113c06a246a43d5fa08916"
     },
     {
-      "path": "guardians/omp/config.yml",
+      "path": "qa/omp/config.yml",
       "mode": "100644",
       "type": "blob",
       "sha": "cdf871d546f316d2372623363f76a091d543156b",
@@ -131,7 +131,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/cdf871d546f316d2372623363f76a091d543156b"
     },
     {
-      "path": "guardians/omp/prompts/product-opus.md",
+      "path": "qa/omp/prompts/product-opus.md",
       "mode": "100644",
       "type": "blob",
       "sha": "39f63da148509d676badb25624fdc1ec2dde29f7",
@@ -139,7 +139,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/39f63da148509d676badb25624fdc1ec2dde29f7"
     },
     {
-      "path": "guardians/routing.yaml",
+      "path": "qa/routing.yaml",
       "mode": "100644",
       "type": "blob",
       "sha": "bb7fee8db9461ca37a946ec6df1e8c2eb7dbc38d",
@@ -147,7 +147,7 @@
       "url": "https://api.github.com/repos/mouriya-s-lab/meerkat-e2e-agenda/git/blobs/bb7fee8db9461ca37a946ec6df1e8c2eb7dbc38d"
     },
     {
-      "path": "guardians/runtime.yaml",
+      "path": "qa/runtime.yaml",
       "mode": "100644",
       "type": "blob",
       "sha": "66806b5cea8ef77bcedc2c5862e713537a0362be",

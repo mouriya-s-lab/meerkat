@@ -28,7 +28,7 @@
     },
     "created_at": "2026-11-07T06:58:44Z",
     "updated_at": "2026-11-07T06:58:44Z",
-    "body": "小组开始审议（第 1 轮）。（手写计票输入）\n<!-- meerkat:panel {\"v\":1,\"event\":\"started\",\"round\":1,\"sessions\":[],\"prereq\":null,\"error\":null} -->\n",
+    "body": "小组开始评审（第 1 轮）。（手写计票输入）\n<!-- meerkat:review {\"v\":1,\"event\":\"started\",\"round\":1,\"sessions\":[],\"prereq\":null,\"error\":null} -->\n",
     "author_association": "MEMBER",
     "pin": null,
     "reactions": {
@@ -75,7 +75,7 @@
     },
     "created_at": "2026-11-07T06:58:45Z",
     "updated_at": "2026-11-07T06:58:45Z",
-    "body": "人类议题 H 的草案 v1（C3 ev 手写计票输入）。\n<!-- meerkat:draft {\"v\":1,\"version\":1,\"rows\":[{\"id\":\"r1\",\"what\":\"便签导出统一为 JSON，取代旧议题 O 的方案\",\"where\":\"cmd/notes export\",\"how\":\"export 只输出 JSON\",\"tradeoff\":\"不再支持文本导出\",\"category\":\"意图\",\"missingDesign\":false,\"deliver\":null}],\"supersedes\":[\"mouriya-s-lab/meerkat-e2e-agenda#39\"],\"settle\":null,\"withdrawn\":null} -->\n",
+    "body": "用户议题 H 的草案 v1（C3 ev 手写计票输入）。\n<!-- meerkat:draft {\"v\":1,\"version\":1,\"rows\":[{\"id\":\"r1\",\"what\":\"便签导出统一为 JSON，取代旧议题 O 的方案\",\"where\":\"cmd/notes export\",\"how\":\"export 只输出 JSON\",\"tradeoff\":\"不再支持文本导出\",\"category\":\"需求\",\"missingDesign\":false,\"deliver\":null}],\"supersedes\":[\"mouriya-s-lab/meerkat-e2e-agenda#39\"],\"resolve\":null,\"withdrawn\":null} -->\n",
     "author_association": "MEMBER",
     "pin": null,
     "reactions": {

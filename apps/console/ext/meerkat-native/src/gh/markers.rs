@@ -6,13 +6,13 @@ use super::IssueRef;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Marker {
     Impl(Impl),
-    Ask(Ask),
+    Question(Question),
     Reply(Reply),
     Replaced(Replaced),
     Replaces(Replaces),
     Escalated(Escalated),
     Escalation(Escalation),
-    Panel(Panel),
+    Review(Review),
     Draft(Draft),
     Vote(Vote),
     Ruling(Ruling),
@@ -30,7 +30,7 @@ pub struct Impl {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Ask {
+pub struct Question {
     pub tier: Tier,
     pub session: String,
 }
@@ -44,7 +44,7 @@ pub enum Tier {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Reply {
-    pub ask: u64,
+    pub question: u64,
     #[serde(deserialize_with = "lenient_ref")]
     pub decision: Option<IssueRef>,
 }
@@ -52,7 +52,7 @@ pub struct Reply {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Replaced {
     #[serde(deserialize_with = "nullable")]
-    pub ask: Option<u64>,
+    pub question: Option<u64>,
     pub by: IssueRef,
 }
 
@@ -60,26 +60,26 @@ pub struct Replaced {
 pub struct Replaces {
     pub old: IssueRef,
     #[serde(deserialize_with = "nullable")]
-    pub ask: Option<u64>,
+    pub question: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Escalated {
-    pub ask: u64,
+    pub question: u64,
     pub agenda: IssueRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Escalation {
     pub issue: IssueRef,
-    pub ask: u64,
+    pub question: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Panel {
-    pub event: PanelEvent,
+pub struct Review {
+    pub event: ReviewEvent,
     pub round: u32,
-    pub sessions: Vec<PanelSession>,
+    pub sessions: Vec<ReviewSession>,
     #[serde(deserialize_with = "lenient_ref")]
     pub prereq: Option<IssueRef>,
     #[serde(deserialize_with = "nullable")]
@@ -88,7 +88,7 @@ pub struct Panel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum PanelEvent {
+pub enum ReviewEvent {
     Started,
     Resumed,
     Interrupted,
@@ -97,7 +97,7 @@ pub enum PanelEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PanelSession {
+pub struct ReviewSession {
     pub seat: String,
     pub kind: String,
     pub session: String,
@@ -111,7 +111,7 @@ pub struct Draft {
     #[serde(deserialize_with = "lenient_refs")]
     pub supersedes: Vec<IssueRef>,
     #[serde(deserialize_with = "nullable")]
-    pub settle: Option<Settle>,
+    pub resolve: Option<Resolve>,
     #[serde(deserialize_with = "nullable")]
     pub withdrawn: Option<String>,
 }
@@ -139,14 +139,14 @@ pub struct Deliver {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Settle {
-    pub kind: SettleKind,
+pub struct Resolve {
+    pub kind: ResolveKind,
     pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum SettleKind {
+pub enum ResolveKind {
     Reply,
     Replace,
 }
@@ -283,13 +283,13 @@ fn decode(kind: &str, json: &str) -> Result<Marker, String> {
     }
     Ok(match kind {
         "impl" => Marker::Impl(body(json)?),
-        "ask" => Marker::Ask(body(json)?),
+        "question" => Marker::Question(body(json)?),
         "reply" => Marker::Reply(body(json)?),
         "replaced" => Marker::Replaced(body(json)?),
         "replaces" => Marker::Replaces(body(json)?),
         "escalated" => Marker::Escalated(body(json)?),
         "escalation" => Marker::Escalation(body(json)?),
-        "panel" => Marker::Panel(body(json)?),
+        "review" => Marker::Review(body(json)?),
         "draft" => Marker::Draft(body(json)?),
         "vote" => Marker::Vote(body(json)?),
         "ruling" => Marker::Ruling(body(json)?),
@@ -305,11 +305,11 @@ mod tests {
 
     #[test]
     fn reads_the_last_line() {
-        let body = "Why it needs the council.\n\n<!-- meerkat:escalated {\"v\":1,\"ask\":42,\"agenda\":\"o/agenda#7\"} -->\n";
+        let body = "Why it needs the council.\n\n<!-- meerkat:escalated {\"v\":1,\"question\":42,\"agenda\":\"o/agenda#7\"} -->\n";
         assert_eq!(
             parse(body),
             Some(Marker::Escalated(Escalated {
-                ask: 42,
+                question: 42,
                 agenda: IssueRef::try_from("o/agenda#7".to_owned()).unwrap(),
             }))
         );
@@ -318,32 +318,32 @@ mod tests {
     #[test]
     fn a_marker_not_last_is_none() {
         assert_eq!(
-            parse("<!-- meerkat:reply {\"v\":1,\"ask\":1,\"decision\":null} -->\nmore"),
+            parse("<!-- meerkat:reply {\"v\":1,\"question\":1,\"decision\":null} -->\nmore"),
             None
         );
     }
 
     #[test]
     fn missing_nullable_field_is_none() {
-        assert_eq!(parse("<!-- meerkat:reply {\"v\":1,\"ask\":1} -->"), None);
-        assert!(parse("<!-- meerkat:reply {\"v\":1,\"ask\":1,\"decision\":null} -->").is_some());
+        assert_eq!(parse("<!-- meerkat:reply {\"v\":1,\"question\":1} -->"), None);
+        assert!(parse("<!-- meerkat:reply {\"v\":1,\"question\":1,\"decision\":null} -->").is_some());
     }
 
     #[test]
     fn wrong_version_or_type_is_none() {
         assert_eq!(
-            parse("<!-- meerkat:reply {\"v\":2,\"ask\":1,\"decision\":null} -->"),
+            parse("<!-- meerkat:reply {\"v\":2,\"question\":1,\"decision\":null} -->"),
             None
         );
         assert_eq!(
-            parse("<!-- meerkat:reply {\"v\":1,\"ask\":\"1\",\"decision\":null} -->"),
+            parse("<!-- meerkat:reply {\"v\":1,\"question\":\"1\",\"decision\":null} -->"),
             None
         );
     }
 
     #[test]
     fn a_draft_with_a_blank_deliver_repo_or_bad_refs_still_reads() {
-        let body = r#"<!-- meerkat:draft {"v":1,"version":2,"rows":[{"id":"D1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"技术","missingDesign":false,"deliver":{"repo":"","title":"T","body":"B"}}],"supersedes":["o/a#3","","o/a#0"],"settle":null,"withdrawn":null} -->"#;
+        let body = r#"<!-- meerkat:draft {"v":1,"version":2,"rows":[{"id":"D1-01","what":"w","where":"x","how":"h","tradeoff":"t","category":"技术","missingDesign":false,"deliver":{"repo":"","title":"T","body":"B"}}],"supersedes":["o/a#3","","o/a#0"],"resolve":null,"withdrawn":null} -->"#;
         let Some(Marker::Draft(draft)) = parse(body) else {
             panic!("draft dropped");
         };
@@ -357,8 +357,8 @@ mod tests {
             panic!("decision dropped");
         };
         assert_eq!(decision.implementations.len(), 1);
-        assert!(parse(r#"<!-- meerkat:reply {"v":1,"ask":1,"decision":"nope"} -->"#).is_some());
-        assert_eq!(parse(r#"<!-- meerkat:reply {"v":1,"ask":1} -->"#), None);
+        assert!(parse(r#"<!-- meerkat:reply {"v":1,"question":1,"decision":"nope"} -->"#).is_some());
+        assert_eq!(parse(r#"<!-- meerkat:reply {"v":1,"question":1} -->"#), None);
         assert_eq!(parse(r#"<!-- meerkat:superseded {"v":1,"by":"nope"} -->"#), None);
     }
 
@@ -367,12 +367,12 @@ mod tests {
         assert_eq!(read("plain text\n<!-- a plain html comment -->"), None);
         let reason = |body: &str| read(body).unwrap().unwrap_err();
         assert_eq!(
-            reason("<!-- meerkat:ask tier=simple"),
+            reason("<!-- meerkat:question tier=simple"),
             "marker line is not <!-- meerkat:<kind> <JSON> -->"
         );
         assert!(reason("<!-- meerkat:nudge {\"v\":1} -->").starts_with("meerkat:nudge: unknown kind"));
         assert!(
-            reason("<!-- meerkat:reply {\"v\":1,\"ask\":\"1\",\"decision\":null} -->")
+            reason("<!-- meerkat:reply {\"v\":1,\"question\":\"1\",\"decision\":null} -->")
                 .starts_with("meerkat:reply: ")
         );
     }
