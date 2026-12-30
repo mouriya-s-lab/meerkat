@@ -717,7 +717,6 @@ func (p *run) session(ctx context.Context, kind config.SessionKind, seat config.
 		Model:           seat.Model,
 		SystemPrompt:    seat.Prompt,
 		Tools:           seat.Tools,
-		PluginTools:     kind.PluginTools(),
 		SessionDir:      dir,
 		Cwd:             p.cwd,
 		ForkFrom:        forkFile,

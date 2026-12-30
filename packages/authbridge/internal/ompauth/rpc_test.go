@@ -138,8 +138,8 @@ func TestProcessLaunch(t *testing.T) {
 		t.Fatalf("argv = %q, want %q", got, wantArgv)
 	}
 	env := f.env()
-	if env["PI_CODING_AGENT_DIR"] != f.cfg.AgentDir {
-		t.Fatalf("PI_CODING_AGENT_DIR = %q, want %q (inherited %q must be overridden)", env["PI_CODING_AGENT_DIR"], f.cfg.AgentDir, inheritedDir)
+	if env["OMP_PROFILE"] != f.cfg.Profile {
+		t.Fatalf("OMP_PROFILE = %q, want %q (inherited %q must be overridden)", env["OMP_PROFILE"], f.cfg.Profile, inheritedProfile)
 	}
 	if env["MARKER"] != markerValue {
 		t.Fatalf("inherited environment lost: marker = %q", env["MARKER"])
@@ -160,7 +160,7 @@ func TestEmptyBinRunsOmpFromPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bindir)
-	cfg := Config{AgentDir: f.cfg.AgentDir}
+	cfg := Config{Profile: f.cfg.Profile}
 	providers, accounts, err := Status(testCtx(t), cfg)
 	if err != nil {
 		t.Fatalf("Status: %v", err)
@@ -253,12 +253,12 @@ func TestStatusErrors(t *testing.T) {
 		}
 	})
 	t.Run("invalid configuration", func(t *testing.T) {
-		if _, _, err := Status(testCtx(t), Config{Bin: "/nonexistent/omp"}); err == nil || !strings.Contains(err.Error(), "agent dir") {
+		if _, _, err := Status(testCtx(t), Config{Bin: "/nonexistent/omp"}); err == nil || !strings.Contains(err.Error(), "profile") {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("missing binary", func(t *testing.T) {
-		_, _, err := Status(testCtx(t), Config{Bin: "/nonexistent/omp", AgentDir: t.TempDir()})
+		_, _, err := Status(testCtx(t), Config{Bin: "/nonexistent/omp", Profile: t.TempDir()})
 		if err == nil || !strings.Contains(err.Error(), "/nonexistent/omp") {
 			t.Fatalf("err = %v", err)
 		}
@@ -342,7 +342,7 @@ func TestLogout(t *testing.T) {
 		}
 	})
 	t.Run("provider is required", func(t *testing.T) {
-		if err := Logout(testCtx(t), Config{Bin: "/nonexistent/omp", AgentDir: t.TempDir()}, "", 1); err == nil || strings.Contains(err.Error(), "start") {
+		if err := Logout(testCtx(t), Config{Bin: "/nonexistent/omp", Profile: t.TempDir()}, "", 1); err == nil || strings.Contains(err.Error(), "start") {
 			t.Fatalf("err = %v, want a validation error before spawning", err)
 		}
 	})
@@ -371,14 +371,14 @@ func TestImportAPIKey(t *testing.T) {
 		if got := string(f.file("stdin")); got != want {
 			t.Fatalf("stdin = %q, want %q", got, want)
 		}
-		if env := f.env(); env["PI_CODING_AGENT_DIR"] != f.cfg.AgentDir || env["MARKER"] != markerValue {
+		if env := f.env(); env["OMP_PROFILE"] != f.cfg.Profile || env["MARKER"] != markerValue {
 			t.Fatalf("env = %v", env)
 		}
 		wantFrames := []string{`{"id":"1","type":"get_logout_accounts","providerId":"openai"}`}
 		if got := f.frames(); !slices.Equal(got, wantFrames) {
 			t.Fatalf("verification frames = %q, want %q", got, wantFrames)
 		}
-		if got := string(f.file("rpc-env.json")); !strings.Contains(got, f.cfg.AgentDir) {
+		if got := string(f.file("rpc-env.json")); !strings.Contains(got, f.cfg.Profile) {
 			t.Fatalf("verification env = %s", got)
 		}
 		for _, name := range []string{"frames.log", "rpc-argv.json", "rpc-env.json"} {
@@ -474,7 +474,7 @@ func TestImportAPIKey(t *testing.T) {
 		}
 	})
 	t.Run("provider and key are required before spawning", func(t *testing.T) {
-		cfg := Config{Bin: "/nonexistent/omp", AgentDir: t.TempDir()}
+		cfg := Config{Bin: "/nonexistent/omp", Profile: t.TempDir()}
 		for _, c := range []struct{ provider, key string }{{"", "sk-x"}, {"openai", ""}} {
 			err := ImportAPIKey(testCtx(t), cfg, c.provider, c.key)
 			if err == nil || strings.Contains(err.Error(), "nonexistent") {

@@ -17,7 +17,7 @@ const (
 	RuntimeAgy Runtime = "agy"
 )
 
-type OMPConfig struct{ Bin, AgentDir string }
+type OMPConfig struct{ Bin, Profile string }
 
 type AgyConfig struct{ Bin, DataDir string }
 
@@ -106,8 +106,8 @@ func normalizeConfig(cfg Config) (Config, error) {
 	}
 	if cfg.OMP != nil {
 		omp := *cfg.OMP
-		if omp.AgentDir == "" {
-			return Config{}, errors.New("authbridge: OMP.AgentDir is required")
+		if omp.Profile == "" {
+			return Config{}, errors.New("authbridge: OMP.Profile is required")
 		}
 		if omp.Bin == "" {
 			omp.Bin = "omp"

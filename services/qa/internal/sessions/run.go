@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +62,7 @@ type Runners struct {
 func OMPRunner(o config.OMP) omprpc.Runner {
 	return omprpc.Runner{
 		Bin:             o.Bin,
-		AgentDir:        o.AgentDir,
+		Profile:         o.Profile,
 		Extension:       o.Extension,
 		ExtraExtensions: o.Extensions,
 		ReadyTimeout:    o.ReadyTimeout(),
@@ -106,7 +105,6 @@ func (r *Registry) spec(s Spec, meta, launchLink []byte) (agentrpc.Runner, agent
 		MaxContinuePrompts: s.MaxContinuePrompts, MaxDuration: s.MaxDuration,
 	}
 	if !acprpc.IsAgyModel(s.Model) {
-		spec.Tools = slices.Concat(s.Tools, config.MeerkatTools)
 		spec.Env = []string{
 			"MEERKAT_KIND=" + string(s.Meta.Kind),
 			"MEERKAT_COMPLETION_TOOLS=" + strings.Join(s.CompletionTools, ","),

@@ -11,7 +11,7 @@ import (
 type ompAdapter struct{ cfg ompauth.Config }
 
 func newOMPDriver(cfg OMPConfig) (ompDriver, error) {
-	return ompAdapter{cfg: ompauth.Config{Bin: cfg.Bin, AgentDir: cfg.AgentDir}}, nil
+	return ompAdapter{cfg: ompauth.Config{Bin: cfg.Bin, Profile: cfg.Profile}}, nil
 }
 
 func (a ompAdapter) Status(ctx context.Context) (ompStatus, error) {

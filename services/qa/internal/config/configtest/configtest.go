@@ -95,18 +95,18 @@ func load(t testing.TB, ompBin string, edits map[string][2]string) *config.Confi
 		t.Fatal(err)
 	}
 	state := t.TempDir()
-	agentDir := filepath.Join(state, "omp")
-	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+	profileDir := filepath.Join(state, "omp")
+	if err := os.MkdirAll(profileDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(agentDir, "config.yml"), []byte("defaultThinkingLevel: high\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(profileDir, "config.yml"), []byte("defaultThinkingLevel: high\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rt := &cfg.Runtime
 	rt.Listen = "127.0.0.1:0"
 	rt.SessionsDir = filepath.Join(state, "sessions")
 	rt.CheckoutsDir = filepath.Join(state, "checkouts")
-	rt.OMP.Bin, rt.OMP.AgentDir = ompBin, agentDir
+	rt.OMP.Bin, rt.OMP.ProfileDir = ompBin, profileDir
 	rt.OMP.ReadyTimeoutSeconds, rt.OMP.ExitGraceSeconds = 20, 5
 	rt.MaxContinuePrompts, rt.SessionTimeoutSeconds = 1, 60
 	return cfg

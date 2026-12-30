@@ -79,8 +79,8 @@ func TestLoadExample(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Tally.Categories, []string{"需求", "技术"}) || !reflect.DeepEqual(cfg.Tally.Veto.Categories, []string{"需求"}) {
 		t.Errorf("tally categories = %v, veto = %v", cfg.Tally.Categories, cfg.Tally.Veto.Categories)
 	}
-	if !reflect.DeepEqual(cfg.Goals.Of(KindArbitrate).CompletionTools, []string{ToolRuling}) || !reflect.DeepEqual(KindRevise.PluginTools(), []string{ToolReadIssue, ToolLookupRepo, ToolDraft}) {
-		t.Errorf("arbitrate completion tools %v, revise plugin tools %v", cfg.Goals.Arbitrate.CompletionTools, KindRevise.PluginTools())
+	if !reflect.DeepEqual(cfg.Goals.Of(KindArbitrate).CompletionTools, []string{ToolRuling}) {
+		t.Errorf("arbitrate completion tools %v", cfg.Goals.Arbitrate.CompletionTools)
 	}
 	row := sampleRow()
 	out, err = cfg.Goals.Arbitrate.RenderOpening(OpeningData{Ref: "o/r#7", Agenda: "D7", Version: 1, Categories: cfg.Tally.Categories,

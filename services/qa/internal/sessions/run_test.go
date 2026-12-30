@@ -115,7 +115,7 @@ func TestRunningCoversASessionFromStartToEnd(t *testing.T) {
 func TestOMPRunnerPassesExtraExtensions(t *testing.T) {
 	r := OMPRunner(config.OMP{
 		Bin:                 "omp",
-		AgentDir:            "/agent",
+		Profile:             "meerkat-qa",
 		Extension:           "/ext/qa.ts",
 		Extensions:          []string{"/ext/pool-router.ts", "/ext/audit.ts"},
 		ReadyTimeoutSeconds: 60,

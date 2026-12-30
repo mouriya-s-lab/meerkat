@@ -267,7 +267,7 @@ func (m *Manager) currentFingerprint(p config.Prewarm, a config.Agent, agyVersio
 
 func (m *Manager) runtimeSettings(p config.Prewarm, a config.Agent, agyVersion func() (string, error)) (string, error) {
 	if !acprpc.IsAgyModel(p.Model) {
-		settings, err := fileSha256(filepath.Join(m.cfg.Runtime.OMP.AgentDir, "config.yml"))
+		settings, err := fileSha256(filepath.Join(m.cfg.Runtime.OMP.ProfileDir, "config.yml"))
 		if err != nil {
 			return "", fmt.Errorf("omp settings: %w", err)
 		}

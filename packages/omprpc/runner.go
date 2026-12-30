@@ -2,7 +2,10 @@ package omprpc
 
 import (
 	"context"
-	"slices"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -11,7 +14,7 @@ import (
 
 type Runner struct {
 	Bin             string
-	AgentDir        string
+	Profile         string
 	Extension       string
 	ExtraExtensions []string
 	ReadyTimeout    time.Duration
@@ -20,16 +23,25 @@ type Runner struct {
 
 var _ agentrpc.Runner = Runner{}
 
+var profilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func ProfileDir(profile string) (string, error) {
+	if !profilePattern.MatchString(profile) || profile == "default" {
+		return "", fmt.Errorf("%q is not a named omp profile", profile)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".omp", "profiles", profile, "agent"), nil
+}
+
 func (r Runner) Args(s agentrpc.SessionSpec) []string {
 	args := []string{"--mode", "rpc", "--session-dir", s.SessionDir}
 	if s.ForkFrom != "" {
 		args = append(args, "--fork", s.ForkFrom)
 	} else {
-		args = append(args,
-			"--model", s.Model,
-			"--system-prompt", s.SystemPromptFile,
-			"--tools", strings.Join(slices.Concat(s.Tools, s.Toolset.Names()), ","),
-		)
+		args = append(args, "--model", s.Model, "--system-prompt", s.SystemPromptFile)
 	}
 	args = append(args, "--trusted-extension", r.Extension)
 	for _, ext := range r.ExtraExtensions {
@@ -41,7 +53,7 @@ func (r Runner) Args(s agentrpc.SessionSpec) []string {
 }
 
 func (r Runner) Run(ctx context.Context, s agentrpc.SessionSpec) (agentrpc.SessionResult, error) {
-	env := []string{"PI_CODING_AGENT_DIR=" + r.AgentDir}
+	env := []string{"OMP_PROFILE=" + r.Profile}
 	if len(s.Meta) > 0 {
 		env = append(env, "MEERKAT_META="+string(s.Meta))
 	}

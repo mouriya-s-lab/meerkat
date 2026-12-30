@@ -61,7 +61,7 @@ func runFakeImport(args []string) int {
 	argv, _ := json.Marshal(args)
 	fakeWriteRecord("import-argv", string(argv))
 	fakeWriteRecord("import-stdin", string(data))
-	fakeWriteRecord("import-agentdir", os.Getenv("PI_CODING_AGENT_DIR"))
+	fakeWriteRecord("import-profile", os.Getenv("OMP_PROFILE"))
 	if os.Getenv(fakeImportFailEnv) != "" {
 		fmt.Fprintf(os.Stderr, "cannot import credentials: %s\n", data)
 		return 1

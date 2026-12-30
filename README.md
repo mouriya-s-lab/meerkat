@@ -83,7 +83,7 @@ flowchart LR
 | `packages/acprpc` | Go | **`agy acp` 运行时**：通过 ACP 驱动 Antigravity `agy` 会话，并以 MCP 提供 Meerkat 工具。 |
 | `packages/authbridge` | Go | **远程认证桥**：驱动 `omp` 与 `agy` 的登录、登出与 API 密钥存储，为议会与仓库问答提供 `/v1/auth` 路由。 |
 | `config.example/` | YAML | 各组件共用的本地运行示例配置：`shared/`、`meerkat/`、`council/`、`qa/`，对接 `meerkat-e2e-*` 测试仓库。 |
-| `scripts/prepare-omp-dir.sh` | sh | 按议会或仓库问答的 `runtime.yaml` 建立 `omp` 运行目录：`scripts/prepare-omp-dir.sh <council\|qa> <config-root>`；登录凭据取自 `MEERKAT_OMP_CRED_DIR`，默认 `~/.omp/agent`。 |
+| `scripts/prepare-omp-dir.sh` | sh | 按议会或仓库问答 `runtime.yaml` 的 `omp.profile` 建立命名 `omp` profile（`~/.omp/profiles/<名称>/agent`）：`scripts/prepare-omp-dir.sh <council\|qa> <config-root>`；登录凭据取自 `MEERKAT_OMP_CRED_DIR`，默认 `~/.omp/agent`。 |
 | `deploy/` | Docker / Compose | 三个公共镜像 `meerkat-council`、`meerkat-qa`、`meerkat-web` 的 Dockerfile 与入口脚本（`deploy/images/`），以及自托管示例 `deploy/compose.yaml`。 |
 | `mise.toml`、`scripts/ci.ts`、`.github/workflows/` | TOML / TypeScript / YAML | 持续集成与镜像发布：PR 门禁、合入后按变更选择的重检套件，以及 GHCR 发布。 |
 

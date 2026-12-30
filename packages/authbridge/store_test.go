@@ -194,12 +194,12 @@ func TestNormalizeConfigDefaultsAndRequirements(t *testing.T) {
 		t.Fatal("empty AuthDir accepted")
 	}
 	if _, err := normalizeConfig(Config{AuthDir: "/x", OMP: &OMPConfig{}}); err == nil {
-		t.Fatal("OMP block without AgentDir accepted")
+		t.Fatal("OMP block without Profile accepted")
 	}
 	if _, err := normalizeConfig(Config{AuthDir: "/x", Agy: &AgyConfig{}}); err == nil {
 		t.Fatal("Agy block without DataDir accepted")
 	}
-	omp := &OMPConfig{AgentDir: "/a"}
+	omp := &OMPConfig{Profile: "/a"}
 	agy := &AgyConfig{DataDir: "/d"}
 	got, err := normalizeConfig(Config{AuthDir: "/x", OMP: omp, Agy: agy})
 	if err != nil {
@@ -211,7 +211,7 @@ func TestNormalizeConfigDefaultsAndRequirements(t *testing.T) {
 	if omp.Bin != "" || agy.Bin != "" {
 		t.Fatal("normalizeConfig mutated the caller's blocks")
 	}
-	custom, err := normalizeConfig(Config{AuthDir: "/x", OMP: &OMPConfig{Bin: "/opt/omp", AgentDir: "/a"}})
+	custom, err := normalizeConfig(Config{AuthDir: "/x", OMP: &OMPConfig{Bin: "/opt/omp", Profile: "/a"}})
 	if err != nil {
 		t.Fatal(err)
 	}

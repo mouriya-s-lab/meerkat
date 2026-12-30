@@ -3,7 +3,7 @@ sessionsDir: /Users/mouriya/Ext/work/meerkat-qa-local/sessions
 checkoutsDir: /Users/mouriya/Ext/work/meerkat-qa-local/checkouts
 omp:
   bin: omp
-  agentDir: /Users/mouriya/Ext/work/meerkat-qa-local/omp
+  profile: meerkat-qa
   extension: /Users/mouriya/Ext/code/meerkat/services/qa/plugin/index.ts
   readyTimeoutSeconds: 120
   exitGraceSeconds: 30

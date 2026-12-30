@@ -505,15 +505,10 @@ describe("prepare-omp-dir.sh", () => {
       writeFileSync(join(credDir, "models.yml"), "providers: {}\n");
 
       for (const component of ["qa", "council"] as const) {
-        const agentDir = join(dir, `omp-${component}`);
-        const runtimePath = join(configRoot, component, "runtime.yaml");
-        const runtime = asNode(Bun.YAML.parse(readFileSync(runtimePath, "utf8")), runtimePath);
-        const omp = asNode(runtime.omp, `${component}.omp`);
-        omp.agentDir = agentDir;
-        writeFileSync(runtimePath, `${JSON.stringify(runtime, null, 2)}\n`);
+        const agentDir = join(dir, `.omp/profiles/meerkat-${component}/agent`);
 
         const result = Bun.spawnSync(["sh", prepareOmpScript, component, configRoot], {
-          env: { ...process.env, MEERKAT_OMP_CRED_DIR: credDir },
+          env: { ...process.env, HOME: dir, MEERKAT_OMP_CRED_DIR: credDir },
           stdout: "pipe",
           stderr: "pipe",
         });
@@ -570,7 +565,7 @@ describe("container smoke configuration", () => {
       expect(qa.sessionsDir).toBe("/var/lib/meerkat-qa/sessions");
       expect(qa.checkoutsDir).toBe("/var/lib/meerkat-qa/checkouts");
       const qaOmp = asNode(qa.omp, "qa/runtime.yaml omp");
-      expect(qaOmp.agentDir).toBe("/var/lib/meerkat-qa/omp");
+      expect(qaOmp.profile).toBe("meerkat-qa");
       expect(qaOmp.extension).toBe("/opt/meerkat-qa/plugin/index.ts");
     });
   });

@@ -55,7 +55,7 @@ flowchart TD
 
 ### 3. 只读议程仓与仓库问答检索解耦
 
-为了防止议会席位在庞大的业务代码库中迷失或重复消耗 Token，所有议会席位的本地工具权限被严格收缩为**只读议程仓库**。当席位在起草方案、验证反例或仲裁争议时需要核对业务代码、设计文档或 `omp` 定制配置，必须调用插件的仓库检索工具 `meerkat_lookup_repo` 向 [`meerkat-qa`](../qa/README.md) 的 `POST /v1/lookups` 发起请求，由仓库问答从对应模型的预热会话 `--fork` 出检索子会话，交回带出处的代码与设计事实。各席位可查询的仓库类型与模型由 `council/repo-access.yaml` 严格约束。
+为了防止议会席位在庞大的业务代码库中迷失或重复消耗 Token，所有议会席位的本地工具权限被严格收缩为**只读议程仓库**（`omp` 席位由 profile 配置 `council/omp/config.yml` 限制，`seats.yaml` 的 `tools` 只作用于 `agy` 席位）。当席位在起草方案、验证反例或仲裁争议时需要核对业务代码、设计文档或 `omp` 定制配置，必须调用插件的仓库检索工具 `meerkat_lookup_repo` 向 [`meerkat-qa`](../qa/README.md) 的 `POST /v1/lookups` 发起请求，由仓库问答从对应模型的预热会话 `--fork` 出检索子会话，交回带出处的代码与设计事实。各席位可查询的仓库类型与模型由 `council/repo-access.yaml` 严格约束。
 
 ### 4. 幂等发布与实现子 Issue 自动拆解
 
@@ -77,7 +77,7 @@ flowchart TD
 | `meerkat-council app` | **无状态 Webhook 入口**：监听公网或隧道转发的 GitHub Webhook，校验 `X-Hub-Signature-256` 签名后，将议题、评论、子 Issue 与阻塞关系事件转发给 `daemon`。该进程不保存任何状态，也不接触 `GH_TOKEN` 或模型凭据。 |
 | `meerkat-council daemon` | **议会核心守护进程**：持有 GitHub 与模型凭据，负责按事件增量更新与按周期全量重建议题队列，调度无头席位会话、执行计票与幂等发布，并向 [Meerkat 控制台](../../apps/console/README.md) 提供队列、会话日志与配置预校验 HTTP 接口。 |
 | `plugin/` | **无头 `omp` 议会插件（TypeScript）**：为席位会话注入议题读取（`meerkat_read_issue`）、仓库检索（`meerkat_lookup_repo`）、草案提交（`meerkat_draft`）、逐行投票（`meerkat_vote`）与分类仲裁（`meerkat_ruling`）工具；拦截完成工具成功前的提前退出，并对工具入参做严格结构校验。 |
-| 仓库根目录的 `config.example/`、`scripts/prepare-omp-dir.sh` | 与仓库问答、控制台共用的本地运行示例配置（`council/` 下含 `runtime.yaml`、`council.yaml`、`seats.yaml`、`tally.yaml`、`goals.yaml`、`repo-access.yaml` 与 `omp/prompts/*.md`）与 `omp` 目录初始化脚本。 |
+| 仓库根目录的 `config.example/`、`scripts/prepare-omp-dir.sh` | 与仓库问答、控制台共用的本地运行示例配置（`council/` 下含 `runtime.yaml`、`council.yaml`、`seats.yaml`、`tally.yaml`、`goals.yaml`、`repo-access.yaml` 与 `omp/prompts/*.md`）与 `omp` profile 初始化脚本。 |
 
 ---
 

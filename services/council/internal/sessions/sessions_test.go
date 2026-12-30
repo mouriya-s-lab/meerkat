@@ -251,7 +251,7 @@ func TestListOldFormatFailureRecord(t *testing.T) {
 func TestOMPRunnerPassesExtraExtensions(t *testing.T) {
 	r := OMPRunner(config.OMP{
 		Executable:          "omp",
-		AgentDir:            "/agent",
+		Profile:             "meerkat-council",
 		Extension:           "/ext/council.ts",
 		Extensions:          []string{"/ext/pool-router.ts", "/ext/audit.ts"},
 		ReadyTimeoutSeconds: 60,

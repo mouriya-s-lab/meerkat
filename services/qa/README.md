@@ -59,7 +59,7 @@ flowchart LR
 
 ### 4. 完成工具门禁与 Prompt Cache 一致性
 
-所有预热、仓库检索与澄清提问会话均在无头 RPC 模式下运行同一个 TypeScript 插件（`plugin/index.ts`），并声明完全相同的系统提示词与工具列表——仅通过环境变量（`MEERKAT_KIND`、`MEERKAT_COMPLETION_TOOLS`、`MEERKAT_META` 等）区分当前会话的类型与完成条件。这一设计确保预热会话分叉与原预热会话的前缀 Token 完全一致，从而稳定命中大模型的 Prompt Cache。在会话成功调用当前类型的完成工具之前，插件与服务端通过**完成工具门禁**拦截结束事件并提示继续执行，直至完成或达到会话超时上限。
+所有预热、仓库检索与澄清提问会话均在无头 RPC 模式下运行同一个 TypeScript 插件（`plugin/index.ts`），并使用同一个命名 `omp` profile。模型与系统提示词只在启动预热会话时指定，分叉会话直接继承；工具由 profile 配置 `qa/omp/config.yml` 统一限制为只读，`qa.yaml` 的 `tools` 只作用于 `agy` 会话。会话之间仅通过环境变量（`MEERKAT_KIND`、`MEERKAT_COMPLETION_TOOLS`、`MEERKAT_META` 等）区分类型与完成条件，因此分叉与预热会话的提示词和工具保持一致，可以复用大模型的 Prompt Cache。在会话成功调用当前类型的完成工具之前，插件与服务端通过**完成工具门禁**拦截结束事件并提示继续执行，直至完成或达到会话超时上限。
 
 ---
 
@@ -71,7 +71,7 @@ flowchart LR
 |---|---|
 | `cmd/meerkat-qa/`、`internal/` | 仓库问答 HTTP 服务：管理预热会话生命周期、预热会话分叉调度、GitHub 未决澄清提问恢复、配置预校验与运行器鉴权接口。 |
 | `plugin/` | 无头 `omp` 扩展插件：注册 `meerkat_prewarm_ready`、`meerkat_return_facts`、`meerkat_reply`、`meerkat_replace`、`meerkat_escalate` 完成工具，并执行完成工具门禁与 GitHub 幂等写入。 |
-| 仓库根目录的 `config.example/qa/`、`scripts/prepare-omp-dir.sh` | 与议会、控制台共用的本地运行示例配置（对接 `meerkat-e2e-*` 测试仓库）与 `omp` 运行目录初始化脚本。 |
+| 仓库根目录的 `config.example/qa/`、`scripts/prepare-omp-dir.sh` | 与议会、控制台共用的本地运行示例配置（对接 `meerkat-e2e-*` 测试仓库）与 `omp` profile 初始化脚本。 |
 
 ---
 
@@ -90,7 +90,7 @@ cd services/qa
 go run ./cmd/meerkat-qa --config-root /Users/mouriya/Ext/work/meerkat-qa-local/config
 ```
 
-`scripts/prepare-omp-dir.sh qa <config-root>` 会将配置中的 `qa/omp/config.yml` 写入运行时 `omp` 目录，并软链本机 `~/.omp/agent/` 的模型凭据库与自定义提供商定义。
+`scripts/prepare-omp-dir.sh qa <config-root>` 会将配置中的 `qa/omp/config.yml` 写入 `omp.profile` 指定的命名 profile（`~/.omp/profiles/meerkat-qa/agent`），并软链本机 `~/.omp/agent/` 的模型凭据库与自定义提供商定义。
 
 在本目录（`services/qa`）运行单测与构建：
 
