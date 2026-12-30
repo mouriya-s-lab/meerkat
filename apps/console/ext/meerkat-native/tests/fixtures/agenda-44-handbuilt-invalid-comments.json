@@ -28,7 +28,7 @@
     },
     "created_at": "2026-11-07T07:06:29Z",
     "updated_at": "2026-11-07T07:06:29Z",
-    "body": "小组开始评审（第 1 轮）。（手写计票输入）\n<!-- meerkat:review {\"v\":1,\"event\":\"started\",\"round\":1,\"sessions\":[],\"prereq\":null,\"error\":null} -->\n",
+    "body": "开始第 1 轮评审。（手写计票输入）\n<!-- meerkat:review {\"v\":1,\"event\":\"started\",\"round\":1,\"sessions\":[],\"prereq\":null,\"error\":null} -->\n",
     "author_association": "MEMBER",
     "pin": null,
     "reactions": {

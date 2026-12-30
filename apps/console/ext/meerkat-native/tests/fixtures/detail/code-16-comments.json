@@ -75,7 +75,7 @@
     },
     "created_at": "2026-11-06T23:48:15Z",
     "updated_at": "2026-11-06T23:48:15Z",
-    "body": "该提问需要议会决策，已提为议题 mouriya-s-lab/meerkat-e2e-agenda#13；议会定案后以答复或取代了结。\n\n<!-- meerkat:escalated {\"v\":1,\"question\":6698892101,\"agenda\":\"mouriya-s-lab/meerkat-e2e-agenda#13\"} -->",
+    "body": "该提问需要议会决策，已提为方案议题 mouriya-s-lab/meerkat-e2e-agenda#13；议会定案后以答复或取代处理。\n\n<!-- meerkat:escalated {\"v\":1,\"question\":6698892101,\"agenda\":\"mouriya-s-lab/meerkat-e2e-agenda#13\"} -->",
     "author_association": "MEMBER",
     "pin": null,
     "reactions": {

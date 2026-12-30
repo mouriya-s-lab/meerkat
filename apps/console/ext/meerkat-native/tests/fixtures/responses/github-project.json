@@ -91,7 +91,7 @@
                 "number": 1,
                 "title": "notes 删除命令",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/1",
-                "body": "notes 增加删除命令（守护询问测试用议题）。\n\n依据 mouriya-s-lab/meerkat-e2e-design notes.md §2、§4：`notes rm <id>` 删除便签，编号不复用。\n",
+                "body": "notes 增加删除命令（问答提问测试用议题）。\n\n依据 mouriya-s-lab/meerkat-e2e-design notes.md §2、§4：`notes rm <id>` 删除便签，编号不复用。\n",
                 "createdAt": "2026-11-06T21:19:42Z",
                 "updatedAt": "2026-11-07T15:16:56Z",
                 "state": "CLOSED",
@@ -460,7 +460,7 @@
                 "nodes": [
                   {},
                   {
-                    "text": "C1 ev: panel markers",
+                    "text": "C1 ev: review markers",
                     "field": {
                       "name": "Title"
                     }
@@ -488,7 +488,7 @@
               "content": {
                 "__typename": "Issue",
                 "number": 9,
-                "title": "C1 ev: panel markers",
+                "title": "C1 ev: review markers",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/9",
                 "body": "C1 evidence fixture for mouriya-s-lab/meerkat-council#1. Closed after recording.\n",
                 "createdAt": "2026-11-06T22:31:36Z",
@@ -712,7 +712,7 @@
                 "number": 11,
                 "title": "B1 fixture：询问提为议题",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/11",
-                "body": "B1 dashboard attention fixture for mouriya-s-lab/meerkat#1 (escalated ask without a settlement). Closed after recording.",
+                "body": "B1 dashboard attention fixture for mouriya-s-lab/meerkat#1 (escalated question without a resolution). Closed after recording.",
                 "createdAt": "2026-11-06T23:11:33Z",
                 "updatedAt": "2026-11-06T23:14:16Z",
                 "state": "CLOSED",
@@ -761,7 +761,7 @@
                 "number": 12,
                 "title": "notes list --open 输出排序（G2 取代冒烟用）",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/12",
-                "body": "依据议题 mouriya-s-lab/meerkat-e2e-agenda#1：`notes list --open` 按便签最后修改时间倒序输出未完成的便签。\n\n验收：`go test ./...` 通过。\n\n本 issue 是 mouriya-s-lab/meerkat-guardians#2 取代路径的冒烟用一次性 issue。",
+                "body": "依据议题 mouriya-s-lab/meerkat-e2e-agenda#1：`notes list --open` 按便签最后修改时间倒序输出未完成的便签。\n\n验收：`go test ./...` 通过。\n\n本 issue 是 mouriya-s-lab/meerkat-qa#2 取代路径的冒烟用一次性 issue。",
                 "createdAt": "2026-11-06T23:20:48Z",
                 "updatedAt": "2026-11-06T23:23:10Z",
                 "state": "CLOSED",
@@ -869,7 +869,7 @@
                 "number": 15,
                 "title": "G2 fixture：询问取代 B2",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/15",
-                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-guardians#2 行 4）：用于 replace 场景。询问：notes rm 是否应保留编号？请依据仓库内容答复。",
+                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-qa#2 行 4）：用于 replace 场景。询问：notes rm 是否应保留编号？请依据仓库内容答复。",
                 "createdAt": "2026-11-06T23:29:26Z",
                 "updatedAt": "2026-11-06T23:37:45Z",
                 "state": "CLOSED",
@@ -923,7 +923,7 @@
                 "number": 16,
                 "title": "G2 fixture：询问提为议题 B3",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/16",
-                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-guardians#2 行 5）：用于 escalate 场景。询问：是否应引入新的产品决策？请依据仓库内容答复。",
+                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-qa#2 行 5）：用于 escalate 场景。询问：是否应引入新的产品决策？请依据仓库内容答复。",
                 "createdAt": "2026-11-06T23:29:26Z",
                 "updatedAt": "2026-11-07T13:04:48Z",
                 "state": "CLOSED",
@@ -983,7 +983,7 @@
                 "number": 12,
                 "title": "G2 fixture：询问闭环议题",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/12",
-                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-guardians#2）。Status=Done，供守护程序提为议题时挂靠；不需要议会审议。",
+                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-qa#2）。Status=Done，供问答服务提为议题时挂靠；不需要议会评审。",
                 "createdAt": "2026-11-06T23:29:23Z",
                 "updatedAt": "2026-11-07T13:04:39Z",
                 "state": "CLOSED",
@@ -1032,7 +1032,7 @@
                 "number": 14,
                 "title": "G2 fixture：询问答复 B1",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/14",
-                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-guardians#2 行 1、3）：用于 reply 场景。询问：notes 的数据文件存放在哪个路径？请依据仓库内容答复。",
+                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-qa#2 行 1、3）：用于 reply 场景。询问：notes 的数据文件存放在哪个路径？请依据仓库内容答复。",
                 "createdAt": "2026-11-06T23:29:23Z",
                 "updatedAt": "2026-11-07T13:04:45Z",
                 "state": "CLOSED",
@@ -1086,7 +1086,7 @@
                 "number": 17,
                 "title": "G2 fixture：询问取代 B4",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/17",
-                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-guardians#2 行 6）：用于取代中途杀进程后的恢复场景。询问：notes rm 是否应保留编号？请依据仓库内容答复。",
+                "body": "G2 评估用 fixture（mouriya-s-lab/meerkat-qa#2 行 6）：用于取代中途杀进程后的恢复场景。询问：notes rm 是否应保留编号？请依据仓库内容答复。",
                 "createdAt": "2026-11-06T23:34:07Z",
                 "updatedAt": "2026-11-06T23:41:53Z",
                 "state": "CLOSED",
@@ -1260,7 +1260,7 @@
                 "number": 13,
                 "title": "是否为 G2 fixture 引入新的产品决策",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/13",
-                "body": "## 需要议会决定什么\n\n请议会决定：是否在 mouriya-s-lab/meerkat-e2e-code 中引入一个新的产品决策（即改变该 fixture 对外可见的产品行为，例如新增 CLI 子命令、改变参数形态，或改变数据存储格式/位置），还是维持当前既定的 notes 工具行为不变。\n\n## 背景\n\n- 该仓库被明确标注为端到端测试用的代码实现对象，而非面向终端用户的产品：`README.md:1-2` 写明 “Meerkat e2e: code repository with implementation issues (test object)”。\n- 仓库当前对外约定只有一组固定的 notes 命令：`README.md:4-11` 的 Usage 段落列出 `notes add <text>`、`notes list`、`notes done <id>`、`notes rm <id>`；代码入口处的注释 `main.go:1-7` 重复同一组约定，`run()` 的分派分支也仅有这四类（`main.go:32-67`，其中 `add` 位于 `main.go:37-42`，`list` 位于 `main.go:43-50`，`done`/`rm` 位于 `main.go:51-64`，未知命令返回错误于 `main.go:65-67`）。\n- 数据存储约定是单一 JSON 文件：路径来自环境变量 `NOTES_FILE`，未设置时使用当前目录下的 `notes.json`（`main.go:17-20`）；磁盘结构为 `last_id` 加 `notes` 列表（`store.go:20-23`），`Open` 读取文件且把文件缺失视为空存储（`store.go:34-56`），写操作统一经 `save()` 覆盖同一文件（`store.go:100-106`）。\n- 仓库没有描述产品目标、路线或待决策项的设计文档；唯一的文档是上述 `README.md`。`.omp/config.yml:1-4` 只包含 `dispatch-owner` 与 `dispatch-reviewer` 的模型覆盖配置，与产品行为无关。根目录的 `ev-touch.txt:1`、`ev-touch-2.txt:1`、`ev-touch-3.txt:1`、`ev-touch-run2b.txt:1` 各只有一行用于 guardians stale check 的触碰标记文本，不含产品意图。\n- 现有行为由三个单元测试固定：新增后完成并重新加载、`rm` 后 ID 不复用、兼容旧版裸 JSON 数组格式（`store_test.go:9-29`、`store_test.go:31-67`、`store_test.go:69-85`）。因此任何新的产品决策都会直接改变这些受测行为之一。\n\n请议会基于上述仓库事实裁定：本次评估是否需要引入新的产品决策；若需要，应明确新增决策的具体产品行为及其影响面；若不需要，则应记录“维持现状”的结论，以免在评估场景中无依据地改变 fixture 的既有产品约定。\n\n<!-- meerkat:escalation {\"v\":1,\"issue\":\"mouriya-s-lab/meerkat-e2e-code#16\",\"question\":6698892101} -->",
+                "body": "## 需要议会决定什么\n\n请议会决定：是否在 mouriya-s-lab/meerkat-e2e-code 中引入一个新的产品决策（即改变该 fixture 对外可见的产品行为，例如新增 CLI 子命令、改变参数形态，或改变数据存储格式/位置），还是维持当前既定的 notes 工具行为不变。\n\n## 背景\n\n- 该仓库被明确标注为端到端测试用的代码实现对象，而非面向终端用户的产品：`README.md:1-2` 写明 “Meerkat e2e: code repository with implementation issues (test object)”。\n- 仓库当前对外约定只有一组固定的 notes 命令：`README.md:4-11` 的 Usage 段落列出 `notes add <text>`、`notes list`、`notes done <id>`、`notes rm <id>`；代码入口处的注释 `main.go:1-7` 重复同一组约定，`run()` 的分派分支也仅有这四类（`main.go:32-67`，其中 `add` 位于 `main.go:37-42`，`list` 位于 `main.go:43-50`，`done`/`rm` 位于 `main.go:51-64`，未知命令返回错误于 `main.go:65-67`）。\n- 数据存储约定是单一 JSON 文件：路径来自环境变量 `NOTES_FILE`，未设置时使用当前目录下的 `notes.json`（`main.go:17-20`）；磁盘结构为 `last_id` 加 `notes` 列表（`store.go:20-23`），`Open` 读取文件且把文件缺失视为空存储（`store.go:34-56`），写操作统一经 `save()` 覆盖同一文件（`store.go:100-106`）。\n- 仓库没有描述产品目标、路线或待决策项的设计文档；唯一的文档是上述 `README.md`。`.omp/config.yml:1-4` 只包含 `dispatch-owner` 与 `dispatch-reviewer` 的模型覆盖配置，与产品行为无关。根目录的 `ev-touch.txt:1`、`ev-touch-2.txt:1`、`ev-touch-3.txt:1`、`ev-touch-run2b.txt:1` 各只有一行用于 qa stale check 的触碰标记文本，不含产品意图。\n- 现有行为由三个单元测试固定：新增后完成并重新加载、`rm` 后 ID 不复用、兼容旧版裸 JSON 数组格式（`store_test.go:9-29`、`store_test.go:31-67`、`store_test.go:69-85`）。因此任何新的产品决策都会直接改变这些受测行为之一。\n\n请议会基于上述仓库事实裁定：本次评估是否需要引入新的产品决策；若需要，应明确新增决策的具体产品行为及其影响面；若不需要，则应记录“维持现状”的结论，以免在评估场景中无依据地改变 fixture 的既有产品约定。\n\n<!-- meerkat:escalation {\"v\":1,\"issue\":\"mouriya-s-lab/meerkat-e2e-code#16\",\"question\":6698892101} -->",
                 "createdAt": "2026-11-06T23:48:11Z",
                 "updatedAt": "2026-11-06T23:54:34Z",
                 "state": "CLOSED",
@@ -2274,7 +2274,7 @@
                 "nodes": [
                   {},
                   {
-                    "text": "C3 smoke: row6 了结被提为议题的询问",
+                    "text": "C3 smoke: row6 处理被提为议题的提问",
                     "field": {
                       "name": "Title"
                     }
@@ -2302,7 +2302,7 @@
               "content": {
                 "__typename": "Issue",
                 "number": 31,
-                "title": "C3 smoke: row6 了结被提为议题的询问",
+                "title": "C3 smoke: row6 处理被提为议题的提问",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/31",
                 "body": "C3 smoke：由 mouriya-s-lab/meerkat-e2e-code#3 的询问提为议题（手写）。\n<!-- meerkat:escalation {\"v\":1,\"issue\":\"mouriya-s-lab/meerkat-e2e-code#3\",\"question\":6702887478} -->",
                 "createdAt": "2026-11-07T05:37:27Z",
@@ -2784,7 +2784,7 @@
                 "nodes": [
                   {},
                   {
-                    "text": "C3 ev: row6 了结被提为议题的询问",
+                    "text": "C3 ev: row6 处理被提为议题的提问",
                     "field": {
                       "name": "Title"
                     }
@@ -2812,7 +2812,7 @@
               "content": {
                 "__typename": "Issue",
                 "number": 36,
-                "title": "C3 ev: row6 了结被提为议题的询问",
+                "title": "C3 ev: row6 处理被提为议题的提问",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/36",
                 "body": "C3 ev：由 mouriya-s-lab/meerkat-e2e-code#3 的询问提为议题（手写）。\n<!-- meerkat:escalation {\"v\":1,\"issue\":\"mouriya-s-lab/meerkat-e2e-code#3\",\"question\":6703467995} -->",
                 "createdAt": "2026-11-07T06:39:06Z",
@@ -4053,7 +4053,7 @@
                 "nodes": [
                   {},
                   {
-                    "text": "C3 ev2: row6 了结被提为议题的询问",
+                    "text": "C3 ev2: row6 处理被提为议题的提问",
                     "field": {
                       "name": "Title"
                     }
@@ -4081,7 +4081,7 @@
               "content": {
                 "__typename": "Issue",
                 "number": 43,
-                "title": "C3 ev2: row6 了结被提为议题的询问",
+                "title": "C3 ev2: row6 处理被提为议题的提问",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-agenda/issues/43",
                 "body": "C3 ev2：由 mouriya-s-lab/meerkat-e2e-code#3 的询问提为议题（手写，96f353d 重录）。\n<!-- meerkat:escalation {\"v\":1,\"issue\":\"mouriya-s-lab/meerkat-e2e-code#3\",\"question\":6703719036} -->",
                 "createdAt": "2026-11-07T07:06:16Z",
@@ -4813,7 +4813,7 @@
                 "number": 42,
                 "title": "CF ev: human H (#7 evidence row 3)",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/42",
-                "body": "council fix evidence for mouriya-s-lab/meerkat-council#7 row 3：用户议题，在 F 投票中到达以打断小组，随后设 Done 并关闭。",
+                "body": "council fix evidence for mouriya-s-lab/meerkat-council#7 row 3：用户议题，在 F 投票中到达以打断评审，随后设 Done 并关闭。",
                 "createdAt": "2026-11-07T08:43:34Z",
                 "updatedAt": "2026-11-07T09:07:47Z",
                 "state": "CLOSED",
@@ -5213,7 +5213,7 @@
                 "number": 8,
                 "title": "CF9 ev: human H (#9 evidence)",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-design/issues/8",
-                "body": "council fix evidence for mouriya-s-lab/meerkat-council#9：用户议题，打断 A 的小组以产生被议会杀掉的会话。为 notes 设计书补一节：notes CLI 的退出码约定。",
+                "body": "council fix evidence for mouriya-s-lab/meerkat-council#9：用户议题，打断 A 的评审以产生被议会杀掉的会话。为 notes 设计书补一节：notes CLI 的退出码约定。",
                 "createdAt": "2026-11-07T09:16:14Z",
                 "updatedAt": "2026-11-07T09:40:15Z",
                 "state": "CLOSED",
@@ -5488,7 +5488,7 @@
                 "number": 9,
                 "title": "Q9 env: Hf 用户议题（失败）",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-design/issues/9",
-                "body": "meerkat#9 GUI 验收公共环境：没有前置的用户议题，小组以失败结束。notes 设计书是否需要一节说明数据文件损坏时的处理？只需设计结论，不需要实现。",
+                "body": "meerkat#9 GUI 验收公共环境：没有前置的用户议题，评审以失败结束。notes 设计书是否需要一节说明数据文件损坏时的处理？只需设计结论，不需要实现。",
                 "createdAt": "2026-11-07T09:45:54Z",
                 "updatedAt": "2026-11-07T11:17:33Z",
                 "state": "CLOSED",
@@ -5729,7 +5729,7 @@
                 "number": 12,
                 "title": "Q9 env: Hd 用户议题（在审）",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-design/issues/12",
-                "body": "meerkat#9 GUI 验收公共环境：没有前置的用户议题，小组在审。notes 设计书的「命令一览」是否应按读写分组？只需设计结论，不需要实现。",
+                "body": "meerkat#9 GUI 验收公共环境：没有前置的用户议题，正在评审。notes 设计书的「命令一览」是否应按读写分组？只需设计结论，不需要实现。",
                 "createdAt": "2026-11-07T09:46:34Z",
                 "updatedAt": "2026-11-07T10:47:52Z",
                 "state": "CLOSED",
@@ -7461,7 +7461,7 @@
                 "number": 66,
                 "title": "C30 fixture: 设计结论议题（不建实现 issue）",
                 "url": "https://github.com/mouriya-s-lab/meerkat-e2e-code/issues/66",
-                "body": "依据 meerkat-council 议题 30 验收环境：会议室起草只需设计结论的议题，所有行 deliver 省略（meerkat:draft 里为 \"deliver\":null），settle.kind=reply。本 issue 即待定案的 fixture。\n\n背景：notes 设计书的 §2 命令分组已定，本议题的结论将作为一处设计书措辞确认的依据（不涉及代码改动）。",
+                "body": "依据 meerkat-council 议题 30 验收环境：会议室起草只需设计结论的议题，所有行 deliver 省略（meerkat:draft 里为 \"deliver\":null），resolve.kind=reply。本 issue 即待定案的 fixture。\n\n背景：notes 设计书的 §2 命令分组已定，本议题的结论将作为一处设计书措辞确认的依据（不涉及代码改动）。",
                 "createdAt": "2026-11-07T12:03:27Z",
                 "updatedAt": "2026-11-07T12:27:18Z",
                 "state": "CLOSED",
