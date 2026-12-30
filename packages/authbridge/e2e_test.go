@@ -23,10 +23,10 @@ type realOpts struct {
 
 type realHarness struct {
 	*harness
-	rec      string
+	rec     string
 	profile string
-	dataDir  string
-	logs     *syncBuffer
+	dataDir string
+	logs    *syncBuffer
 }
 
 func newRealHarness(t *testing.T, opts realOpts) *realHarness {
@@ -63,11 +63,11 @@ func newRealHarness(t *testing.T, opts realOpts) *realHarness {
 		bridge.Close()
 	})
 	return &realHarness{
-		harness:  &harness{t: t, dir: authDir, bridge: bridge, srv: srv, token: opts.token},
-		rec:      rec,
+		harness: &harness{t: t, dir: authDir, bridge: bridge, srv: srv, token: opts.token},
+		rec:     rec,
 		profile: profile,
-		dataDir:  dataDir,
-		logs:     logs,
+		dataDir: dataDir,
+		logs:    logs,
 	}
 }
 

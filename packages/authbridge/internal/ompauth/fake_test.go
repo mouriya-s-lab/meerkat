@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	fakeEnv       = "OMPAUTH_FAKE_OMP"
-	fakeDirEnv    = "OMPAUTH_FAKE_DIR"
-	fakeStepsEnv  = "OMPAUTH_FAKE_STEPS"
-	fakeRPCEnv    = "OMPAUTH_FAKE_RPC_STEPS"
-	fakeMarkerEnv = "OMPAUTH_FAKE_MARKER"
-	markerValue   = "marker-value"
-	inheritedDir  = "/inherited/agent-dir"
+	fakeEnv          = "OMPAUTH_FAKE_OMP"
+	fakeDirEnv       = "OMPAUTH_FAKE_DIR"
+	fakeStepsEnv     = "OMPAUTH_FAKE_STEPS"
+	fakeRPCEnv       = "OMPAUTH_FAKE_RPC_STEPS"
+	fakeMarkerEnv    = "OMPAUTH_FAKE_MARKER"
+	markerValue      = "marker-value"
+	inheritedProfile = "inherited"
 )
 
 type obj = map[string]any
@@ -128,7 +128,7 @@ func runFake() int {
 	_ = os.WriteFile(filepath.Join(dir, prefix+"argv.json"), argv, 0o600)
 	env, _ := json.Marshal(map[string]string{
 		"OMP_PROFILE": os.Getenv("OMP_PROFILE"),
-		"MARKER":              os.Getenv(fakeMarkerEnv),
+		"MARKER":      os.Getenv(fakeMarkerEnv),
 	})
 	_ = os.WriteFile(filepath.Join(dir, prefix+"env.json"), env, 0o600)
 	_ = os.WriteFile(filepath.Join(dir, prefix+"pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
