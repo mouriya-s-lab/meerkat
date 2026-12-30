@@ -34,9 +34,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           rustup target add wasm32-unknown-unknown
           brew install llvm
-          version=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/^version = "|"$/, ""); print; exit }' apps/console/ext/meerkat-native/Cargo.lock)
-          test -n "$version"
-          cargo install wasm-bindgen-cli --version "$version" --locked
+          cargo install wasm-bindgen-cli --locked
 
       - name: Build the web site
         working-directory: apps/console
