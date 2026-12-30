@@ -1,6 +1,3 @@
-// Package github reads and writes the agenda and code repositories (issues, comments, sub-issues, Git
-// Data) and the Project through the go-gh REST and GraphQL clients. Field and option node ids are
-// resolved by name at startup.
 package github
 
 import (
@@ -23,7 +20,6 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
-// Client talks to GitHub with one token.
 type Client struct {
 	rest *api.RESTClient
 	gql  *api.GraphQLClient
@@ -37,7 +33,6 @@ const (
 	commitAttempts = 3
 )
 
-// New builds REST and GraphQL clients authenticated with token.
 func New(token string) (*Client, error) {
 	opts := api.ClientOptions{AuthToken: token, Host: "github.com", Timeout: requestTimeout}
 	rest, err := api.NewRESTClient(opts)
@@ -51,13 +46,11 @@ func New(token string) (*Client, error) {
 	return &Client{rest: rest, gql: gql}, nil
 }
 
-// Select is a resolved single-select field: its node id and option ids by GitHub option name.
 type Select struct {
 	ID      string
 	Options map[string]string
 }
 
-// Project is the resolved Project: node ids of the project and of each configured field.
 type Project struct {
 	ID       string
 	Status   Select
@@ -85,8 +78,6 @@ type projectFields struct {
 	} `json:"fields"`
 }
 
-// ResolveProject looks up the Project by owner login and number (organization first, then user)
-// and resolves every field and option named in p. A missing name is an error.
 func (c *Client) ResolveProject(ctx context.Context, ref config.ProjectRef, p config.ProjectFields) (Project, error) {
 	vars := map[string]any{"login": ref.Owner, "number": ref.Number}
 	var org struct {
@@ -160,16 +151,11 @@ func (c *Client) ResolveProject(ctx context.Context, ref config.ProjectRef, p co
 	return out, nil
 }
 
-// Item is one Project item that is an issue: the item id, the issue, whether it is closed, when the
-// issue last changed on GitHub and its field values by GitHub field name (single-select option name
-// or text).
 type Item struct {
-	ID     string
-	Repo   string
-	Number int
-	Closed bool
-	// UpdatedAt is the issue's updatedAt as read together with the fields; it names when the
-	// issue's own comments and state last changed, not when a Project field did.
+	ID          string
+	Repo        string
+	Number      int
+	Closed      bool
 	UpdatedAt   time.Time
 	Comments    int
 	LastComment string
@@ -220,7 +206,6 @@ func (fv fieldValues) toMap() map[string]string {
 	return m
 }
 
-// ProjectItems lists every Project item whose content is an issue.
 func (c *Client) ProjectItems(ctx context.Context, projectID string) ([]Item, error) {
 	const q = `query($id:ID!,$c:String){node(id:$id){... on ProjectV2{items(first:100,after:$c){
   nodes{id content{... on Issue{number closed updatedAt repository{nameWithOwner} ` + commentsSelection + `}} ` + fieldValuesSelection + `}
@@ -256,7 +241,7 @@ func (c *Client) ProjectItems(ctx context.Context, projectID string) ([]Item, er
 		}
 		for _, n := range res.Node.Items.Nodes {
 			if n.Content == nil || n.Content.Number == 0 {
-				continue // draft issue, pull request or redacted content
+				continue
 			}
 			items = append(items, Item{ID: n.ID, Repo: n.Content.Repository.NameWithOwner, Number: n.Content.Number, Closed: n.Content.Closed,
 				UpdatedAt: parseTime(n.Content.UpdatedAt), Comments: n.Content.Comments.TotalCount, LastComment: n.Content.Comments.last(),
@@ -269,8 +254,6 @@ func (c *Client) ProjectItems(ctx context.Context, projectID string) ([]Item, er
 	}
 }
 
-// IssueItem returns the issue's item in the Project; ok is false when the issue does not exist
-// or is not in the Project.
 func (c *Client) IssueItem(ctx context.Context, repo string, number int, projectID string) (item Item, ok bool, err error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	const q = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){
@@ -319,7 +302,6 @@ func (c *Client) IssueItem(ctx context.Context, repo string, number int, project
 	return Item{}, false, nil
 }
 
-// parseTime parses a GitHub timestamp; a malformed one is zero.
 func parseTime(s string) time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
@@ -328,22 +310,15 @@ func parseTime(s string) time.Time {
 	return t
 }
 
-// Comment is an issue comment's body and creation time.
 type Comment struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// CommentMarkers calls fn for every council marker of the issue's comments,
-// oldest first, without retaining the comment bodies. Comments without a marker
-// and malformed markers are skipped. PanelAt collection stays with the caller: fn
-// sees only the marker, and the daemon is the one caller that needs the
-// comment's creation time.
 func (c *Client) CommentMarkers(ctx context.Context, repo string, number int, fn func(m markers.Marker) error) error {
 	if err := c.EachComment(ctx, repo, number, func(body string, _ time.Time) error {
 		m, err := markers.ParseLine(markers.LastLine(body))
 		if err != nil {
-			// No marker or a malformed one: skipped.
 			return nil
 		}
 		return fn(m)
@@ -353,13 +328,11 @@ func (c *Client) CommentMarkers(ctx context.Context, repo string, number int, fn
 	return nil
 }
 
-// IssueRef names an issue by repository and number.
 type IssueRef struct {
 	Repo   string
 	Number int
 }
 
-// BlockedBy returns the issues the issue is blocked by.
 func (c *Client) BlockedBy(ctx context.Context, repo string, number int) ([]IssueRef, error) {
 	type issue struct {
 		Number        int    `json:"number"`
@@ -380,7 +353,6 @@ func (c *Client) BlockedBy(ctx context.Context, repo string, number int) ([]Issu
 	return refs, nil
 }
 
-// Issue is an issue's node id, title, body and whether it is closed.
 type Issue struct {
 	NodeID string
 	Title  string
@@ -388,7 +360,6 @@ type Issue struct {
 	Closed bool
 }
 
-// Issue reads an issue.
 func (c *Client) Issue(ctx context.Context, repo string, number int) (Issue, error) {
 	var is struct {
 		NodeID string  `json:"node_id"`
@@ -406,7 +377,6 @@ func (c *Client) Issue(ctx context.Context, repo string, number int) (Issue, err
 	return out, nil
 }
 
-// Comment returns the body of the issue comment id in repo.
 func (c *Client) Comment(ctx context.Context, repo string, id int64) (string, error) {
 	var cm struct {
 		Body string `json:"body"`
@@ -417,7 +387,6 @@ func (c *Client) Comment(ctx context.Context, repo string, id int64) (string, er
 	return cm.Body, nil
 }
 
-// PostComment posts a comment on the issue and returns its id.
 func (c *Client) PostComment(ctx context.Context, repo string, number int, body string) (int64, error) {
 	b, err := json.Marshal(map[string]string{"body": body})
 	if err != nil {
@@ -432,12 +401,10 @@ func (c *Client) PostComment(ctx context.Context, repo string, number int, body 
 	return cm.ID, nil
 }
 
-// SetText sets a text field of a Project item.
 func (c *Client) SetText(ctx context.Context, projectID, itemID, fieldID, text string) error {
 	return c.setField(ctx, projectID, itemID, fieldID, map[string]any{"text": text})
 }
 
-// SetOption sets a single-select field of a Project item.
 func (c *Client) SetOption(ctx context.Context, projectID, itemID, fieldID, optionID string) error {
 	return c.setField(ctx, projectID, itemID, fieldID, map[string]any{"singleSelectOptionId": optionID})
 }
@@ -453,12 +420,10 @@ func (c *Client) setField(ctx context.Context, projectID, itemID, fieldID string
 	return nil
 }
 
-// EditIssueBody replaces the issue's body.
 func (c *Client) EditIssueBody(ctx context.Context, repo string, number int, body string) error {
 	return c.patchIssue(ctx, repo, number, map[string]string{"body": body})
 }
 
-// CloseReason is the state_reason of a closed issue.
 type CloseReason string
 
 const (
@@ -466,7 +431,6 @@ const (
 	NotPlanned CloseReason = "not_planned"
 )
 
-// CloseIssue closes the issue with reason.
 func (c *Client) CloseIssue(ctx context.Context, repo string, number int, reason CloseReason) error {
 	return c.patchIssue(ctx, repo, number, map[string]string{"state": "closed", "state_reason": string(reason)})
 }
@@ -483,7 +447,6 @@ func (c *Client) patchIssue(ctx context.Context, repo string, number int, fields
 	return nil
 }
 
-// SubIssue is a sub-issue of an issue.
 type SubIssue struct {
 	Repo   string
 	Number int
@@ -492,7 +455,6 @@ type SubIssue struct {
 	Body   string
 }
 
-// SubIssues lists the issue's sub-issues.
 func (c *Client) SubIssues(ctx context.Context, repo string, number int) ([]SubIssue, error) {
 	type issue struct {
 		Number        int     `json:"number"`
@@ -520,15 +482,11 @@ func (c *Client) SubIssues(ctx context.Context, repo string, number int) ([]SubI
 	return out, nil
 }
 
-// NewIssue is an issue to create as a sub-issue of the issue with node id ParentID, as an item of
-// the Project with node id ProjectID.
 type NewIssue struct {
 	Repo, Title, Body   string
 	ParentID, ProjectID string
 }
 
-// CreateIssue creates n in one GraphQL createIssue mutation, so that the issue never exists
-// without its parent: a retry finds it among the parent's sub-issues.
 func (c *Client) CreateIssue(ctx context.Context, n NewIssue) (SubIssue, error) {
 	owner, name, _ := strings.Cut(n.Repo, "/")
 	var repo struct {
@@ -558,8 +516,6 @@ func (c *Client) CreateIssue(ctx context.Context, n NewIssue) (SubIssue, error) 
 	return SubIssue{Repo: n.Repo, Number: is.Number, NodeID: is.ID, Title: n.Title, Body: n.Body}, nil
 }
 
-// AddProjectItem adds the issue with node id contentID to the Project and returns the item id;
-// an issue already in the Project returns its item.
 func (c *Client) AddProjectItem(ctx context.Context, projectID, contentID string) (string, error) {
 	const m = `mutation($project:ID!,$content:ID!){addProjectV2ItemById(input:{projectId:$project,contentId:$content}){item{id}}}`
 	var res struct {
@@ -575,7 +531,6 @@ func (c *Client) AddProjectItem(ctx context.Context, projectID, contentID string
 	return res.Add.Item.ID, nil
 }
 
-// DefaultBranch returns the repository's default branch.
 func (c *Client) DefaultBranch(ctx context.Context, repo string) (string, error) {
 	var r struct {
 		DefaultBranch string `json:"default_branch"`
@@ -586,7 +541,6 @@ func (c *Client) DefaultBranch(ctx context.Context, repo string) (string, error)
 	return r.DefaultBranch, nil
 }
 
-// FileExists reports whether path exists in repo at branch.
 func (c *Client) FileExists(ctx context.Context, repo, branch, path string) (bool, error) {
 	var res json.RawMessage
 	err := c.rest.DoWithContext(ctx, http.MethodGet, fmt.Sprintf("repos/%s/contents/%s?ref=%s", repo, escapePath(path), url.QueryEscape(branch)), nil, &res)
@@ -608,8 +562,6 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// CommitFiles writes files (path → content) to branch of repo as one commit on its head through
-// the Git Data API: blobs, a tree on the head's tree, a commit, then a non-forced ref update.
 func (c *Client) CommitFiles(ctx context.Context, repo, branch, message string, files map[string]string) (string, error) {
 	mu := c.branchLock(repo, branch)
 	mu.Lock()
@@ -698,12 +650,6 @@ func (c *Client) branchLock(repo, branch string) *sync.Mutex {
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
-// eachPage GETs path and every following page named by the Link header, handing
-// each decoded page to fn before requesting the next one. The page slice is not
-// retained after fn returns, so callers that only derive small values per item
-// never hold all pages at once. pages, BlockedBy and SubIssues stay
-// collect-over-eachPage wrappers; comment-marker callers should prefer
-// EachComment, which also releases each comment body after fn returns.
 func eachPage[T any](ctx context.Context, rest *api.RESTClient, path string, fn func(page []T) error) error {
 	for path != "" {
 		resp, err := rest.RequestWithContext(ctx, http.MethodGet, path, nil)
@@ -727,7 +673,6 @@ func eachPage[T any](ctx context.Context, rest *api.RESTClient, path string, fn 
 	return nil
 }
 
-// pages GETs path and every following page named by the Link header.
 func pages[T any](ctx context.Context, rest *api.RESTClient, path string) ([]T, error) {
 	var all []T
 	if err := eachPage(ctx, rest, path, func(page []T) error {
@@ -739,10 +684,6 @@ func pages[T any](ctx context.Context, rest *api.RESTClient, path string) ([]T, 
 	return all, nil
 }
 
-// EachComment calls fn for every comment of the issue, oldest first, decoding
-// one page at a time and releasing it before requesting the next. fn must not
-// retain the body (or any substring of it): the page holding it is dropped
-// once the page is fully visited. Returning an error aborts the walk.
 func (c *Client) EachComment(ctx context.Context, repo string, number int, fn func(body string, createdAt time.Time) error) error {
 	err := eachPage[Comment](ctx, c.rest, fmt.Sprintf("repos/%s/issues/%d/comments?per_page=100", repo, number), func(page []Comment) error {
 		for i := range page {

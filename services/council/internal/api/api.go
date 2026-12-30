@@ -1,6 +1,3 @@
-// Package api serves the daemon's HTTP API: health, sessions and the queue, the event endpoint
-// the council webhook entry point forwards issue events to, the configuration report and check,
-// and the runtime login routes under /v1/auth.
 package api
 
 import (
@@ -23,19 +20,14 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 )
 
-// Event is what the webhook entry point forwards: the issue ("owner/repo#n"), the GitHub event and its action.
 type Event struct {
 	Issue  string `json:"issue"`
 	Event  string `json:"event"`
 	Action string `json:"action"`
 }
 
-// Daemon is what the API reads from and hands events to.
 type Daemon interface {
-	// Queue returns the latest computed queue.
 	Queue() queue.Queue
-	// Notify hands the issue number to the refresh worker; it returns when the worker accepted
-	// it or ctx ends.
 	Notify(ctx context.Context, number int) error
 	Rebuild(ctx context.Context) error
 	Retry(ctx context.Context, number int) error
@@ -61,7 +53,6 @@ func New(d Daemon, reg *sessions.Registry, goals config.Goals, loaded config.Loa
 	return &Server{daemon: d, sessions: reg, goals: goals, loaded: loaded, agendaRepo: agendaRepo, sessionsDir: sessionsDir, startedAt: startedAt, auth: auth}
 }
 
-// Handler returns the API routes wrapped with CORS headers.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
@@ -132,8 +123,6 @@ func (s *Server) loadedConfig(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.loaded)
 }
 
-// checkConfig loads the files of the body in memory with the loader the daemon started with and
-// reports the issues; the running configuration and the disk are untouched.
 func (s *Server) checkConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Files map[string]string `json:"files"`
