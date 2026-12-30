@@ -6,5 +6,5 @@ use (
 	./packages/authbridge
 	./packages/omprpc
 	./services/council
-	./services/guardians
+	./services/qa
 )
