@@ -2,13 +2,13 @@
 set -eu
 
 usage() {
-	echo "usage: $0 <council|guardians> <config-root>" >&2
+	echo "usage: $0 <council|qa> <config-root>" >&2
 	exit 2
 }
 
 [ "$#" -eq 2 ] || usage
 case "$1" in
-council | guardians) component=$1 ;;
+council | qa) component=$1 ;;
 *) usage ;;
 esac
 

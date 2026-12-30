@@ -3,12 +3,12 @@ ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
 COPY packages/ packages/
-COPY services/guardians/ services/guardians/
-WORKDIR /src/services/guardians
+COPY services/qa/ services/qa/
+WORKDIR /src/services/qa
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOWORK=off \
-    go build -trimpath -o /out/meerkat-guardians ./cmd/meerkat-guardians
+    go build -trimpath -o /out/meerkat-qa ./cmd/meerkat-qa
 
 FROM mikefarah/yq:latest AS yq
 
@@ -34,10 +34,10 @@ RUN curl -fsSL -o /tmp/agy-install.sh https://antigravity.google/cli/install.sh 
     && test -x /usr/local/bin/agy
 COPY --from=yq /usr/bin/yq /usr/local/bin/yq
 RUN git config --system credential.https://github.com.helper '!gh auth git-credential'
-COPY --from=build /out/meerkat-guardians /usr/local/bin/meerkat-guardians
-COPY services/guardians/plugin/ /opt/meerkat-guardians/plugin/
-COPY --chmod=0755 scripts/prepare-omp-dir.sh /opt/meerkat-guardians/scripts/prepare-omp-dir.sh
-COPY --chmod=0755 deploy/images/meerkat-guardians/entrypoint.sh /usr/local/bin/meerkat-entrypoint
-WORKDIR /var/lib/meerkat-guardians
+COPY --from=build /out/meerkat-qa /usr/local/bin/meerkat-qa
+COPY services/qa/plugin/ /opt/meerkat-qa/plugin/
+COPY --chmod=0755 scripts/prepare-omp-dir.sh /opt/meerkat-qa/scripts/prepare-omp-dir.sh
+COPY --chmod=0755 deploy/images/meerkat-qa/entrypoint.sh /usr/local/bin/meerkat-entrypoint
+WORKDIR /var/lib/meerkat-qa
 EXPOSE 7410
 ENTRYPOINT ["/usr/local/bin/meerkat-entrypoint"]
