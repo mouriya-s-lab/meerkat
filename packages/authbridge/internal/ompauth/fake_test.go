@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	fakeEnv       = "OMPAUTH_FAKE_OMP"
-	fakeDirEnv    = "OMPAUTH_FAKE_DIR"
-	fakeStepsEnv  = "OMPAUTH_FAKE_STEPS"
-	fakeRPCEnv    = "OMPAUTH_FAKE_RPC_STEPS"
-	fakeMarkerEnv = "OMPAUTH_FAKE_MARKER"
-	markerValue   = "marker-value"
-	inheritedDir  = "/inherited/agent-dir"
+	fakeEnv          = "OMPAUTH_FAKE_OMP"
+	fakeDirEnv       = "OMPAUTH_FAKE_DIR"
+	fakeStepsEnv     = "OMPAUTH_FAKE_STEPS"
+	fakeRPCEnv       = "OMPAUTH_FAKE_RPC_STEPS"
+	fakeMarkerEnv    = "OMPAUTH_FAKE_MARKER"
+	markerValue      = "marker-value"
+	inheritedProfile = "inherited"
 )
 
 type obj = map[string]any
@@ -127,8 +127,8 @@ func runFake() int {
 	argv, _ := json.Marshal(os.Args[1:])
 	_ = os.WriteFile(filepath.Join(dir, prefix+"argv.json"), argv, 0o600)
 	env, _ := json.Marshal(map[string]string{
-		"PI_CODING_AGENT_DIR": os.Getenv("PI_CODING_AGENT_DIR"),
-		"MARKER":              os.Getenv(fakeMarkerEnv),
+		"OMP_PROFILE": os.Getenv("OMP_PROFILE"),
+		"MARKER":      os.Getenv(fakeMarkerEnv),
 	})
 	_ = os.WriteFile(filepath.Join(dir, prefix+"env.json"), env, 0o600)
 	_ = os.WriteFile(filepath.Join(dir, prefix+"pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
@@ -327,8 +327,8 @@ func newFakeWith(t *testing.T, rpcSteps string, steps []step) *fake {
 	t.Setenv(fakeRPCEnv, rpcSteps)
 	t.Setenv(fakeMarkerEnv, markerValue)
 	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
-	t.Setenv("PI_CODING_AGENT_DIR", inheritedDir)
-	f := &fake{t: t, dir: dir, cfg: Config{Bin: exe, AgentDir: agent}}
+	t.Setenv("OMP_PROFILE", inheritedProfile)
+	f := &fake{t: t, dir: dir, cfg: Config{Bin: exe, Profile: agent}}
 	t.Cleanup(f.killSleeper)
 	return f
 }

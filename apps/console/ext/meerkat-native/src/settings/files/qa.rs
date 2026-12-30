@@ -102,7 +102,7 @@ pub fn spec(path: &str) -> Option<FileSpec> {
                     "omp",
                     vec![
                         text("bin", true),
-                        text("agentDir", true),
+                        text("profile", true),
                         text("extension", true),
                         chips("extensions"),
                         positive("readyTimeoutSeconds"),

@@ -7,13 +7,13 @@ import (
 )
 
 const (
-	defaultBin  = "omp"
-	envAgentDir = "PI_CODING_AGENT_DIR"
+	defaultBin = "omp"
+	envProfile = "OMP_PROFILE"
 )
 
 var bootstrapModel = "openai/gpt-5.2"
 
-type Config struct{ Bin, AgentDir string }
+type Config struct{ Bin, Profile string }
 
 type Provider struct {
 	ID, Name                 string
@@ -43,14 +43,14 @@ func (c Config) bin() string {
 }
 
 func (c Config) validate() error {
-	if c.AgentDir == "" {
-		return errors.New("ompauth: agent dir is required")
+	if c.Profile == "" {
+		return errors.New("ompauth: profile is required")
 	}
 	return nil
 }
 
 func (c Config) env() []string {
-	prefix := envAgentDir + "="
+	prefix := envProfile + "="
 	base := os.Environ()
 	env := make([]string, 0, len(base)+1)
 	for _, kv := range base {
@@ -58,5 +58,5 @@ func (c Config) env() []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, prefix+c.AgentDir)
+	return append(env, prefix+c.Profile)
 }

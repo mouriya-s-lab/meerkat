@@ -300,7 +300,7 @@ func orphanFile(recPath string) (*File, bool, error) {
 
 type Spec struct {
 	Model, SystemPrompt   string
-	Tools, PluginTools    []string
+	Tools                 []string
 	SessionDir, Cwd       string
 	ForkFrom              string
 	CompletionTools       []string
@@ -338,7 +338,7 @@ type Runners struct {
 func OMPRunner(o config.OMP) omprpc.Runner {
 	return omprpc.Runner{
 		Bin:             o.Executable,
-		AgentDir:        o.AgentDir,
+		Profile:         o.Profile,
 		Extension:       o.Extension,
 		ExtraExtensions: o.Extensions,
 		ReadyTimeout:    o.ReadyTimeout(),
@@ -381,7 +381,6 @@ func (r *Registry) spec(s Spec, meta json.RawMessage) (agentrpc.Runner, agentrpc
 		MaxContinuePrompts: s.MaxContinuePrompts, MaxDuration: time.Duration(s.SessionTimeoutSeconds) * time.Second,
 	}
 	if !acprpc.IsAgyModel(s.Model) {
-		spec.Tools = slices.Concat(s.Tools, s.PluginTools)
 		spec.Env = []string{
 			"MEERKAT_KIND=" + string(s.Meta.Kind),
 			"MEERKAT_COMPLETION_TOOLS=" + strings.Join(s.CompletionTools, ","),

@@ -20,6 +20,7 @@ import (
 	"github.com/goccy/go-yaml/parser"
 	"github.com/goccy/go-yaml/token"
 	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc"
 )
 
 var MeerkatTools = []string{"meerkat_prewarm_ready", "meerkat_return_facts", "meerkat_reply", "meerkat_replace", "meerkat_escalate"}
@@ -136,7 +137,8 @@ func (r Runtime) SessionTimeout() time.Duration {
 
 type OMP struct {
 	Bin                 string   `yaml:"bin"`
-	AgentDir            string   `yaml:"agentDir"`
+	Profile             string   `yaml:"profile"`
+	ProfileDir          string   `yaml:"-"`
 	Extension           string   `yaml:"extension"`
 	Extensions          []string `yaml:"extensions,omitempty"`
 	ReadyTimeoutSeconds int      `yaml:"readyTimeoutSeconds"`
@@ -512,7 +514,13 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 		f.str("sessionsDir", r.SessionsDir)
 		f.str("checkoutsDir", r.CheckoutsDir)
 		f.str("omp.bin", r.OMP.Bin)
-		f.str("omp.agentDir", r.OMP.AgentDir)
+		if f.str("omp.profile", r.OMP.Profile) {
+			dir, err := omprpc.ProfileDir(r.OMP.Profile)
+			if err != nil {
+				f.errorf("omp.profile", "%v", err)
+			}
+			r.OMP.ProfileDir = dir
+		}
 		f.str("omp.extension", r.OMP.Extension)
 		f.positive("omp.readyTimeoutSeconds", r.OMP.ReadyTimeoutSeconds)
 		f.positive("omp.exitGraceSeconds", r.OMP.ExitGraceSeconds)
@@ -523,7 +531,6 @@ func load(fsys fs.FS, root string, probeHost bool) (*Config, []Violation) {
 		f.optionalPositive("maxConcurrentQuestions", &r.MaxConcurrentQuestions, defaultMaxConcurrentQuestions)
 		r.SessionsDir = resolve(r.SessionsDir)
 		r.CheckoutsDir = resolve(r.CheckoutsDir)
-		r.OMP.AgentDir = resolve(r.OMP.AgentDir)
 		r.OMP.Extension = resolve(r.OMP.Extension)
 		if r.OMP.Extension != "" {
 			f.reference("omp.extension", r.OMP.Extension)

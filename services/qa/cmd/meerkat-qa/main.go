@@ -79,8 +79,8 @@ func run(root string) error {
 		return err
 	}
 	auth := authbridge.Config{
-		AuthDir: resolveAuthDir(cfg.Runtime.OMP.AgentDir),
-		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Bin, AgentDir: cfg.Runtime.OMP.AgentDir},
+		AuthDir: resolveAuthDir(cfg.Runtime.OMP.ProfileDir),
+		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Bin, Profile: cfg.Runtime.OMP.Profile},
 		HasActiveSessions: func(rt authbridge.Runtime) bool {
 			return s.reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
 		},

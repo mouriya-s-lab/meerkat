@@ -23,10 +23,10 @@ type realOpts struct {
 
 type realHarness struct {
 	*harness
-	rec      string
-	agentDir string
-	dataDir  string
-	logs     *syncBuffer
+	rec     string
+	profile string
+	dataDir string
+	logs    *syncBuffer
 }
 
 func newRealHarness(t *testing.T, opts realOpts) *realHarness {
@@ -42,11 +42,11 @@ func newRealHarness(t *testing.T, opts realOpts) *realHarness {
 	logs := captureLogs(t)
 
 	authDir := t.TempDir()
-	agentDir := t.TempDir()
+	profile := t.TempDir()
 	dataDir := t.TempDir()
 	bridge, err := New(Config{
 		AuthDir:           authDir,
-		OMP:               &OMPConfig{Bin: exe, AgentDir: agentDir},
+		OMP:               &OMPConfig{Bin: exe, Profile: profile},
 		Agy:               &AgyConfig{Bin: exe, DataDir: dataDir},
 		HasActiveSessions: opts.hasActive,
 		OnAgyLogout:       opts.onAgyLogout,
@@ -63,11 +63,11 @@ func newRealHarness(t *testing.T, opts realOpts) *realHarness {
 		bridge.Close()
 	})
 	return &realHarness{
-		harness:  &harness{t: t, dir: authDir, bridge: bridge, srv: srv, token: opts.token},
-		rec:      rec,
-		agentDir: agentDir,
-		dataDir:  dataDir,
-		logs:     logs,
+		harness: &harness{t: t, dir: authDir, bridge: bridge, srv: srv, token: opts.token},
+		rec:     rec,
+		profile: profile,
+		dataDir: dataDir,
+		logs:    logs,
 	}
 }
 
@@ -453,8 +453,8 @@ func TestRealAPIKeyImportSendsTheDocumentOnStdinOnly(t *testing.T) {
 	if got := h.mustRecord("import-argv"); got != `["auth","import","-"]` {
 		t.Fatalf("argv = %s", got)
 	}
-	if got := h.mustRecord("import-agentdir"); got != h.agentDir {
-		t.Fatalf("PI_CODING_AGENT_DIR = %q, want %q", got, h.agentDir)
+	if got := h.mustRecord("import-profile"); got != h.profile {
+		t.Fatalf("OMP_PROFILE = %q, want %q", got, h.profile)
 	}
 	if strings.Contains(h.logs.String(), key) {
 		t.Fatalf("api key reached the logs: %s", h.logs.String())
@@ -704,7 +704,7 @@ func TestRealStoreLockExcludesASecondBridgeOnTheSameAuthDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := New(Config{AuthDir: a.dir, OMP: &OMPConfig{Bin: exe, AgentDir: a.agentDir}})
+	other, err := New(Config{AuthDir: a.dir, OMP: &OMPConfig{Bin: exe, Profile: a.profile}})
 	if err != nil {
 		t.Fatalf("second New: %v", err)
 	}

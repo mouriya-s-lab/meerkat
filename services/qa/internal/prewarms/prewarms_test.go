@@ -76,12 +76,12 @@ func TestEvaluateFreshness(t *testing.T) {
 
 func TestOMPSettingsFingerprint(t *testing.T) {
 	dir := t.TempDir()
-	agentDir := filepath.Join(dir, "omp")
+	profileDir := filepath.Join(dir, "omp")
 	prompt := filepath.Join(dir, "prompt.md")
-	settings := filepath.Join(agentDir, "config.yml")
+	settings := filepath.Join(profileDir, "config.yml")
 	writeFile(t, prompt, "you answer questions about the repository\n")
 	writeFile(t, settings, "defaultThinkingLevel: high\n")
-	m := &Manager{cfg: &config.Config{Runtime: config.Runtime{OMP: config.OMP{AgentDir: agentDir}}}}
+	m := &Manager{cfg: &config.Config{Runtime: config.Runtime{OMP: config.OMP{ProfileDir: profileDir}}}}
 	noAgy := func() (string, error) { return "", errors.New("no agy") }
 	p := config.Prewarm{ID: "a.o__r.m", Agent: "a", Repo: "o/r", Branch: "main", Model: "p/m"}
 	a := config.Agent{ID: "a", Prompt: prompt, Tools: []string{"read"}}
@@ -172,7 +172,7 @@ func TestCurrentFingerprintWithoutOMPSettings(t *testing.T) {
 	dir := t.TempDir()
 	prompt := filepath.Join(dir, "prompt.md")
 	writeFile(t, prompt, "you answer questions about the repository\n")
-	m := &Manager{cfg: &config.Config{Runtime: config.Runtime{OMP: config.OMP{AgentDir: filepath.Join(dir, "omp")}}}}
+	m := &Manager{cfg: &config.Config{Runtime: config.Runtime{OMP: config.OMP{ProfileDir: filepath.Join(dir, "omp")}}}}
 	_, err := m.currentFingerprint(config.Prewarm{Model: "p/m"}, config.Agent{Prompt: prompt}, nil)
 	if !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), "omp settings: ") {
 		t.Fatalf("err = %v, want omp settings: <not exist>", err)
@@ -229,10 +229,10 @@ func newTestManager(t *testing.T, root string) *Manager {
 	if err := os.WriteFile(prompt, []byte("prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	agentDir := filepath.Join(root, "omp")
-	writeFile(t, filepath.Join(agentDir, "config.yml"), "defaultThinkingLevel: high\n")
+	profileDir := filepath.Join(root, "omp")
+	writeFile(t, filepath.Join(profileDir, "config.yml"), "defaultThinkingLevel: high\n")
 	cfg := &config.Config{
-		Runtime:  config.Runtime{SessionsDir: filepath.Join(root, "sessions"), MaxConcurrentWarmups: 1, OMP: config.OMP{AgentDir: agentDir}},
+		Runtime:  config.Runtime{SessionsDir: filepath.Join(root, "sessions"), MaxConcurrentWarmups: 1, OMP: config.OMP{ProfileDir: profileDir}},
 		Agents:   []config.Agent{{ID: "a", Prompt: prompt}},
 		Prewarms: []config.Prewarm{{ID: testPrewarm, Agent: "a", Repo: "o/r", Branch: "main", Model: "m"}},
 		Goals:    config.Goals{Prewarm: config.Goal{CompletionTools: []string{"meerkat_prewarm_ready"}}},

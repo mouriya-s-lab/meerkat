@@ -114,8 +114,8 @@ func runDaemon(ctx context.Context, root string) error {
 	}
 	reg := sessions.NewRegistry(runners)
 	auth := authbridge.Config{
-		AuthDir: resolveAuthDir(cfg.Runtime.OMP.AgentDir),
-		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Executable, AgentDir: cfg.Runtime.OMP.AgentDir},
+		AuthDir: resolveAuthDir(cfg.Runtime.OMP.ProfileDir),
+		OMP:     &authbridge.OMPConfig{Bin: cfg.Runtime.OMP.Executable, Profile: cfg.Runtime.OMP.Profile},
 		HasActiveSessions: func(rt authbridge.Runtime) bool {
 			return reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
 		},

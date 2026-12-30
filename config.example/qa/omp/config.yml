@@ -2,6 +2,25 @@ task:
   maxRecursionDepth: 0
 ask:
   enabled: false
+bash:
+  enabled: false
+eval:
+  py: false
+  js: false
+find:
+  enabled: "off"
+web_search:
+  enabled: false
+astEdit:
+  enabled: false
+debug:
+  enabled: false
+todo:
+  enabled: false
+tools:
+  approval:
+    edit: deny
+    write: deny
 retry:
   enabled: true
   maxRetries: 20

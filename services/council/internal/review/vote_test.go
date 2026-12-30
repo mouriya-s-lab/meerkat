@@ -165,7 +165,7 @@ func voteRun(t *testing.T, dir string, rec *voteRecorder, models map[string]stri
 		}
 	}
 	cfg.Runtime.SessionsDir = filepath.Join(dir, "sessions")
-	cfg.Runtime.OMP = config.OMP{Executable: exe, AgentDir: dir, Extension: "unused", ReadyTimeoutSeconds: 30, ExitGraceSeconds: 5}
+	cfg.Runtime.OMP = config.OMP{Executable: exe, Profile: "meerkat-council", Extension: "unused", ReadyTimeoutSeconds: 30, ExitGraceSeconds: 5}
 	cfg.Runtime.MaxContinuePrompts = 0
 	cfg.Runtime.SessionTimeoutSeconds = 120
 	r := New(cfg, &draftGitHub{}, github.Project{}, sessions.NewRegistry(sessions.Runners{OMP: sessions.OMPRunner(cfg.Runtime.OMP)}), rec)

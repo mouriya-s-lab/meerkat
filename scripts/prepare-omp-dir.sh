@@ -21,11 +21,11 @@ command -v yq >/dev/null || { echo "prepare-omp-dir: yq (mikefarah/yq v4) is req
 [ -f "$runtime" ] || { echo "prepare-omp-dir: $runtime not found" >&2; exit 1; }
 [ -f "$source_config" ] || { echo "prepare-omp-dir: $source_config not found" >&2; exit 1; }
 
-agent_dir=$(yq -e '.omp.agentDir' "$runtime")
-case "$agent_dir" in
-	/*) ;;
-	*) echo "prepare-omp-dir: omp.agentDir must be absolute, got '$agent_dir'" >&2; exit 1 ;;
+profile=$(yq -e '.omp.profile' "$runtime")
+case "$profile" in
+	default | [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*) echo "prepare-omp-dir: omp.profile must be a named omp profile, got '$profile'" >&2; exit 1 ;;
 esac
+agent_dir=$HOME/.omp/profiles/$profile/agent
 
 mkdir -p "$agent_dir"
 cp "$source_config" "$agent_dir/config.yml"

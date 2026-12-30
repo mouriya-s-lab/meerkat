@@ -17,7 +17,7 @@ func TestRunnerRunsAFreshSessionAndAForkThroughOmp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := Runner{Bin: exe, AgentDir: t.TempDir(), Extension: "/ext", ReadyTimeout: 10 * time.Second, ExitGrace: 5 * time.Second}
+	r := Runner{Bin: exe, Profile: "meerkat-test", Extension: "/ext", ReadyTimeout: 10 * time.Second, ExitGrace: 5 * time.Second}
 	dir := t.TempDir()
 	spec := agentrpc.SessionSpec{
 		Model: "p/m", SessionDir: dir, Opening: "open", Continue: "go on",
@@ -81,7 +81,6 @@ func TestRunnerArgsExtraExtensions(t *testing.T) {
 		"--session-dir", "/sessions",
 		"--model", "p/m",
 		"--system-prompt", "/prompt.md",
-		"--tools", "read,grep",
 		"--trusted-extension", "/ext/main.ts",
 		"--no-skills", "--no-rules", "--no-lsp",
 	}
@@ -100,7 +99,6 @@ func TestRunnerArgsExtraExtensions(t *testing.T) {
 		"--session-dir", "/sessions",
 		"--model", "p/m",
 		"--system-prompt", "/prompt.md",
-		"--tools", "read,grep",
 		"--trusted-extension", "/ext/main.ts",
 		"--trusted-extension", "/ext/pool-router.ts",
 		"--trusted-extension", "/ext/audit",
@@ -108,5 +106,37 @@ func TestRunnerArgsExtraExtensions(t *testing.T) {
 	}
 	if got := withExtra.Args(spec); !slices.Equal(got, wantExtra) {
 		t.Fatalf("populated ExtraExtensions args = %q, want %q", got, wantExtra)
+	}
+}
+
+func TestProfileDirRejectsNamesOutsideTheProfilesDirectory(t *testing.T) {
+	t.Setenv("HOME", "/home/meerkat")
+	if got, err := ProfileDir("meerkat-qa"); err != nil || got != "/home/meerkat/.omp/profiles/meerkat-qa/agent" {
+		t.Fatalf("ProfileDir = %q, %v", got, err)
+	}
+	for _, name := range []string{"", "default", "..", "../agent", "/abs", "a b"} {
+		if got, err := ProfileDir(name); err == nil {
+			t.Fatalf("ProfileDir(%q) = %q, want an error", name, got)
+		}
+	}
+}
+
+func TestRunnerArgsForkInheritsModelAndPrompt(t *testing.T) {
+	spec := agentrpc.SessionSpec{
+		SessionDir:       "/sessions",
+		Model:            "p/m",
+		SystemPromptFile: "/prompt.md",
+		Tools:            []string{"read", "grep"},
+		ForkFrom:         "/sessions/prewarm.jsonl",
+	}
+	want := []string{
+		"--mode", "rpc",
+		"--session-dir", "/sessions",
+		"--fork", "/sessions/prewarm.jsonl",
+		"--trusted-extension", "/ext/main.ts",
+		"--no-skills", "--no-rules", "--no-lsp",
+	}
+	if got := (Runner{Extension: "/ext/main.ts"}).Args(spec); !slices.Equal(got, want) {
+		t.Fatalf("fork args = %q, want %q", got, want)
 	}
 }

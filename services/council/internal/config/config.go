@@ -23,6 +23,7 @@ import (
 	"github.com/goccy/go-yaml/token"
 
 	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
+	"github.com/mouriya-s-lab/meerkat/packages/omprpc"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
@@ -109,7 +110,8 @@ func (d Daemon) ShutdownTimeout() time.Duration {
 
 type OMP struct {
 	Executable          string   `yaml:"executable"`
-	AgentDir            string   `yaml:"agentDir"`
+	Profile             string   `yaml:"profile"`
+	ProfileDir          string   `yaml:"-"`
 	Extension           string   `yaml:"extension"`
 	Extensions          []string `yaml:"extensions,omitempty"`
 	ReadyTimeoutSeconds int      `yaml:"readyTimeoutSeconds"`
@@ -261,16 +263,10 @@ const (
 var SessionKinds = []SessionKind{KindDraft, KindVote, KindRevise, KindArbitrate}
 
 const (
-	ToolReadIssue  = "meerkat_read_issue"
-	ToolLookupRepo = "meerkat_lookup_repo"
-	ToolDraft      = "meerkat_draft"
-	ToolVote       = "meerkat_vote"
-	ToolRuling     = "meerkat_ruling"
+	ToolDraft  = "meerkat_draft"
+	ToolVote   = "meerkat_vote"
+	ToolRuling = "meerkat_ruling"
 )
-
-func (k SessionKind) PluginTools() []string {
-	return append([]string{ToolReadIssue, ToolLookupRepo}, k.completionCapable()...)
-}
 
 func (k SessionKind) completionCapable() []string {
 	switch k {
@@ -560,7 +556,13 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		f.str("checkoutDir", r.CheckoutDir)
 		f.url("qaURL", r.QAURL)
 		f.str("omp.executable", r.OMP.Executable)
-		f.str("omp.agentDir", r.OMP.AgentDir)
+		if f.str("omp.profile", r.OMP.Profile) {
+			dir, err := omprpc.ProfileDir(r.OMP.Profile)
+			if err != nil {
+				f.errorf("omp.profile", "%v", err)
+			}
+			r.OMP.ProfileDir = dir
+		}
 		f.str("omp.extension", r.OMP.Extension)
 		f.positive("omp.readyTimeoutSeconds", r.OMP.ReadyTimeoutSeconds)
 		f.positive("omp.exitGraceSeconds", r.OMP.ExitGraceSeconds)
@@ -569,7 +571,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		r.App.WebhookSecretFile = resolve(r.App.WebhookSecretFile)
 		r.SessionsDir = resolve(r.SessionsDir)
 		r.CheckoutDir = resolve(r.CheckoutDir)
-		r.OMP.AgentDir = resolve(r.OMP.AgentDir)
 		r.OMP.Extension = resolve(r.OMP.Extension)
 		for i, ext := range r.OMP.Extensions {
 			if f.str(fmt.Sprintf("omp.extensions[%d]", i), ext) {

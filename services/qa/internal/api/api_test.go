@@ -328,7 +328,7 @@ func TestGetPrewarmsReturnsFreshnessDeltaForkReadAndConfigCheckValidatesIncremen
 	if err != nil {
 		t.Fatal(err)
 	}
-	settingsBytes, err := os.ReadFile(filepath.Join(cfg.Runtime.OMP.AgentDir, "config.yml"))
+	settingsBytes, err := os.ReadFile(filepath.Join(cfg.Runtime.OMP.ProfileDir, "config.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

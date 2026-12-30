@@ -168,7 +168,7 @@ fn runtime() -> FileSpec {
                 "omp",
                 vec![
                     text("omp.executable", true),
-                    text("omp.agentDir", true),
+                    text("omp.profile", true),
                     text("omp.extension", true),
                     chips("omp.extensions"),
                     positive("omp.readyTimeoutSeconds"),

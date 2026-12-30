@@ -252,15 +252,15 @@ func TestLoginExitWithoutResponse(t *testing.T) {
 }
 
 func TestStartLoginValidation(t *testing.T) {
-	if _, err := StartLogin(testCtx(t), Config{Bin: "/nonexistent/omp", AgentDir: t.TempDir()}, ""); err == nil || strings.Contains(err.Error(), "start") {
+	if _, err := StartLogin(testCtx(t), Config{Bin: "/nonexistent/omp", Profile: t.TempDir()}, ""); err == nil || strings.Contains(err.Error(), "start") {
 		t.Fatalf("empty provider error = %v", err)
 	}
-	if _, err := StartLogin(testCtx(t), Config{Bin: "/nonexistent/omp"}, "anthropic"); err == nil || !strings.Contains(err.Error(), "agent dir") {
-		t.Fatalf("empty agent dir error = %v", err)
+	if _, err := StartLogin(testCtx(t), Config{Bin: "/nonexistent/omp"}, "anthropic"); err == nil || !strings.Contains(err.Error(), "profile") {
+		t.Fatalf("empty profile error = %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	l, err := StartLogin(ctx, Config{Bin: "/nonexistent/omp", AgentDir: t.TempDir()}, "anthropic")
+	l, err := StartLogin(ctx, Config{Bin: "/nonexistent/omp", Profile: t.TempDir()}, "anthropic")
 	if l != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled context: login = %v, err = %v", l, err)
 	}

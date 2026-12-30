@@ -473,7 +473,6 @@ export const prepareSmokeConfig = (dir: string, sourceDir = "config.example"): v
     runtime.checkoutDir = "/var/lib/meerkat-council/checkouts";
     runtime.qaURL = "http://qa:7410";
     const omp = mapping(runtime.omp, "council/runtime.yaml omp");
-    omp.agentDir = "/var/lib/meerkat-council/omp";
     omp.extension = "/opt/meerkat-council/plugin/index.ts";
   });
   rewriteRuntime(join(dir, "qa/runtime.yaml"), (runtime) => {
@@ -481,7 +480,6 @@ export const prepareSmokeConfig = (dir: string, sourceDir = "config.example"): v
     runtime.sessionsDir = "/var/lib/meerkat-qa/sessions";
     runtime.checkoutsDir = "/var/lib/meerkat-qa/checkouts";
     const omp = mapping(runtime.omp, "qa/runtime.yaml omp");
-    omp.agentDir = "/var/lib/meerkat-qa/omp";
     omp.extension = "/opt/meerkat-qa/plugin/index.ts";
   });
   mkdirSync(join(dir, ".git"));
@@ -755,8 +753,8 @@ const runContainerSmoke = async (): Promise<number> => {
     );
 
     for (const [name, agentDir] of [
-      [daemon, "/var/lib/meerkat-council/omp"],
-      [qa, "/var/lib/meerkat-qa/omp"],
+      [daemon, "/root/.omp/profiles/meerkat-council/agent"],
+      [qa, "/root/.omp/profiles/meerkat-qa/agent"],
     ] as const) {
       const probe = capture([
         "docker",
