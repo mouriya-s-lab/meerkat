@@ -402,8 +402,8 @@ describe("release.yml", () => {
     expect(script).toContain('environment: "meerkat"');
     expect(script).toContain("required_contexts: []");
     expect(script).toContain("auto_merge: false");
-    expect(script).toContain('"meerkat-qa": "\\($registry)/meerkat-qa:\\($tag)"');
-    expect(script).not.toContain("meerkat-guardians");
+    const imageRefs = [...script.matchAll(/"(meerkat-[a-z]+)": "\\\(\$registry\)\/\1:\\\(\$tag\)"/g)].map((match) => match[1]);
+    expect(imageRefs.sort()).toEqual([...images].sort());
   });
 
   test("only the publishing and deployment jobs hold write permissions", () => {
@@ -482,9 +482,14 @@ describe("mise and the fast gate", () => {
       ...shellScripts.map((path) => `.: sh -n ${path}`),
     ]);
     expect(images).toEqual(["meerkat-council", "meerkat-qa", "meerkat-web"]);
-    expect(goModules).toHaveLength(6);
-    expect(goModules).toContain("services/qa");
-    expect(goModules).not.toContain("services/guardians");
+    expect(goModules).toEqual([
+      "packages/omprpc",
+      "packages/agentrpc",
+      "packages/acprpc",
+      "packages/authbridge",
+      "services/council",
+      "services/qa",
+    ]);
     for (const image of images) expect(shellScripts).toContain(`deploy/images/${image}/entrypoint.sh`);
   });
 });
@@ -555,7 +560,7 @@ describe("container smoke configuration", () => {
         "council/runtime.yaml",
       );
       expect(council.qaURL).toBe("http://qa:7410");
-      expect(council.guardiansURL).toBeUndefined();
+      expect(Object.keys(council).filter((key) => key.endsWith("URL"))).toEqual(["qaURL"]);
 
       const qa = asNode(
         Bun.YAML.parse(readFileSync(join(smokeConfig, "qa/runtime.yaml"), "utf8")),
