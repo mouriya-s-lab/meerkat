@@ -17,8 +17,6 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
-// errCrash is the fake's kill -9: the mutation that hits the budget is not applied and every
-// later call fails.
 var errCrash = errors.New("crashed")
 
 type fakeIssue struct {
@@ -30,19 +28,19 @@ type fakeIssue struct {
 	reason   github.CloseReason
 	comments []string
 	parent   string
-	item     map[string]string // Project field values by field name; nil when not in the Project
+	item     map[string]string
 	itemID   string
 }
 
 type fakeGitHub struct {
-	issues  map[string]*fakeIssue // by lower-case ref
-	files   map[string]string     // agenda repository default branch: path -> content
+	issues  map[string]*fakeIssue
+	files   map[string]string
 	commits int
-	budget  int // mutations left before the crash; -1 never crashes
+	budget  int
 	crashed bool
 	project github.Project
-	fields  map[string]string // field id -> field name
-	options map[string]string // option id -> option name
+	fields  map[string]string
+	options map[string]string
 }
 
 func key(repo string, n int) string { return strings.ToLower(fmt.Sprintf("%s#%d", repo, n)) }
@@ -55,7 +53,6 @@ func (f *fakeGitHub) issue(repo string, n int) (*fakeIssue, error) {
 	return is, nil
 }
 
-// mutate spends one unit of the crash budget.
 func (f *fakeGitHub) mutate() error {
 	if f.crashed {
 		return errCrash
@@ -97,7 +94,6 @@ func (f *fakeGitHub) CommentMarkers(_ context.Context, repo string, n int, fn fu
 		return err
 	}
 	for _, b := range is.comments {
-		// Malformed markers are skipped; only fn errors abort.
 		if m, err := markers.Parse(b); err == nil {
 			if err := fn(m); err != nil {
 				return err
@@ -236,7 +232,6 @@ func (f *fakeGitHub) CommitFiles(_ context.Context, _, _, _ string, files map[st
 	return fmt.Sprintf("sha%d", f.commits), nil
 }
 
-// state renders everything a publish can change, for comparing runs.
 func (f *fakeGitHub) state() string {
 	var b strings.Builder
 	for _, k := range slices.Sorted(maps.Keys(f.issues)) {
@@ -302,37 +297,34 @@ func mustComment(t *testing.T, text string, m markers.Marker) string {
 	return c
 }
 
-// humanScenario: human issue #20 raised from ask 77 on code#3, final draft v1 with a passed row
-// delivering to the code repository (it replaces code#3), a rejected row, and supersedes of an
-// agenda issue (#21) and a human issue (#22, refused).
-func humanScenario(t *testing.T, cfg *config.Config) (*fakeGitHub, Publication) {
+func userScenario(t *testing.T, cfg *config.Config) (*fakeGitHub, Publication) {
 	t.Helper()
 	p, fields, options := testProject(cfg)
 	fo := cfg.Project.Fields
-	esc := mustComment(t, "raised from an ask", markers.Escalation{Issue: codeRepo + "#3", Ask: 77})
+	esc := mustComment(t, "raised from a question", markers.Escalation{Issue: codeRepo + "#3", Question: 77})
 	draft := markers.Draft{
 		Version: 1,
 		Rows: []markers.Row{
-			{ID: "D20-01", What: "count", Where: "main.go", How: "add", Tradeoff: "none", Category: "c", Deliver: &markers.Deliver{Repo: codeRepo, Title: "notes count", Body: "add notes count"}},
-			{ID: "D20-02", What: "other", Where: "x", How: "y", Tradeoff: "z", Category: "c", Deliver: &markers.Deliver{Repo: codeRepo, Title: "other", Body: "b"}},
+			{ID: "D20-01", What: "count", Where: "main.go", How: "add", Tradeoff: "none", Category: "需求", Deliver: &markers.Deliver{Repo: codeRepo, Title: "notes count", Body: "add notes count"}},
+			{ID: "D20-02", What: "other", Where: "x", How: "y", Tradeoff: "z", Category: "技术", Deliver: &markers.Deliver{Repo: codeRepo, Title: "other", Body: "b"}},
 		},
 		Supersedes: []string{agendaRepo + "#21", agendaRepo + "#22"},
-		Settle:     &markers.Settle{Kind: markers.SettleReplace, Text: "replace it"},
+		Resolve:    &markers.Resolve{Kind: markers.ResolveReplace, Text: "replace it"},
 	}
 	vote := markers.Vote{Seat: "Argon", Version: 1, Rows: []markers.VoteRow{{Row: "D20-01", Choice: markers.ChoiceApprove}, {Row: "D20-02", Choice: markers.ChoiceApprove}}}
 	gh := &fakeGitHub{
 		budget: -1, project: p, fields: fields, options: options, files: map[string]string{},
 		issues: map[string]*fakeIssue{
-			key(agendaRepo, 20): {repo: agendaRepo, number: 20, title: "human", body: "please\n\n" + esc, itemID: "item-20",
-				item:     map[string]string{fo.Kind.Name: fo.Kind.Options.Human, fo.Status.Name: fo.Status.Options.InProgress},
-				comments: []string{mustComment(t, "draft", draft), mustComment(t, "vote", vote)}},
+			key(agendaRepo, 20): {repo: agendaRepo, number: 20, title: "user", body: "please\n\n" + esc, itemID: "item-20",
+				item:     map[string]string{fo.Kind.Name: fo.Kind.Options.User, fo.Status.Name: fo.Status.Options.InProgress},
+				comments: []string{mustComment(t, DraftText(draft), draft), mustComment(t, "vote", vote)}},
 			key(agendaRepo, 21): {repo: agendaRepo, number: 21, title: "old", itemID: "item-21",
-				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Agenda, fo.Status.Name: fo.Status.Options.Todo}},
-			key(agendaRepo, 22): {repo: agendaRepo, number: 22, title: "other human", itemID: "item-22",
-				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Human, fo.Status.Name: fo.Status.Options.Todo}},
+				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Proposal, fo.Status.Name: fo.Status.Options.Todo}},
+			key(agendaRepo, 22): {repo: agendaRepo, number: 22, title: "other user", itemID: "item-22",
+				item: map[string]string{fo.Kind.Name: fo.Kind.Options.User, fo.Status.Name: fo.Status.Options.Todo}},
 			key(codeRepo, 3): {repo: codeRepo, number: 3, title: "impl", itemID: "item-c3",
 				item:     map[string]string{fo.Kind.Name: fo.Kind.Options.Implementation, fo.Status.Name: fo.Status.Options.InProgress},
-				comments: []string{"<!-- meerkat:ask {\"v\":1,\"tier\":\"complex\",\"session\":\"s\"} -->"}},
+				comments: []string{"<!-- meerkat:question {\"v\":1,\"tier\":\"complex\",\"session\":\"s\"} -->"}},
 		},
 	}
 	rows := []markers.DecisionRow{
@@ -353,19 +345,22 @@ func markersOf(t *testing.T, bodies []string) []markers.Marker {
 	return ms
 }
 
-func TestPublishHumanReplace(t *testing.T) {
+func TestPublishUserReplace(t *testing.T) {
 	cfg := loadConfig(t)
 	cfg.Council.Archive = &config.Archive{Decisions: "decisions", Votes: "votes"}
-	gh, pub := humanScenario(t, cfg)
+	gh, pub := userScenario(t, cfg)
 	tl := New(cfg, gh, gh.project)
 	if err := tl.Publish(context.Background(), pub); err != nil {
 		t.Fatal(err)
 	}
 	fo := cfg.Project.Fields
 
-	h := gh.issues[key(agendaRepo, 20)]
+	u := gh.issues[key(agendaRepo, 20)]
+	if draftComment := u.comments[0]; !strings.Contains(draftComment, "取代的旧议题：") || !strings.Contains(draftComment, "提问的处理方式：replace") {
+		t.Errorf("draft comment prose wrong: %q", draftComment)
+	}
 	var decs []markers.Decision
-	for _, m := range markersOf(t, h.comments) {
+	for _, m := range markersOf(t, u.comments) {
 		if d, ok := m.(markers.Decision); ok {
 			decs = append(decs, d)
 		}
@@ -375,34 +370,34 @@ func TestPublishHumanReplace(t *testing.T) {
 		t.Fatalf("decisions = %+v", decs)
 	}
 	for _, r := range decs[0].Rows {
-		if !strings.HasSuffix(r.Reason, "; supersede "+agendaRepo+"#22 refused: a human issue") {
+		if !strings.HasSuffix(r.Reason, "; supersede "+agendaRepo+"#22 refused: a user issue") {
 			t.Errorf("row %s reason %q lacks the refusal", r.Row, r.Reason)
 		}
 	}
-	if last := h.comments[len(h.comments)-1]; !strings.Contains(last, "未变更：supersede "+agendaRepo+"#22 refused: a human issue") {
-		t.Errorf("decision prose lacks the refusal line: %q", last)
+	if last := u.comments[len(u.comments)-1]; !strings.Contains(last, "取代的旧议题："+agendaRepo+"#21") || !strings.Contains(last, "未取代：supersede "+agendaRepo+"#22 refused: a user issue") {
+		t.Errorf("decision prose lacks expected lines: %q", last)
 	}
-	if !h.closed || h.reason != github.Completed || h.item[fo.Status.Name] != fo.Status.Options.Done {
-		t.Errorf("agenda closed=%t reason=%s item=%v", h.closed, h.reason, h.item)
+	if !u.closed || u.reason != github.Completed || u.item[fo.Status.Name] != fo.Status.Options.Done {
+		t.Errorf("agenda closed=%t reason=%s item=%v", u.closed, u.reason, u.item)
 	}
 
 	ni := gh.issues[key(codeRepo, 4)]
 	if ni == nil || ni.parent != key(agendaRepo, 20) || ni.title != "notes count" {
 		t.Fatalf("implementation issue = %+v", ni)
 	}
-	if ni.item[fo.Kind.Name] != fo.Kind.Options.Implementation || ni.item[fo.Status.Name] != fo.Status.Options.Todo || ni.item[fo.Proposer.Name] != fo.Proposer.Options.CouncilSeat {
+	if ni.item[fo.Kind.Name] != fo.Kind.Options.Implementation || ni.item[fo.Status.Name] != fo.Status.Options.Todo || ni.item[fo.Proposer.Name] != fo.Proposer.Options.Coordination {
 		t.Errorf("implementation item = %v", ni.item)
 	}
 	m, err := markers.Parse(ni.body)
-	if rep, ok := m.(markers.Replaces); err != nil || !ok || rep.Old != codeRepo+"#3" || rep.Ask == nil || *rep.Ask != 77 {
+	if rep, ok := m.(markers.Replaces); err != nil || !ok || rep.Old != codeRepo+"#3" || rep.Question == nil || *rep.Question != 77 {
 		t.Errorf("implementation body marker = %#v, %v", m, err)
 	}
 	link, _ := cfg.Council.LaunchLink.Link(codeRepo, 4, cfg.Repos.Code[0].Cwd)
-	if !strings.Contains(ni.body, link) || !strings.Contains(ni.body, agendaRepo+"#20") {
-		t.Errorf("implementation body lacks the numbered link %s or the agenda: %q", link, ni.body)
+	if !strings.Contains(ni.body, link) || !strings.Contains(ni.body, agendaRepo+"#20") || !strings.Contains(ni.body, "提问 77") {
+		t.Errorf("implementation body lacks the numbered link %s or agenda: %q", link, ni.body)
 	}
-	if u, _ := url.Parse(link); u.Path != "/"+codeRepo+"/issues/4" {
-		t.Errorf("link path %s", u.Path)
+	if parsed, _ := url.Parse(link); parsed.Path != "/"+codeRepo+"/issues/4" {
+		t.Errorf("link path %s", parsed.Path)
 	}
 	if gh.issues[key(codeRepo, 5)] != nil {
 		t.Error("the rejected row got an implementation issue")
@@ -413,8 +408,11 @@ func TestPublishHumanReplace(t *testing.T) {
 		!slices.ContainsFunc(markersOf(t, old.comments), func(m markers.Marker) bool { return m == markers.Superseded{By: agendaRepo + "#20"} }) {
 		t.Errorf("superseded issue = %+v", old)
 	}
-	if hu := gh.issues[key(agendaRepo, 22)]; hu.closed || len(hu.comments) != 0 {
-		t.Errorf("refused human issue changed: %+v", hu)
+	if len(old.comments) == 0 || !strings.Contains(old.comments[0], "本议题已被用户议题 "+agendaRepo+"#20 取代，不再评审。") {
+		t.Errorf("superseded prose = %q", old.comments)
+	}
+	if otherUser := gh.issues[key(agendaRepo, 22)]; otherUser.closed || len(otherUser.comments) != 0 {
+		t.Errorf("refused user issue changed: %+v", otherUser)
 	}
 
 	c3 := gh.issues[key(codeRepo, 3)]
@@ -422,8 +420,11 @@ func TestPublishHumanReplace(t *testing.T) {
 	if len(ms) != 1 || !c3.closed || c3.reason != github.NotPlanned || c3.item[fo.Status.Name] != fo.Status.Options.Superseded {
 		t.Fatalf("escalated issue = %+v", c3)
 	}
-	if r, ok := ms[0].(markers.Replaced); !ok || r.By != impl || r.Ask == nil || *r.Ask != 77 {
+	if r, ok := ms[0].(markers.Replaced); !ok || r.By != impl || r.Question == nil || *r.Question != 77 {
 		t.Errorf("replaced = %#v", ms[0])
+	}
+	if !strings.Contains(c3.comments[1], "处理提问 77") {
+		t.Errorf("replaced prose = %q", c3.comments[1])
 	}
 
 	if gh.commits != 1 || !strings.Contains(gh.files["decisions/D20.md"], "D20-01") || !strings.Contains(gh.files["votes/D20/Argon.md"], "Argon") || len(gh.files) != 2 {
@@ -441,7 +442,7 @@ func TestPublishHumanReplace(t *testing.T) {
 
 func TestPublishCanonicalizesTheDeliverRepo(t *testing.T) {
 	cfg := loadConfig(t)
-	gh, pub := humanScenario(t, cfg)
+	gh, pub := userScenario(t, cfg)
 	for i := range pub.Draft.Rows {
 		d := *pub.Draft.Rows[i].Deliver
 		d.Repo = "  " + strings.ToUpper(codeRepo) + "\t"
@@ -471,18 +472,16 @@ func TestPublishCanonicalizesTheDeliverRepo(t *testing.T) {
 	}
 }
 
-// TestPublishCrashReplay kills the publish at every mutation and finishes it with a second run;
-// the end state must equal an uninterrupted publish.
 func TestPublishCrashReplay(t *testing.T) {
 	cfg := loadConfig(t)
 	cfg.Council.Archive = &config.Archive{Decisions: "decisions", Votes: "votes"}
-	ref, pub := humanScenario(t, cfg)
+	ref, pub := userScenario(t, cfg)
 	if err := New(cfg, ref, ref.project).Publish(context.Background(), pub); err != nil {
 		t.Fatal(err)
 	}
 	want := ref.state()
 	for n := 0; ; n++ {
-		gh, pub := humanScenario(t, cfg)
+		gh, pub := userScenario(t, cfg)
 		gh.budget = n
 		tl := New(cfg, gh, gh.project)
 		err := tl.Publish(context.Background(), pub)
@@ -509,17 +508,17 @@ func TestPublishWithdrawnReply(t *testing.T) {
 	cfg := loadConfig(t)
 	p, fields, options := testProject(cfg)
 	fo := cfg.Project.Fields
-	esc := mustComment(t, "raised", markers.Escalation{Issue: codeRepo + "#3", Ask: 5})
-	draft := markers.Draft{Version: 2, Rows: []markers.Row{{ID: "D9-01", What: "w", Where: "p", How: "h", Tradeoff: "t", Category: "c",
+	esc := mustComment(t, "raised", markers.Escalation{Issue: codeRepo + "#3", Question: 5})
+	draft := markers.Draft{Version: 2, Rows: []markers.Row{{ID: "D9-01", What: "w", Where: "p", How: "h", Tradeoff: "t", Category: "需求",
 		Deliver: &markers.Deliver{Repo: codeRepo, Title: "t", Body: "b"}}}, Supersedes: []string{agendaRepo + "#21"},
-		Settle: &markers.Settle{Kind: markers.SettleReplace, Text: "no longer needed"}, Withdrawn: new("dropped")}
+		Resolve: &markers.Resolve{Kind: markers.ResolveReplace, Text: "no longer needed"}, Withdrawn: new("dropped")}
 	gh := &fakeGitHub{
 		budget: -1, project: p, fields: fields, options: options, files: map[string]string{},
 		issues: map[string]*fakeIssue{
-			key(agendaRepo, 9): {repo: agendaRepo, number: 9, title: "agenda", body: esc, itemID: "item-9",
-				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Agenda, fo.Status.Name: fo.Status.Options.InProgress}},
+			key(agendaRepo, 9): {repo: agendaRepo, number: 9, title: "proposal", body: esc, itemID: "item-9",
+				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Proposal, fo.Status.Name: fo.Status.Options.InProgress}},
 			key(agendaRepo, 21): {repo: agendaRepo, number: 21, itemID: "item-21",
-				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Agenda, fo.Status.Name: fo.Status.Options.Todo}},
+				item: map[string]string{fo.Kind.Name: fo.Kind.Options.Proposal, fo.Status.Name: fo.Status.Options.Todo}},
 			key(codeRepo, 3): {repo: codeRepo, number: 3},
 		},
 	}
@@ -539,12 +538,12 @@ func TestPublishWithdrawnReply(t *testing.T) {
 	if len(ms) != 1 || c3.closed {
 		t.Fatalf("escalated issue = %+v", c3)
 	}
-	if r, ok := ms[0].(markers.Reply); !ok || r.Ask != 5 || r.Decision == nil || *r.Decision != agendaRepo+"#9" ||
+	if r, ok := ms[0].(markers.Reply); !ok || r.Question != 5 || r.Decision == nil || *r.Decision != agendaRepo+"#9" ||
 		!strings.Contains(c3.comments[0], "no longer needed") || !strings.Contains(c3.comments[0], "| D9-01 | withdrawn |") {
 		t.Errorf("reply = %#v %q", ms[0], c3.comments[0])
 	}
 	if old := gh.issues[key(agendaRepo, 21)]; old.closed || len(old.comments) != 0 {
-		t.Errorf("a non-human issue superseded %+v", old)
+		t.Errorf("a non-user issue superseded %+v", old)
 	}
 	a := gh.issues[key(agendaRepo, 9)]
 	ds := markersOf(t, a.comments)
@@ -559,9 +558,6 @@ func TestPublishWithdrawnReply(t *testing.T) {
 	}
 }
 
-// TestPublishBlankDeliverField: a passed row whose deliver has a blank title fails the publish
-// with an error naming the row and the field, before any GitHub write; an earlier valid row's
-// issue must not exist either.
 func TestPublishBlankDeliverField(t *testing.T) {
 	cfg := loadConfig(t)
 	p, fields, options := testProject(cfg)
@@ -569,8 +565,8 @@ func TestPublishBlankDeliverField(t *testing.T) {
 	draft := markers.Draft{
 		Version: 1,
 		Rows: []markers.Row{
-			{ID: "D5-01", What: "fine", Where: "x", How: "y", Tradeoff: "z", Category: "c", Deliver: &markers.Deliver{Repo: codeRepo, Title: "fine", Body: "b"}},
-			{ID: "D5-02", What: "blank", Where: "x", How: "y", Tradeoff: "z", Category: "c", Deliver: &markers.Deliver{Repo: codeRepo, Title: "  ", Body: "b"}},
+			{ID: "D5-01", What: "fine", Where: "x", How: "y", Tradeoff: "z", Category: "需求", Deliver: &markers.Deliver{Repo: codeRepo, Title: "fine", Body: "b"}},
+			{ID: "D5-02", What: "blank", Where: "x", How: "y", Tradeoff: "z", Category: "技术", Deliver: &markers.Deliver{Repo: codeRepo, Title: "  ", Body: "b"}},
 		},
 		Supersedes: []string{},
 	}
@@ -578,8 +574,8 @@ func TestPublishBlankDeliverField(t *testing.T) {
 	gh := &fakeGitHub{
 		budget: -1, project: p, fields: fields, options: options, files: map[string]string{},
 		issues: map[string]*fakeIssue{
-			key(agendaRepo, 5): {repo: agendaRepo, number: 5, title: "agenda", body: "needs work", itemID: "item-5",
-				item:     map[string]string{fo.Kind.Name: fo.Kind.Options.Agenda, fo.Status.Name: fo.Status.Options.InProgress},
+			key(agendaRepo, 5): {repo: agendaRepo, number: 5, title: "proposal", body: "needs work", itemID: "item-5",
+				item:     map[string]string{fo.Kind.Name: fo.Kind.Options.Proposal, fo.Status.Name: fo.Status.Options.InProgress},
 				comments: []string{mustComment(t, "draft", draft), mustComment(t, "vote", vote)}},
 		},
 	}

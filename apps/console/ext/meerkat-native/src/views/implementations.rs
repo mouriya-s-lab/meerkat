@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 use crate::{
     console::{self, Console, Ready},
-    detail::{self, AskProgress, ImplGroup, Settlement, TimelineItem, WaitingOn},
+    detail::{self, ImplGroup, QuestionProgress, Resolution, TimelineItem, WaitingOn},
     gh::{
         IssueRef,
         comments::Comment,
@@ -88,8 +88,8 @@ pub struct ImplementationRow {
     superseded: bool,
     since: Option<f64>,
     council: Option<ImplLink>,
-    last_worker: Option<f64>,
-    open_asks: usize,
+    last_agent: Option<f64>,
+    open_questions: usize,
     pulls: Vec<ImplPull>,
     error: Option<FailureView>,
 }
@@ -154,7 +154,7 @@ pub enum ImplEvent {
         at: Option<f64>,
         old: String,
     },
-    Worker {
+    Agent {
         post: ImplPost,
         first: bool,
         session: String,
@@ -165,7 +165,7 @@ pub enum ImplEvent {
         post: ImplPost,
         by: String,
     },
-    Ask {
+    Question {
         number: usize,
         post: ImplPost,
         escalation: Option<ImplEscalation>,
@@ -192,7 +192,7 @@ fn events(timeline: Vec<TimelineItem<'_>>, names: &Agendas<'_>) -> Vec<ImplEvent
                 url: i.comment_url.to_owned(),
                 reason: i.reason,
             },
-            TimelineItem::Impl(p) => ImplEvent::Worker {
+            TimelineItem::Impl(p) => ImplEvent::Agent {
                 post: p.comment.into(),
                 first: std::mem::replace(&mut first, false),
                 session: p.marker.session,
@@ -203,36 +203,36 @@ fn events(timeline: Vec<TimelineItem<'_>>, names: &Agendas<'_>) -> Vec<ImplEvent
                 post: p.comment.into(),
                 by: p.marker.by.to_string(),
             },
-            TimelineItem::Ask(thread) => {
+            TimelineItem::Question(thread) => {
                 number += 1;
                 let (escalation, outcome) = match thread.progress {
-                    AskProgress::Open { waiting_on, .. } => (
+                    QuestionProgress::Open { waiting_on, .. } => (
                         match waiting_on {
-                            WaitingOn::Guardians => None,
+                            WaitingOn::Qa => None,
                             WaitingOn::Council(p) => Some(p),
                         },
                         ImplOutcome::Waiting,
                     ),
-                    AskProgress::Settled {
+                    QuestionProgress::Resolved {
                         escalated,
-                        settlement,
+                        resolution,
                     } => (
                         escalated,
-                        match settlement {
-                            Settlement::Reply(p) => ImplOutcome::Reply {
+                        match resolution {
+                            Resolution::Reply(p) => ImplOutcome::Reply {
                                 post: p.comment.into(),
                                 decision: p.marker.decision.as_ref().map(|i| agenda(i, names)),
                             },
-                            Settlement::Replaced(p) => ImplOutcome::Replaced {
+                            Resolution::Replaced(p) => ImplOutcome::Replaced {
                                 post: p.comment.into(),
                                 by: p.marker.by.to_string(),
                             },
                         },
                     ),
                 };
-                ImplEvent::Ask {
+                ImplEvent::Question {
                     number,
-                    post: thread.ask.comment.into(),
+                    post: thread.question.comment.into(),
                     escalation: escalation.map(|p| ImplEscalation {
                         post: p.comment.into(),
                         agenda: agenda(&p.marker.agenda, names),
@@ -243,7 +243,7 @@ fn events(timeline: Vec<TimelineItem<'_>>, names: &Agendas<'_>) -> Vec<ImplEvent
         };
         if matches!(
             event,
-            ImplEvent::Ask {
+            ImplEvent::Question {
                 outcome: ImplOutcome::Waiting,
                 ..
             }
@@ -271,9 +271,9 @@ fn row(
     ImplementationRow {
         key: item.issue.to_string(), title: item.title.clone(), parent: item.parent.as_ref().map(|p| agenda(p, names)),
         group: summary.group.into(), superseded: item.status == Some(Status::Superseded),
-        since: summary.open_ask.as_ref().and_then(|a| time::parse_ms(&a.since)), council: summary.open_ask.and_then(|a| a.council.map(|i| agenda(&i,names))),
-        open_asks: timeline.unwrap_or_default().iter().filter(|t| matches!(t, TimelineItem::Ask(thread) if matches!(thread.progress, AskProgress::Open { .. }))).count(),
-        last_worker: summary.last_impl.and_then(|(_, at)| time::parse_ms(&at)),
+        since: summary.open_question.as_ref().and_then(|q| time::parse_ms(&q.since)), council: summary.open_question.and_then(|q| q.council.map(|i| agenda(&i,names))),
+        open_questions: timeline.unwrap_or_default().iter().filter(|t| matches!(t, TimelineItem::Question(thread) if matches!(thread.progress, QuestionProgress::Open { .. }))).count(),
+        last_agent: summary.last_impl.and_then(|(_, at)| time::parse_ms(&at)),
         pulls: item.pulls.iter().map(|p| ImplPull { number: p.number, state: match p.state { PullState::Open => ImplPullState::Open, PullState::Closed => ImplPullState::Closed, PullState::Merged => ImplPullState::Merged } }).collect(), error,
     }
 }
@@ -297,7 +297,7 @@ fn grouped(items: &[ProjectItem], loaded: Option<&Loaded>, now: f64) -> Implemen
     {
         let timeline = held
             .get(&item.issue)
-            .map(|cs| detail::ask_timeline(item.text(), cs, time::instant(now)));
+            .map(|cs| detail::question_timeline(item.text(), cs, time::instant(now)));
         let row = row(
             item,
             timeline.as_deref(),
@@ -316,7 +316,7 @@ fn grouped(items: &[ProjectItem], loaded: Option<&Loaded>, now: f64) -> Implemen
                     rows.sort_by(|a, b| a.1.since.partial_cmp(&b.1.since).unwrap())
                 }
                 ImplGroup::Running => {
-                    rows.sort_by(|a, b| b.1.last_worker.partial_cmp(&a.1.last_worker).unwrap())
+                    rows.sort_by(|a, b| b.1.last_agent.partial_cmp(&a.1.last_agent).unwrap())
                 }
                 ImplGroup::Todo => rows.sort_by(|a, b| a.0.issue.cmp(&b.0.issue)),
                 ImplGroup::Done => {
@@ -368,7 +368,7 @@ fn detail_view(ready: &Ready, issue: &IssueRef, now: f64) -> Option<Implementati
     let timeline = held
         .map(|i| &i.comments)
         .or_else(|| slot.and_then(|s| s.data()))
-        .map(|c| detail::ask_timeline(item.text(), c, time::instant(now)));
+        .map(|c| detail::question_timeline(item.text(), c, time::instant(now)));
     Some(ImplementationDetailView {
         row: row(item, timeline.as_deref(), &names, None),
         body: detail::prose(&item.body).to_owned(),
@@ -456,7 +456,7 @@ mod tests {
         );
         let waiting = &view.groups[0].rows[0];
         assert!(waiting.error.is_none());
-        assert_eq!(waiting.open_asks, 1);
+        assert_eq!(waiting.open_questions, 1);
         assert!(waiting.council.as_ref().unwrap().key.ends_with("#13"));
         let failed = &view.groups[1].rows[0];
         assert!(failed.key.ends_with("#13"));
@@ -487,10 +487,10 @@ mod tests {
         )))
         .unwrap();
         let timeline = events(
-            detail::ask_timeline(item.text(), &comments, time::instant(0.)),
+            detail::question_timeline(item.text(), &comments, time::instant(0.)),
             &BTreeMap::new(),
         );
-        let ImplEvent::Ask {
+        let ImplEvent::Question {
             post,
             outcome:
                 ImplOutcome::Reply {
@@ -500,7 +500,7 @@ mod tests {
             ..
         } = &timeline[0]
         else {
-            panic!("expected a guardian reply")
+            panic!("expected a qa reply")
         };
         assert!(post.text.contains("还是在过滤结果里从 1 重新编号"));
         assert!(reply.text.starts_with("应沿用便签在全部便签中的原编号"));

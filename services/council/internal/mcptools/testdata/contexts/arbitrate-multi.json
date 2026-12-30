@@ -14,7 +14,7 @@
     ],
     "omp": []
   },
-  "proxy": {
+  "repoAccess": {
     "seat": "Judge",
     "default": "opus",
     "others": [
@@ -26,7 +26,7 @@
     ],
     "note": ""
   },
-  "humanIssues": [
+  "userIssues": [
     {
       "ref": "Org/Agenda#3",
       "decided": true
@@ -45,7 +45,7 @@
         "where": "pkg/d7/01.go",
         "how": "Implement D7-01",
         "tradeoff": "Cost of D7-01",
-        "category": "intent",
+        "category": "需求",
         "missingDesign": false,
         "deliver": null
       },
@@ -55,7 +55,7 @@
         "where": "pkg/d7/02.go",
         "how": "Implement D7-02",
         "tradeoff": "Cost of D7-02",
-        "category": "intent",
+        "category": "需求",
         "missingDesign": false,
         "deliver": null
       },
@@ -65,19 +65,19 @@
         "where": "pkg/d7/03.go",
         "how": "Implement D7-03",
         "tradeoff": "Cost of D7-03",
-        "category": "intent",
+        "category": "需求",
         "missingDesign": false,
         "deliver": null
       }
     ],
     "supersedes": [],
-    "settle": null,
-    "withdrawn": null
+    "withdrawn": null,
+    "resolve": null
   },
   "escalation": null,
   "categories": [
-    "intent",
-    "design",
+    "需求",
+    "技术",
     "code"
   ],
   "disputed": [

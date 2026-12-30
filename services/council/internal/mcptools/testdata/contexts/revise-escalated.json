@@ -14,7 +14,7 @@
     ],
     "omp": []
   },
-  "proxy": {
+  "repoAccess": {
     "seat": "Architect",
     "default": "opus",
     "others": null,
@@ -23,7 +23,7 @@
     ],
     "note": ""
   },
-  "humanIssues": [],
+  "userIssues": [],
   "draft": {
     "version": 2,
     "rows": [
@@ -33,7 +33,7 @@
         "where": "pkg/d9/01.go",
         "how": "Implement D9-01",
         "tradeoff": "Cost of D9-01",
-        "category": "intent",
+        "category": "需求",
         "missingDesign": false,
         "deliver": null
       },
@@ -43,22 +43,22 @@
         "where": "pkg/d9/02.go",
         "how": "Implement D9-02",
         "tradeoff": "Cost of D9-02",
-        "category": "intent",
+        "category": "需求",
         "missingDesign": false,
         "deliver": null
       }
     ],
     "supersedes": [],
-    "settle": null,
-    "withdrawn": null
+    "withdrawn": null,
+    "resolve": null
   },
   "escalation": {
     "issue": "Org/Code#42",
-    "ask": 2001
+    "question": 2001
   },
   "categories": [
-    "intent",
-    "design"
+    "需求",
+    "技术"
   ],
   "disputed": []
 }

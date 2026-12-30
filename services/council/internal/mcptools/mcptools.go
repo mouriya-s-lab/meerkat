@@ -24,24 +24,24 @@ type Repos struct {
 	OMP    []string `json:"omp"`
 }
 
-type HumanIssue struct {
+type UserIssue struct {
 	Ref     queue.Ref `json:"ref"`
 	Decided bool      `json:"decided"`
 }
 
 type Context struct {
-	Kind        config.SessionKind  `json:"-"`
-	Ref         queue.Ref           `json:"ref"`
-	Seat        string              `json:"seat"`
-	Rights      []config.Right      `json:"rights"`
-	AgendaRepo  string              `json:"agendaRepo"`
-	Repos       Repos               `json:"repos"`
-	Proxy       config.ProxyReader  `json:"proxy"`
-	HumanIssues []HumanIssue        `json:"humanIssues"`
-	Draft       *markers.Draft      `json:"draft"`
-	Escalation  *markers.Escalation `json:"escalation"`
-	Categories  []string            `json:"categories"`
-	Disputed    []string            `json:"disputed"`
+	Kind       config.SessionKind  `json:"-"`
+	Ref        queue.Ref           `json:"ref"`
+	Seat       string              `json:"seat"`
+	Rights     []config.Right      `json:"rights"`
+	AgendaRepo string              `json:"agendaRepo"`
+	Repos      Repos               `json:"repos"`
+	RepoAccess config.RepoAccess   `json:"repoAccess"`
+	UserIssues []UserIssue         `json:"userIssues"`
+	Draft      *markers.Draft      `json:"draft"`
+	Escalation *markers.Escalation `json:"escalation"`
+	Categories []string            `json:"categories"`
+	Disputed   []string            `json:"disputed"`
 }
 
 type IssueReader interface {
@@ -49,9 +49,9 @@ type IssueReader interface {
 }
 
 type Deps struct {
-	Issues       IssueReader
-	GuardiansURL string
-	HTTP         *http.Client
+	Issues IssueReader
+	QAURL  string
+	HTTP   *http.Client
 }
 
 type tool struct {
@@ -79,7 +79,7 @@ func New(c Context, d Deps) (agentrpc.Toolset, error) {
 	if err != nil {
 		return agentrpc.Toolset{}, err
 	}
-	tools := []tool{h.readIssue(), h.proxyRead()}
+	tools := []tool{h.readIssue(), h.lookupRepo()}
 	switch c.Kind {
 	case config.KindDraft, config.KindRevise:
 		tools = append(tools, h.draft())
@@ -123,15 +123,15 @@ func FromContextFile(kind config.SessionKind, path string, d Deps) (agentrpc.Too
 }
 
 type handlers struct {
-	c            Context
-	issues       IssueReader
-	http         *http.Client
-	guardians    string
-	proxyModels  []string
-	proxyRepos   []string
-	humanRefs    []string
-	categories   string
-	proxyContent []string
+	c             Context
+	issues        IssueReader
+	http          *http.Client
+	qaURL         string
+	accessModels  []string
+	accessRepos   []string
+	userRefs      []string
+	categories    string
+	accessContent []string
 }
 
 func newHandlers(c Context, d Deps) (*handlers, error) {
@@ -142,33 +142,33 @@ func newHandlers(c Context, d Deps) (*handlers, error) {
 	default:
 		return nil, fmt.Errorf("meerkat-council plugin: MEERKAT_KIND %s is not draft, vote, revise or arbitrate", c.Kind)
 	}
-	if d.GuardiansURL == "" {
-		return nil, errors.New("meerkat-council plugin: MEERKAT_GUARDIANS_URL is not set")
+	if d.QAURL == "" {
+		return nil, errors.New("meerkat-council plugin: MEERKAT_QA_URL is not set")
 	}
 	h := &handlers{
 		c:          c,
 		issues:     d.Issues,
 		http:       d.HTTP,
-		guardians:  strings.TrimRight(d.GuardiansURL, "/"),
+		qaURL:      strings.TrimRight(d.QAURL, "/"),
 		categories: strings.Join(c.Categories, ", "),
 	}
 	if h.http == nil {
 		h.http = http.DefaultClient
 	}
-	h.proxyModels = slices.DeleteFunc(append([]string{c.Proxy.Default}, c.Proxy.Others...), func(m string) bool { return m == "" })
-	for _, content := range c.Proxy.Content {
-		h.proxyContent = append(h.proxyContent, string(content))
+	h.accessModels = slices.DeleteFunc(append([]string{c.RepoAccess.Default}, c.RepoAccess.Others...), func(m string) bool { return m == "" })
+	for _, content := range c.RepoAccess.Content {
+		h.accessContent = append(h.accessContent, string(content))
 		switch content {
 		case config.ContentCode:
-			h.proxyRepos = append(h.proxyRepos, c.Repos.Code...)
+			h.accessRepos = append(h.accessRepos, c.Repos.Code...)
 		case config.ContentDesign:
-			h.proxyRepos = append(h.proxyRepos, c.Repos.Design...)
+			h.accessRepos = append(h.accessRepos, c.Repos.Design...)
 		case config.ContentOMP:
-			h.proxyRepos = append(h.proxyRepos, c.Repos.OMP...)
+			h.accessRepos = append(h.accessRepos, c.Repos.OMP...)
 		}
 	}
-	for _, hi := range c.HumanIssues {
-		h.humanRefs = append(h.humanRefs, string(hi.Ref))
+	for _, ui := range c.UserIssues {
+		h.userRefs = append(h.userRefs, string(ui.Ref))
 	}
 	return h, nil
 }

@@ -193,3 +193,10 @@ func TestToolsetNames(t *testing.T) {
 		t.Fatalf("Names = %v", got)
 	}
 }
+
+func TestSessionSpecCompletionTools(t *testing.T) {
+	spec := SessionSpec{CompletionTools: []string{"meerkat_prewarm_ready", "meerkat_return_facts"}}
+	if len(spec.CompletionTools) != 2 || spec.CompletionTools[0] != "meerkat_prewarm_ready" || spec.CompletionTools[1] != "meerkat_return_facts" {
+		t.Fatalf("CompletionTools = %v", spec.CompletionTools)
+	}
+}

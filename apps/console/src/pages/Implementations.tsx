@@ -14,8 +14,8 @@ function Row(props: { row: ImplementationRow; onPress: () => void }) {
     <Button accessibilityLabel={props.row.title} accessibilityState={{ selected: selectedImplementation() === props.row.key }} class={`items-start gap-1 rounded-(--radius-control) px-2 py-2 hover:bg-accent ${selectedImplementation() === props.row.key ? "bg-accent" : ""}`} onPress={props.onPress}>
       <Text class="line-clamp-2 font-semibold tracking-[-0.02em]">{props.row.title}</Text>
       <Small>{props.row.key}</Small>
-      <If when={props.row.openAsks > 0}><Small class="tabular-nums">{[impl.waits(props.row.council?.label), ...(props.row.openAsks > 1 ? [impl.asks(props.row.openAsks)] : []), ...(props.row.since === null ? [] : [impl.waited(span(agoOf(props.row.since, now())))])].join(" · ")}</Small></If>
-      <If when={props.row.group === "running" && props.row.lastWorker !== null}><Small class="tabular-nums">{impl.running(span(agoOf(props.row.lastWorker!, now())))}</Small></If>
+      <If when={props.row.openQuestions > 0}><Small class="tabular-nums">{[impl.waits(props.row.council?.label), ...(props.row.openQuestions > 1 ? [impl.questions(props.row.openQuestions)] : []), ...(props.row.since === null ? [] : [impl.waited(span(agoOf(props.row.since, now())))])].join(" · ")}</Small></If>
+      <If when={props.row.group === "running" && props.row.lastAgent !== null}><Small class="tabular-nums">{impl.running(span(agoOf(props.row.lastAgent!, now())))}</Small></If>
       <If when={props.row.superseded}><Small>{impl.superseded()}</Small></If>
       <Each of={props.row.pulls}>{p => <Small>{pull(p())}</Small>}</Each>
       <If when={props.row.error}>{e => <Text class="text-fail-text">{impl.failed(e())}</Text>}</If>

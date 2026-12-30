@@ -1,0 +1,21 @@
+{
+  "ref": "Acme/Board#12",
+  "seat": "Planner",
+  "rights": [
+    "draft"
+  ],
+  "agendaRepo": "Acme/Board",
+  "repos": {
+    "code": [],
+    "design": [],
+    "omp": []
+  },
+  "repoAccess": null,
+  "userIssues": [],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "需求"
+  ],
+  "disputed": []
+}

@@ -1,5 +1,3 @@
-// Package app is the council webhook entry point: it verifies webhook deliveries and wakes the
-// daemon with the issue they concern. It keeps no state.
 package app
 
 import (
@@ -21,10 +19,8 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
 )
 
-// MaxBody is the largest webhook body accepted (GitHub caps payloads at 25 MiB).
 const MaxBody = 25 << 20
 
-// forwarded are the events that wake the daemon.
 var forwarded = map[string]bool{"issues": true, "issue_comment": true, "sub_issues": true, "issue_dependencies": true}
 
 type App struct {
@@ -38,14 +34,12 @@ func New(secret []byte, agendaRepo, daemonURL string) *App {
 	return &App{secret: secret, agendaRepo: agendaRepo, daemonURL: strings.TrimRight(daemonURL, "/"), client: &http.Client{Timeout: 10 * time.Second}}
 }
 
-// Handler serves POST /webhook.
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhook", a.webhook)
 	return mux
 }
 
-// ValidSignature reports whether header is "sha256=<hex HMAC-SHA256 of body under secret>".
 func ValidSignature(secret, body []byte, header string) bool {
 	hexSig, ok := strings.CutPrefix(header, "sha256=")
 	if !ok {

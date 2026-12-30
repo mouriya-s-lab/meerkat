@@ -3,13 +3,13 @@
   "errors": [
     {
       "file": "council/council.yaml",
-      "key": "maxConcurrentPanels",
+      "key": "maxConcurrentReviews",
       "message": "must be a positive integer"
     },
     {
       "file": "council/council.yaml",
       "key": "",
-      "message": "line 3: a panel limit of 0 stops every session"
+      "message": "line 3: a review limit of 0 stops every session"
     }
   ]
 }

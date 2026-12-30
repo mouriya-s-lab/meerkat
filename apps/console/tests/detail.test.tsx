@@ -17,7 +17,7 @@ for (const lang of ["zh", "en"] as const) {
     await app.press(`label:${zh ? "第 1 轮 · 草案 v1" : "Round 1 · draft v1"}`);
     await app.press(`label:Argon · G25-01 · ${zh ? "否决" : "Veto"}`);
     await app.waitFor(`text:${zh ? "分类意见" : "Classification"}`);
-    expect(app.texts()).toContain("意图");
+    expect(app.texts()).toContain("需求");
     expect(
       app.texts().some((t) =>
         t.includes("席位 Argon 对决策表第 1 版的投票。否决理由：G25-01 的实质是「人先看到哪一版草案」")

@@ -102,14 +102,14 @@ func removeConversation(dataDir, id string) {
 	_ = os.Remove(filepath.Join(storeDir(dataDir), "annotations", id+".pbtxt"))
 }
 
-func degradedMeta(meta json.RawMessage) (json.RawMessage, error) {
+func summaryFallbackMeta(meta json.RawMessage) (json.RawMessage, error) {
 	fields := map[string]json.RawMessage{}
 	if len(meta) > 0 {
 		if err := json.Unmarshal(meta, &fields); err != nil {
 			return nil, errors.New("meerkat meta is not a JSON object")
 		}
 	}
-	fields["forkDegraded"] = json.RawMessage("true")
+	fields["summaryFallback"] = json.RawMessage("true")
 	return json.Marshal(fields)
 }
 
@@ -117,11 +117,11 @@ func parentSummary(toolArgs map[string]json.RawMessage) string {
 	var args struct {
 		Summary string `json:"summary"`
 	}
-	_ = json.Unmarshal(toolArgs["meerkat_base_ready"], &args)
+	_ = json.Unmarshal(toolArgs["meerkat_prewarm_ready"], &args)
 	return args.Summary
 }
 
-func degradedOpening(summary, opening string) string {
+func summaryFallbackOpening(summary, opening string) string {
 	if summary == "" {
 		return opening
 	}

@@ -1,0 +1,10 @@
+{
+	"name": "@mouriya-s-lab/meerkat-qa-plugin",
+	"version": "0.1.0",
+	"private": true,
+	"description": "omp extension loaded by meerkat-qa into every qa omp session: Meerkat completion tools, meerkat-meta entry and completion gating",
+	"type": "module",
+	"omp": {
+		"extensions": ["./index.ts"]
+	}
+}

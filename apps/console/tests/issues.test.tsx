@@ -13,9 +13,9 @@ for (const lang of ["en", "zh"] as const) {
     await app.waitFor(`label:${first}`);
     await app.press(`label:${zh ? "依赖图" : "Graph"}`);
     await app.waitFor(`label:${zh ? "适应" : "Fit"}`);
-    await app.waitFor("text:C1 ev: human 1");
+    await app.waitFor("text:C1 ev: user 1");
 
-    await app.press("label:C1 ev: human 1");
+    await app.press("label:C1 ev: user 1");
     await app.waitFor(`id:inspector-${repo}#4`);
     await app.press(`label:${zh ? "列表" : "List"}`);
     await app.waitFor(`text:${zh ? "议程" : "Agenda"}`);
@@ -29,7 +29,7 @@ for (const lang of ["en", "zh"] as const) {
     await app.waitFor(`id:inspector-${repo}#86`);
     expect(app.accessibility(`label:${first}`)?.selected).toBe(true);
     expect(app.texts()).toContain(`${repo}#86`);
-    await app.press("id:human-only");
+    await app.press("id:user-only");
     expect(app.shows(`label:${second}`)).toBe(false);
     expect(app.shows(`label:${first}`)).toBe(true);
     await app.press(`label:${zh ? "打开详情" : "Open details"}`);

@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// TestFakeOmpBinary drives the built cmd/fake-omp the way meerkat-council will: through
-// RunSession with the FAKE_OMP_* environment deciding the plan (acceptance rows 1–3).
 func TestFakeOmpBinary(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "fake-omp")
 	if out, err := exec.Command("go", "build", "-o", bin, "github.com/mouriya-s-lab/meerkat/packages/omprpc/cmd/fake-omp").CombinedOutput(); err != nil {
@@ -26,7 +24,7 @@ func TestFakeOmpBinary(t *testing.T) {
 			Options:            Options{Bin: bin, Args: []string{"--session-dir", sessDir}, Env: env},
 			Opening:            "open",
 			Continue:           "keep going",
-			GoalTools:          []string{"meerkat_base_ready", "meerkat_return_facts"},
+			CompletionTools:    []string{"meerkat_prewarm_ready", "meerkat_return_facts"},
 			MaxContinuePrompts: 3,
 			ReadyTimeout:       10 * time.Second,
 			ExitGrace:          5 * time.Second,
@@ -44,7 +42,6 @@ func TestFakeOmpBinary(t *testing.T) {
 		return run(t, spec(sessDir, env, maxDuration))
 	}
 
-	// header decodes the session file's first line.
 	type header struct {
 		Type, ID, ParentSession string
 	}
@@ -62,7 +59,6 @@ func TestFakeOmpBinary(t *testing.T) {
 		return h
 	}
 
-	// sessionEntries decodes the session file: one line per entry, type+customType+role.
 	sessionEntries := func(t *testing.T, dir string) []string {
 		t.Helper()
 		names, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
@@ -96,16 +92,15 @@ func TestFakeOmpBinary(t *testing.T) {
 		return out
 	}
 
-	t.Run("goal", func(t *testing.T) {
+	t.Run("complete", func(t *testing.T) {
 		sessDir := t.TempDir()
 		argsFile := filepath.Join(t.TempDir(), "facts.json")
 		if err := os.WriteFile(argsFile, []byte(`{"facts":["one","two"]}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		s := spec(sessDir, []string{
-			"FAKE_OMP_PLAN=goal", "FAKE_OMP_GOAL=meerkat_return_facts", "FAKE_OMP_ARGS=" + argsFile,
+			"FAKE_OMP_PLAN=complete", "FAKE_OMP_COMPLETION=meerkat_return_facts", "FAKE_OMP_ARGS=" + argsFile,
 		}, 0)
-		// Like omp's, a fresh session has no file at ready; get_state already names it.
 		var readyErr error
 		s.OnReady = func(_, file string) { _, readyErr = os.Stat(file) }
 		res, err := run(t, s)
@@ -116,10 +111,8 @@ func TestFakeOmpBinary(t *testing.T) {
 			t.Fatalf("session file at ready: %v, want it absent", readyErr)
 		}
 		if res.ToolName != "meerkat_return_facts" || string(res.Args) != `{"facts":["one","two"]}` {
-			t.Fatalf("RunSession = {tool %s args %s}, want the goal tool and the file's arguments", res.ToolName, res.Args)
+			t.Fatalf("RunSession = {tool %s args %s}, want the completion tool and the file's arguments", res.ToolName, res.Args)
 		}
-		// The first assistant message created the file at get_state's path: the header plus
-		// the goal call's omp entries, closing with the tool result.
 		if h := readHeader(t, res.SessionFile); h.Type != "session" || h.ID != res.SessionID || h.ParentSession != "" {
 			t.Fatalf("header = %+v, want a fresh session header with id %s", h, res.SessionID)
 		}
@@ -130,8 +123,20 @@ func TestFakeOmpBinary(t *testing.T) {
 		}
 	})
 
-	// A text turn ends with an assistant text message, which creates a fresh session's file
-	// as omp's does. No continue prompt is allowed, so the session fails after that one turn.
+	t.Run("completion_env_fallback", func(t *testing.T) {
+		sessDir := t.TempDir()
+		res, err := drive(t, sessDir, []string{
+			"FAKE_OMP_PLAN=completion",
+			"MEERKAT_COMPLETION_TOOLS=meerkat_prewarm_ready,meerkat_return_facts",
+		}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ToolName != "meerkat_prewarm_ready" {
+			t.Fatalf("RunSession tool = %q, want meerkat_prewarm_ready from MEERKAT_COMPLETION_TOOLS", res.ToolName)
+		}
+	})
+
 	t.Run("text", func(t *testing.T) {
 		sessDir := t.TempDir()
 		s := spec(sessDir, []string{"FAKE_OMP_PLAN=text"}, 0)
@@ -157,8 +162,6 @@ func TestFakeOmpBinary(t *testing.T) {
 		}
 	})
 
-	// stall stops the turn before its first assistant message, so the session never gets a
-	// file: the failed session without one that the session lists must show (meerkat-guardians#26).
 	t.Run("stall", func(t *testing.T) {
 		sessDir := t.TempDir()
 		s := spec(sessDir, []string{"FAKE_OMP_PLAN=stall"}, 2*time.Second)
@@ -172,16 +175,13 @@ func TestFakeOmpBinary(t *testing.T) {
 		if !strings.HasPrefix(readyFile, sessDir+"/") || !strings.HasSuffix(readyFile, ".jsonl") {
 			t.Fatalf("get_state sessionFile = %q, want a .jsonl under %s", readyFile, sessDir)
 		}
-		// RunSession killed the process on timeout; nothing was ever written.
 		if names, err := os.ReadDir(sessDir); err != nil || len(names) != 0 {
 			t.Fatalf("session dir = %v (%v), want it empty", names, err)
 		}
 	})
 
-	// --fork creates the new file before the ready frame, as omp's forkFrom does, its header
-	// naming the source session; the source's entries are not copied.
 	t.Run("fork", func(t *testing.T) {
-		src, err := drive(t, t.TempDir(), []string{"FAKE_OMP_PLAN=goal"}, 0)
+		src, err := drive(t, t.TempDir(), []string{"FAKE_OMP_PLAN=complete"}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,12 +206,10 @@ func TestFakeOmpBinary(t *testing.T) {
 		}
 	})
 
-	// The plugins append MEERKAT_META as the meerkat-meta entry at session start; the programs'
-	// session lists read the session kind from it, so the fake writes it right after the header.
 	t.Run("meta", func(t *testing.T) {
 		sessDir := t.TempDir()
 		meta := `{"kind":"draft","seat":"Coordination","ref":"o/agenda#2","round":1,"version":1}`
-		if _, err := drive(t, sessDir, []string{"FAKE_OMP_PLAN=goal", "MEERKAT_META=" + meta}, 0); err != nil {
+		if _, err := drive(t, sessDir, []string{"FAKE_OMP_PLAN=complete", "MEERKAT_META=" + meta}, 0); err != nil {
 			t.Fatal(err)
 		}
 		want := "session custom:meerkat-meta message:assistant custom:tool_execution_start custom:tool_execution_end message:toolResult"
@@ -232,7 +230,7 @@ func TestFakeOmpBinary(t *testing.T) {
 	})
 
 	t.Run("badmeta", func(t *testing.T) {
-		_, err := drive(t, t.TempDir(), []string{"FAKE_OMP_PLAN=goal", "MEERKAT_META={not json"}, 0)
+		_, err := drive(t, t.TempDir(), []string{"FAKE_OMP_PLAN=complete", "MEERKAT_META={not json"}, 0)
 		if err == nil || !strings.Contains(err.Error(), "MEERKAT_META is not JSON") {
 			t.Fatalf("err = %v, want the startup failure naming MEERKAT_META", err)
 		}
@@ -245,8 +243,6 @@ func TestFakeOmpBinary(t *testing.T) {
 		if !errors.As(err, &f) || f.Reason != "session timeout after 2s" {
 			t.Fatalf("err = %v, want session timeout after 2s", err)
 		}
-		// loop's tool calls wrote assistant messages, so the timed-out session has its file;
-		// the council lists it as failed there.
 		sessionEntries(t, sessDir)
 	})
 

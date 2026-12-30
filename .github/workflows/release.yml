@@ -52,7 +52,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     strategy:
       matrix:
-        image: [meerkat-council, meerkat-guardians]
+        image: [meerkat-council, meerkat-qa]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -137,7 +137,7 @@ jobs:
               tag: $tag,
               images: {
                 "meerkat-council": "\($registry)/meerkat-council:\($tag)",
-                "meerkat-guardians": "\($registry)/meerkat-guardians:\($tag)",
+                "meerkat-qa": "\($registry)/meerkat-qa:\($tag)",
                 "meerkat-web": "\($registry)/meerkat-web:\($tag)"
               }
             }

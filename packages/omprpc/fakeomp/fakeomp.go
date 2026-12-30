@@ -1,31 +1,3 @@
-// Package fakeomp speaks the omp RPC protocol as a deterministic fake omp, driven by
-// environment variables (meerkat-guardians#20):
-//
-//	FAKE_OMP_PLAN      comma-separated steps goal/text/retry/fatal/loop/stall/die; the last repeats
-//	FAKE_OMP_GOAL      goal tool name; default: the first entry of the comma list the starting
-//	                   program hands its plugin, MEERKAT_GOAL_TOOL (meerkat-guardians) or
-//	                   MEERKAT_GOAL_TOOLS (meerkat-council)
-//	FAKE_OMP_ARGS      path of a JSON file with the goal tool's arguments
-//	FAKE_OMP_DELAY_MS  delay before each step, in milliseconds
-//
-// Steps: goal calls the goal tool (its arguments from FAKE_OMP_ARGS, else the prompt text
-// as {"facts": …}); text completes the turn with an assistant text message and no tool
-// call; retry and fatal end the turn with a retryable resp. non-retryable prompt_result
-// error; loop keeps calling the non-goal tool read and never completes the turn; stall
-// acknowledges the prompt, then writes nothing and outputs nothing until killed; die writes
-// stderr and exits 3.
-//
-// The session file follows omp's timing (meerkat-guardians#26): a fresh session's file is created
-// with its first assistant message, so a session that stalls or fails before one has none;
-// --fork <source> creates it before the ready frame, its header's parentSession the source
-// header's id (the source's entries are not copied).
-//
-// MEERKAT_META, when set, is written as the session's meerkat-meta custom entry right after the
-// header, as the plugins do at session start (meerkat-guardians#22); a MEERKAT_META that is
-// not JSON fails the run before the ready frame.
-//
-// The omprpc test binary (TestMain) and cmd/fake-omp both call Main; there is no second
-// copy. fakeomp imports nothing from omprpc: it is the server side of the protocol.
 package fakeomp
 
 import (
@@ -41,11 +13,6 @@ import (
 	"time"
 )
 
-// Main runs one fake omp process over the given streams and returns its exit code. args
-// are the run's own arguments (--session-dir and --fork are read from them, the rest
-// ignored); nothing else is read from the process beyond the control environment variables.
-// A die as the plan's first step writes stderr and exits 3 before the ready frame, so Start
-// fails at startup with the stderr tail (acceptance row 3).
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	plan, err := parsePlan(os.Getenv("FAKE_OMP_PLAN"))
 	if err != nil {
@@ -63,9 +30,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// run speaks the RPC protocol: one stderr line above the ready frame, then one response
-// per newline-delimited command until stdin ends, prompts driving the plan's steps in
-// order with the last step repeating.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, plan []step) error {
 	meta, err := meerkatMeta()
 	if err != nil {
@@ -93,10 +57,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, plan []step) 
 		}
 	}
 
-	fmt.Fprintln(stderr, "booting") // stderr-tail coverage above the ready frame
+	fmt.Fprintln(stderr, "booting")
 
 	delay, _ := strconv.Atoi(os.Getenv("FAKE_OMP_DELAY_MS"))
-	fake := engine{plan: plan, goal: goalTool(), delay: time.Duration(delay) * time.Millisecond}
+	fake := engine{plan: plan, completion: completionTool(), delay: time.Duration(delay) * time.Millisecond}
 
 	enc := json.NewEncoder(stdout)
 	_ = enc.Encode(map[string]any{"type": "ready"})
@@ -127,8 +91,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, plan []step) 
 	return sc.Err()
 }
 
-// meerkatMeta is MEERKAT_META as raw JSON; empty when unset. The plugins parse the same
-// variable at load and fail on invalid JSON, so the fake does too.
 func meerkatMeta() (json.RawMessage, error) {
 	v := os.Getenv("MEERKAT_META")
 	if v == "" {
@@ -140,18 +102,16 @@ func meerkatMeta() (json.RawMessage, error) {
 	return json.RawMessage(v), nil
 }
 
-// engine drives one run: the parsed plan, the goal tool and the per-step delay.
 type engine struct {
-	plan  []step
-	goal  string
-	delay time.Duration
+	plan       []step
+	completion string
+	delay      time.Duration
 }
 
-// step names one plan entry.
 type step int
 
 const (
-	stepGoal step = iota
+	stepComplete step = iota
 	stepText
 	stepRetry
 	stepFatal
@@ -160,15 +120,13 @@ const (
 	stepDie
 )
 
-// parsePlan reads the comma-separated plan; the empty plan is a single turn without a goal
-// call. An unknown name is an error up front, before the ready frame.
 func parsePlan(s string) ([]step, error) {
 	names := []string{"text"}
 	if s != "" {
 		names = strings.Split(s, ",")
 	}
 	byName := map[string]step{
-		"goals": stepGoal, "goal": stepGoal,
+		"complete": stepComplete, "completion": stepComplete,
 		"text": stepText, "retry": stepRetry, "fatal": stepFatal,
 		"loop": stepLoop, "stall": stepStall, "die": stepDie,
 	}
@@ -183,19 +141,11 @@ func parsePlan(s string) ([]step, error) {
 	return plan, nil
 }
 
-// goalTool reads the goal tool name: FAKE_OMP_GOAL, else the first entry of the comma
-// list the starting program hands its plugin (meerkat-guardians sets MEERKAT_GOAL_TOOL,
-// meerkat-council MEERKAT_GOAL_TOOLS; a program sets only its own), else a default that
-// still names a goal tool.
-func goalTool() string {
-	if g := os.Getenv("FAKE_OMP_GOAL"); g != "" {
-		return g
+func completionTool() string {
+	if c := os.Getenv("FAKE_OMP_COMPLETION"); c != "" {
+		return c
 	}
-	list := os.Getenv("MEERKAT_GOAL_TOOL")
-	if list == "" {
-		list = os.Getenv("MEERKAT_GOAL_TOOLS")
-	}
-	for _, t := range strings.Split(list, ",") {
+	for _, t := range strings.Split(os.Getenv("MEERKAT_COMPLETION_TOOLS"), ",") {
 		if t = strings.TrimSpace(t); t != "" {
 			return t
 		}
@@ -203,30 +153,23 @@ func goalTool() string {
 	return "meerkat_return_facts"
 }
 
-// command is one command line of the omp RPC protocol.
 type command struct {
 	ID      string `json:"id"`
 	Type    string `json:"type"`
 	Message string `json:"message"`
 }
 
-// turn performs the plan step i for the accepted prompt cmd; the prompt acknowledgment is
-// already written when this is called. It fails only when the session file cannot be written.
 func (e engine) turn(i int, cmd command, sess *sessionFile, enc *json.Encoder) error {
 	if e.delay > 0 {
 		time.Sleep(e.delay)
 	}
 	switch e.plan[i] {
-	case stepGoal:
-		if err := e.call(sess, enc, e.goal, goalArgs(cmd.Message), `{"content":[{"type":"text","text":"recorded"}]}`); err != nil {
+	case stepComplete:
+		if err := e.call(sess, enc, e.completion, completionArgs(cmd.Message), `{"content":[{"type":"text","text":"recorded"}]}`); err != nil {
 			return err
 		}
 		_ = enc.Encode(promptResult(cmd.ID, "completed", nil))
 	case stepText:
-		// Text streams as message_update frames while the client is busy: a burst
-		// exercises the unbounded event queue between the stdout reader and callers
-		// that wait on a Call response. The frames carry no text; the finished message
-		// records the fixed reply "done".
 		for i := range 500 {
 			_ = enc.Encode(map[string]any{"type": "message_update", "n": i})
 		}
@@ -239,7 +182,6 @@ func (e engine) turn(i int, cmd command, sess *sessionFile, enc *json.Encoder) e
 	case stepFatal:
 		_ = enc.Encode(promptResult(cmd.ID, "error", &promptError{Message: "400 model rejected the request"}))
 	case stepLoop:
-		// A turn that never completes: one non-goal tool call after another.
 		for {
 			if err := e.call(sess, enc, "read", map[string]any{"path": "store.go"}, ""); err != nil {
 				return err
@@ -247,22 +189,15 @@ func (e engine) turn(i int, cmd command, sess *sessionFile, enc *json.Encoder) e
 			time.Sleep(20 * time.Millisecond)
 		}
 	case stepStall:
-		// A turn stuck before its first assistant message: nothing more on stdout or in the
-		// session file, stdin left unread, until the process is killed. Sleeping rather than
-		// blocking on a channel keeps the runtime's deadlock detector quiet.
 		for {
 			time.Sleep(time.Hour)
 		}
 	case stepDie:
-		// die after the ready frame: drop stdout and exit; stdin stays unread.
 		os.Exit(3)
 	}
 	return nil
 }
 
-// call emits one tool execution: the RPC frames, then the omp session entries (the
-// assistant toolCall message, the tool_execution_start/end events and the toolResult
-// message that closes the call).
 func (e engine) call(sess *sessionFile, enc *json.Encoder, name string, args map[string]any, resultJSON string) error {
 	id := callID()
 
@@ -278,7 +213,6 @@ func (e engine) call(sess *sessionFile, enc *json.Encoder, name string, args map
 	return sess.appendToolCall(id, name, string(argsJSON), resultJSON)
 }
 
-// promptResult is a prompt_result frame.
 func promptResult(id, status string, perr *promptError) map[string]any {
 	r := map[string]any{"type": "prompt_result", "id": id, "agentInvoked": true, "status": status}
 	if perr != nil {
@@ -287,15 +221,12 @@ func promptResult(id, status string, perr *promptError) map[string]any {
 	return r
 }
 
-// promptError is a prompt_result error payload; only retryable errors retry.
 type promptError struct {
 	Message   string `json:"message"`
 	Retryable bool   `json:"retryable"`
 }
 
-// goalArgs resolves the goal tool's arguments: the FAKE_OMP_ARGS JSON file's object, or
-// the prompt text as {"facts": …} when no file is named.
-func goalArgs(prompt string) map[string]any {
+func completionArgs(prompt string) map[string]any {
 	if path := os.Getenv("FAKE_OMP_ARGS"); path != "" {
 		if b, err := os.ReadFile(path); err == nil {
 			var v map[string]any
@@ -307,8 +238,6 @@ func goalArgs(prompt string) map[string]any {
 	return map[string]any{"facts": prompt}
 }
 
-// parseFlag reads name X or name=X from args, the last one wins; every other argument is
-// ignored.
 func parseFlag(args []string, name string) (string, bool) {
 	val := ""
 	ok := false
@@ -326,22 +255,19 @@ func parseFlag(args []string, name string) (string, bool) {
 	return val, ok
 }
 
-// callID is a fresh RFC 4122 version-4 UUID string for a tool call.
 func callID() string {
 	var b [16]byte
-	_, _ = rand.Read(b[:]) // crypto/rand never fails on a working system
+	_, _ = rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// sessionID is a fresh RFC 4122 version-7 UUID string, omp's session id form.
 func sessionID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	// version 7: timestamp ms in the top 48 bits, version nibble, random, variant, random.
 	ms := uint64(time.Now().UnixMilli())
 	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
 	b[6] = (b[6] & 0x0f) | 0x70
@@ -349,5 +275,4 @@ func sessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// nowStamp is omp's session-file timestamp: UTC, RFC 3339, milliseconds, Z.
 func nowStamp() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }

@@ -41,7 +41,7 @@ func contextFromTestdata(t *testing.T, rel string, kind config.SessionKind) Cont
 
 var allKinds = []config.SessionKind{config.KindDraft, config.KindVote, config.KindRevise, config.KindArbitrate}
 
-func goalToolOf(kind config.SessionKind) string {
+func completionToolOf(kind config.SessionKind) string {
 	switch kind {
 	case config.KindDraft, config.KindRevise:
 		return "meerkat_draft"
@@ -77,7 +77,7 @@ func TestConformanceToolListGoldens(t *testing.T) {
 	}
 	for _, e := range manifest {
 		t.Run(e.Name, func(t *testing.T) {
-			ts := newToolset(t, contextFromTestdata(t, e.Context, e.Kind), Deps{GuardiansURL: "http://guardians.invalid"})
+			ts := newToolset(t, contextFromTestdata(t, e.Context, e.Kind), Deps{QAURL: "http://qa.invalid"})
 			var got bytes.Buffer
 			enc := json.NewEncoder(&got)
 			enc.SetEscapeHTML(false)
@@ -149,21 +149,21 @@ type caseExpect struct {
 	Error *string `json:"error"`
 }
 
-type guardiansFixture struct {
+type qaFixture struct {
 	Request json.RawMessage `json:"request"`
 	Status  int             `json:"status"`
 	Body    string          `json:"body"`
 }
 
 type toolCase struct {
-	Name      string             `json:"name"`
-	Kind      config.SessionKind `json:"kind"`
-	Context   string             `json:"context"`
-	Tool      string             `json:"tool"`
-	Params    json.RawMessage    `json:"params"`
-	Expect    caseExpect         `json:"expect"`
-	Guardians *guardiansFixture  `json:"guardians"`
-	Issue     *restThread        `json:"issue"`
+	Name    string             `json:"name"`
+	Kind    config.SessionKind `json:"kind"`
+	Context string             `json:"context"`
+	Tool    string             `json:"tool"`
+	Params  json.RawMessage    `json:"params"`
+	Expect  caseExpect         `json:"expect"`
+	QA      *qaFixture         `json:"qa"`
+	Issue   *restThread        `json:"issue"`
 }
 
 type recordedRequest struct {
@@ -192,12 +192,12 @@ func TestConformanceToolCases(t *testing.T) {
 		t.Fatalf("case names are not unique: %d cases, %d names", len(cases), len(names))
 	}
 	for _, kind := range allKinds {
-		key := string(kind) + "/" + goalToolOf(kind)
+		key := string(kind) + "/" + completionToolOf(kind)
 		if !accepted[key] || !refused[key] {
 			t.Errorf("%s needs an accepted and a refused case", key)
 		}
 	}
-	for _, tool := range []string{"meerkat_read_issue", "meerkat_proxy_read"} {
+	for _, tool := range []string{"meerkat_read_issue", "meerkat_lookup_repo"} {
 		var ok, refusedOne bool
 		for _, c := range cases {
 			if c.Tool == tool {
@@ -219,16 +219,16 @@ func TestConformanceToolCases(t *testing.T) {
 				mu.Lock()
 				requests = append(requests, recordedRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), body})
 				mu.Unlock()
-				if c.Guardians == nil {
+				if c.QA == nil {
 					w.WriteHeader(http.StatusTeapot)
 					return
 				}
-				w.WriteHeader(c.Guardians.Status)
-				io.WriteString(w, c.Guardians.Body)
+				w.WriteHeader(c.QA.Status)
+				io.WriteString(w, c.QA.Body)
 			}))
 			defer srv.Close()
 			reader := &restReader{thread: c.Issue}
-			ts := newToolset(t, contextFromTestdata(t, c.Context, c.Kind), Deps{Issues: reader, GuardiansURL: srv.URL + "/", HTTP: srv.Client()})
+			ts := newToolset(t, contextFromTestdata(t, c.Context, c.Kind), Deps{Issues: reader, QAURL: srv.URL + "/", HTTP: srv.Client()})
 
 			got, err := ts.Handle(context.Background(), c.Tool, c.Params)
 			switch {
@@ -244,12 +244,12 @@ func TestConformanceToolCases(t *testing.T) {
 
 			mu.Lock()
 			defer mu.Unlock()
-			if c.Guardians == nil {
+			if c.QA == nil {
 				if len(requests) != 0 {
-					t.Fatalf("guardians called without a fixture: %+v", requests)
+					t.Fatalf("qa called without a fixture: %+v", requests)
 				}
 			} else {
-				assertProxyRequest(t, requests, c.Guardians.Request)
+				assertLookupRequest(t, requests, c.QA.Request)
 			}
 			switch {
 			case c.Issue == nil:
@@ -272,13 +272,13 @@ func TestConformanceToolCases(t *testing.T) {
 	}
 }
 
-func assertProxyRequest(t *testing.T, requests []recordedRequest, fixture json.RawMessage) {
+func assertLookupRequest(t *testing.T, requests []recordedRequest, fixture json.RawMessage) {
 	t.Helper()
 	if len(requests) != 1 {
-		t.Fatalf("guardians requests = %d, want 1", len(requests))
+		t.Fatalf("qa requests = %d, want 1", len(requests))
 	}
 	r := requests[0]
-	if r.method != http.MethodPost || r.path != "/v1/proxy-reads" || r.ctype != "application/json" {
+	if r.method != http.MethodPost || r.path != "/v1/lookups" || r.ctype != "application/json" {
 		t.Fatalf("request = %s %s %s", r.method, r.path, r.ctype)
 	}
 	var want bytes.Buffer
@@ -304,7 +304,9 @@ func assertProxyRequest(t *testing.T, requests []recordedRequest, fixture json.R
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(keys, []string{"seat", "model", "repo", "question", "agenda"}) {
+	validWithoutAgent := slices.Equal(keys, []string{"seat", "model", "repo", "question", "agenda"})
+	validWithAgent := slices.Equal(keys, []string{"seat", "model", "repo", "question", "agenda", "agent"})
+	if !validWithoutAgent && !validWithAgent {
 		t.Fatalf("request keys = %v", keys)
 	}
 }

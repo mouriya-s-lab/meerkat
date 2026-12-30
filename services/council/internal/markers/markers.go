@@ -1,7 +1,3 @@
-// Package markers parses and formats Meerkat machine markers: the last line of an issue or comment
-// body, `<!-- meerkat:<kind> <JSON> -->`, with single-line JSON carrying "v":1.
-// A marker whose JSON lacks a field of its kind, has a field of the wrong type or an unknown enum
-// value, or whose "v" is not 1 does not count as a marker.
 package markers
 
 import (
@@ -14,14 +10,12 @@ import (
 	"strings"
 )
 
-// Version is the "v" every marker carries.
 const Version = 1
 
-// Kind names a marker kind.
 type Kind string
 
 const (
-	KindPanel      Kind = "panel"
+	KindReview     Kind = "review"
 	KindDraft      Kind = "draft"
 	KindVote       Kind = "vote"
 	KindRuling     Kind = "ruling"
@@ -33,46 +27,41 @@ const (
 	KindReplaces   Kind = "replaces"
 )
 
-// Marker is one of Panel, Draft, Vote, Ruling, Decision, Superseded, Escalation (agenda issues)
-// or Reply, Replaced, Replaces (implementation issues).
 type Marker interface {
 	Kind() Kind
 	validate() error
 }
 
-// PanelEvent is a panel state change.
-type PanelEvent string
+type ReviewEvent string
 
 const (
-	PanelStarted     PanelEvent = "started"
-	PanelResumed     PanelEvent = "resumed"
-	PanelInterrupted PanelEvent = "interrupted"
-	PanelBlocked     PanelEvent = "blocked"
-	PanelFailed      PanelEvent = "failed"
+	ReviewStarted     ReviewEvent = "started"
+	ReviewResumed     ReviewEvent = "resumed"
+	ReviewInterrupted ReviewEvent = "interrupted"
+	ReviewBlocked     ReviewEvent = "blocked"
+	ReviewFailed      ReviewEvent = "failed"
 )
 
-// Panel records a panel state change on an agenda issue.
-type Panel struct {
-	Event    PanelEvent     `json:"event"`
-	Round    int            `json:"round"`
-	Sessions []PanelSession `json:"sessions"`
-	Prereq   *string        `json:"prereq"`
-	Error    *string        `json:"error"`
+type Review struct {
+	Event    ReviewEvent     `json:"event"`
+	Round    int             `json:"round"`
+	Sessions []ReviewSession `json:"sessions"`
+	Prereq   *string         `json:"prereq"`
+	Error    *string         `json:"error"`
 }
 
-type PanelSession struct {
+type ReviewSession struct {
 	Seat    string `json:"seat"`
 	Kind    string `json:"kind"`
 	Session string `json:"session"`
 	File    string `json:"file"`
 }
 
-// Draft is one version of a panel's decision table.
 type Draft struct {
 	Version    int      `json:"version"`
 	Rows       []Row    `json:"rows"`
 	Supersedes []string `json:"supersedes"`
-	Settle     *Settle  `json:"settle"`
+	Resolve    *Resolve `json:"resolve"`
 	Withdrawn  *string  `json:"withdrawn"`
 }
 
@@ -93,27 +82,24 @@ type Deliver struct {
 	Body  string `json:"body"`
 }
 
-// SettleKind is how an escalated ask is settled.
-type SettleKind string
+type ResolveKind string
 
 const (
-	SettleReply   SettleKind = "reply"
-	SettleReplace SettleKind = "replace"
+	ResolveReply   ResolveKind = "reply"
+	ResolveReplace ResolveKind = "replace"
 )
 
-type Settle struct {
-	Kind SettleKind `json:"kind"`
-	Text string     `json:"text"`
+type Resolve struct {
+	Kind ResolveKind `json:"kind"`
+	Text string      `json:"text"`
 }
 
-// Vote is one seat's vote on one draft version.
 type Vote struct {
 	Seat    string    `json:"seat"`
 	Version int       `json:"version"`
 	Rows    []VoteRow `json:"rows"`
 }
 
-// Choice is a seat's choice on one row.
 type Choice string
 
 const (
@@ -130,7 +116,6 @@ type VoteRow struct {
 	Classification *string `json:"classification"`
 }
 
-// Ruling is an arbitrating seat's categorisation of rows.
 type Ruling struct {
 	Seat    string      `json:"seat"`
 	Version int         `json:"version"`
@@ -142,7 +127,6 @@ type RulingRow struct {
 	Category string `json:"category"`
 }
 
-// Decision is the tally of a draft version.
 type Decision struct {
 	Version    int           `json:"version"`
 	Rows       []DecisionRow `json:"rows"`
@@ -150,7 +134,6 @@ type Decision struct {
 	Superseded []string      `json:"superseded"`
 }
 
-// Outcome is a row's result.
 type Outcome string
 
 const (
@@ -167,37 +150,31 @@ type DecisionRow struct {
 	Reason    string  `json:"reason"`
 }
 
-// Superseded marks an agenda issue changed by a human issue.
 type Superseded struct {
 	By string `json:"by"`
 }
 
-// Escalation is the back-reference in the body of an agenda issue raised from an ask.
 type Escalation struct {
-	Issue string `json:"issue"`
-	Ask   int64  `json:"ask"`
+	Issue    string `json:"issue"`
+	Question int64  `json:"question"`
 }
 
-// Reply settles an ask on an implementation issue; Decision is the agenda issue when the council
-// decided it.
 type Reply struct {
-	Ask      int64   `json:"ask"`
+	Question int64   `json:"question"`
 	Decision *string `json:"decision"`
 }
 
-// Replaced marks an implementation issue replaced by another, settling Ask when not nil.
 type Replaced struct {
-	Ask *int64 `json:"ask"`
-	By  string `json:"by"`
+	Question *int64 `json:"question"`
+	By       string `json:"by"`
 }
 
-// Replaces ends the body of an implementation issue that replaces Old.
 type Replaces struct {
-	Old string `json:"old"`
-	Ask *int64 `json:"ask"`
+	Old      string `json:"old"`
+	Question *int64 `json:"question"`
 }
 
-func (Panel) Kind() Kind      { return KindPanel }
+func (Review) Kind() Kind     { return KindReview }
 func (Draft) Kind() Kind      { return KindDraft }
 func (Vote) Kind() Kind       { return KindVote }
 func (Ruling) Kind() Kind     { return KindRuling }
@@ -208,20 +185,20 @@ func (Reply) Kind() Kind      { return KindReply }
 func (Replaced) Kind() Kind   { return KindReplaced }
 func (Replaces) Kind() Kind   { return KindReplaces }
 
-func (p Panel) validate() error {
-	switch p.Event {
-	case PanelStarted, PanelResumed, PanelInterrupted, PanelBlocked, PanelFailed:
+func (r Review) validate() error {
+	switch r.Event {
+	case ReviewStarted, ReviewResumed, ReviewInterrupted, ReviewBlocked, ReviewFailed:
 		return nil
 	}
-	return fmt.Errorf("event: unknown value %q", p.Event)
+	return fmt.Errorf("event: unknown value %q", r.Event)
 }
 
 func (d Draft) validate() error {
-	if d.Settle != nil {
-		switch d.Settle.Kind {
-		case SettleReply, SettleReplace:
+	if d.Resolve != nil {
+		switch d.Resolve.Kind {
+		case ResolveReply, ResolveReplace:
 		default:
-			return fmt.Errorf("settle.kind: unknown value %q", d.Settle.Kind)
+			return fmt.Errorf("resolve.kind: unknown value %q", d.Resolve.Kind)
 		}
 	}
 	return nil
@@ -259,20 +236,14 @@ func (Replaces) validate() error   { return nil }
 
 var linePattern = regexp.MustCompile(`^<!-- meerkat:([a-z]+) (\{.*\}) -->$`)
 
-// ErrNoMarker means the body's last line is not a meerkat marker line.
 var ErrNoMarker = errors.New("no meerkat marker")
 
-// LastLine returns the last non-blank line of body: Parse only reads this line,
-// so streaming callers can parse it and release the full body at once.
 func LastLine(body string) string {
 	body = strings.TrimRight(body, " \t\r\n")
 	line := body[strings.LastIndexByte(body, '\n')+1:]
 	return strings.TrimSpace(line)
 }
 
-// ParseLine parses one marker line as produced by Format (or by LastLine). It is
-// the single parser behind Parse: Parse extracts the body's last non-blank line
-// and feeds it here, so there is exactly one marker grammar, not two.
 func ParseLine(line string) (Marker, error) {
 	m := linePattern.FindStringSubmatch(line)
 	if m == nil {
@@ -281,8 +252,8 @@ func ParseLine(line string) (Marker, error) {
 	kind, raw := Kind(m[1]), []byte(m[2])
 	var mk Marker
 	switch kind {
-	case KindPanel:
-		mk = &Panel{}
+	case KindReview:
+		mk = &Review{}
 	case KindDraft:
 		mk = &Draft{}
 	case KindVote:
@@ -307,13 +278,9 @@ func ParseLine(line string) (Marker, error) {
 	if err := decode(raw, mk); err != nil {
 		return nil, fmt.Errorf("meerkat:%s: %w", kind, err)
 	}
-	// Return the value, not the pointer, so callers switch on value types.
 	return reflect.ValueOf(mk).Elem().Interface().(Marker), nil
 }
 
-// Parse returns the marker on the last non-blank line of body. It returns ErrNoMarker when that
-// line is not `<!-- meerkat:<kind> <JSON> -->`, and another error when it is one but does not parse
-// into a council marker of that kind.
 func Parse(body string) (Marker, error) {
 	return ParseLine(LastLine(body))
 }
@@ -338,8 +305,6 @@ func decode(raw []byte, dst Marker) error {
 	return dst.validate()
 }
 
-// present checks that raw has every json-tagged field of t, recursively, and that only pointer
-// fields hold null.
 func present(t reflect.Type, raw json.RawMessage, path string) error {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		if t.Kind() == reflect.Pointer {
@@ -395,7 +360,6 @@ func label(path string) string {
 	return path
 }
 
-// Format renders m as its marker line, `<!-- meerkat:<kind> {"v":1,...} -->`.
 func Format(m Marker) (string, error) {
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -411,8 +375,6 @@ func Format(m Marker) (string, error) {
 	return fmt.Sprintf(`<!-- meerkat:%s {"v":%d%s%s -->`, m.Kind(), Version, sep, b[1:]), nil
 }
 
-// Comment renders a comment body: text, a blank line, then m's marker line. It fails when the line
-// would not parse back as a marker (a missing field or unknown enum value).
 func Comment(text string, m Marker) (string, error) {
 	line, err := Format(m)
 	if err != nil {
@@ -424,17 +386,15 @@ func Comment(text string, m Marker) (string, error) {
 	return strings.TrimRight(text, "\n") + "\n\n" + line, nil
 }
 
-// LastPanel returns the latest meerkat:panel marker of ms.
-func LastPanel(ms []Marker) (Panel, bool) {
+func LastReview(ms []Marker) (Review, bool) {
 	for i := len(ms) - 1; i >= 0; i-- {
-		if p, ok := ms[i].(Panel); ok {
-			return p, true
+		if r, ok := ms[i].(Review); ok {
+			return r, true
 		}
 	}
-	return Panel{}, false
+	return Review{}, false
 }
 
-// LastDecision returns the latest meerkat:decision marker of ms.
 func LastDecision(ms []Marker) (Decision, bool) {
 	for i := len(ms) - 1; i >= 0; i-- {
 		if d, ok := ms[i].(Decision); ok {

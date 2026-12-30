@@ -22,7 +22,7 @@ use crate::{
         project::{self, ProjectItem},
         rate::{self, RateLimit},
     },
-    programs::{Base, Health, Program, ProgramClient, QueueActionView, QueueEntry, RewarmOutcome, Session},
+    programs::{Health, Prewarm, Program, ProgramClient, QueueActionView, QueueEntry, RewarmOutcome, Session},
     target::{Platform, Target},
     time,
     views::{ConfigErrorView, FailureView, SourceState, shell::ProgramId},
@@ -65,7 +65,7 @@ pub struct ConsoleSettings {
     pub session_failure_hours: u32,
     pub rate_limit_percent: u8,
     pub hide_decided: bool,
-    pub human_only: bool,
+    pub user_only: bool,
     pub config_repo: String,
     pub config_branch: String,
 }
@@ -104,7 +104,7 @@ impl ConsoleSettings {
             session_failure_hours: config.attention.session_failure_hours.get(),
             rate_limit_percent: config.attention.rate_limit_percent.get(),
             hide_decided: config.filters.hide_decided,
-            human_only: config.filters.human_only,
+            user_only: config.filters.user_only,
             config_repo: config.config_repo.repo.to_string(),
             config_branch: config.config_repo.branch.as_str().to_owned(),
         }
@@ -120,14 +120,14 @@ pub enum SourceId {
     CouncilHealth,
     CouncilSessions,
     CouncilConfig,
-    GuardiansHealth,
-    GuardiansSessions,
-    GuardiansConfig,
+    QaHealth,
+    QaSessions,
+    QaConfig,
     Queue,
-    Bases,
+    Prewarms,
     Listing,
     CouncilAuth,
-    GuardiansAuth,
+    QaAuth,
 }
 
 impl SourceId {
@@ -138,14 +138,14 @@ impl SourceId {
         SourceId::CouncilHealth,
         SourceId::CouncilSessions,
         SourceId::CouncilConfig,
-        SourceId::GuardiansHealth,
-        SourceId::GuardiansSessions,
-        SourceId::GuardiansConfig,
+        SourceId::QaHealth,
+        SourceId::QaSessions,
+        SourceId::QaConfig,
         SourceId::Queue,
-        SourceId::Bases,
+        SourceId::Prewarms,
         SourceId::Listing,
         SourceId::CouncilAuth,
-        SourceId::GuardiansAuth,
+        SourceId::QaAuth,
     ];
 }
 
@@ -203,7 +203,7 @@ impl<T> Slot<T> {
         }
     }
 
-    fn settle(&mut self, seq: u64, result: Result<T, Failure>) {
+    fn finish(&mut self, seq: u64, result: Result<T, Failure>) {
         if seq != self.meta.seq {
             return;
         }
@@ -235,9 +235,9 @@ pub struct Store {
     pub implementations: Slot<Implementations>,
     pub rate: Slot<RateLimit>,
     pub council: ProgramSlots,
-    pub guardians: ProgramSlots,
+    pub qa: ProgramSlots,
     pub queue: Slot<Vec<QueueEntry>>,
-    pub bases: Slot<Vec<Base>>,
+    pub prewarms: Slot<Vec<Prewarm>>,
     pub listing: Slot<Listing>,
     pub logs: crate::views::log::LogStore,
     pub comments: BTreeMap<IssueRef, Slot<Vec<Comment>>>,
@@ -251,7 +251,7 @@ impl Store {
     pub fn program(&self, program: Program) -> &ProgramSlots {
         match program {
             Program::Council => &self.council,
-            Program::Guardians => &self.guardians,
+            Program::Qa => &self.qa,
         }
     }
 
@@ -263,14 +263,14 @@ impl Store {
             SourceId::CouncilHealth => &mut self.council.health.meta,
             SourceId::CouncilSessions => &mut self.council.sessions.meta,
             SourceId::CouncilConfig => &mut self.council.config.meta,
-            SourceId::GuardiansHealth => &mut self.guardians.health.meta,
-            SourceId::GuardiansSessions => &mut self.guardians.sessions.meta,
-            SourceId::GuardiansConfig => &mut self.guardians.config.meta,
+            SourceId::QaHealth => &mut self.qa.health.meta,
+            SourceId::QaSessions => &mut self.qa.sessions.meta,
+            SourceId::QaConfig => &mut self.qa.config.meta,
             SourceId::Queue => &mut self.queue.meta,
-            SourceId::Bases => &mut self.bases.meta,
+            SourceId::Prewarms => &mut self.prewarms.meta,
             SourceId::Listing => &mut self.listing.meta,
             SourceId::CouncilAuth => &mut self.council.auth.meta,
-            SourceId::GuardiansAuth => &mut self.guardians.auth.meta,
+            SourceId::QaAuth => &mut self.qa.auth.meta,
         }
     }
 
@@ -282,14 +282,14 @@ impl Store {
             SourceId::CouncilHealth => self.council.health.state(),
             SourceId::CouncilSessions => self.council.sessions.state(),
             SourceId::CouncilConfig => self.council.config.state(),
-            SourceId::GuardiansHealth => self.guardians.health.state(),
-            SourceId::GuardiansSessions => self.guardians.sessions.state(),
-            SourceId::GuardiansConfig => self.guardians.config.state(),
+            SourceId::QaHealth => self.qa.health.state(),
+            SourceId::QaSessions => self.qa.sessions.state(),
+            SourceId::QaConfig => self.qa.config.state(),
             SourceId::Queue => self.queue.state(),
-            SourceId::Bases => self.bases.state(),
+            SourceId::Prewarms => self.prewarms.state(),
             SourceId::Listing => self.listing.state(),
             SourceId::CouncilAuth => self.council.auth.state(),
-            SourceId::GuardiansAuth => self.guardians.auth.state(),
+            SourceId::QaAuth => self.qa.auth.state(),
         }
     }
 }
@@ -298,7 +298,7 @@ impl Store {
 pub struct Clients {
     pub github: Rc<GitHub>,
     pub council: Rc<ProgramClient>,
-    pub guardians: Rc<ProgramClient>,
+    pub qa: Rc<ProgramClient>,
     pub config_repo: Rc<ConfigRepoClient>,
 }
 
@@ -308,7 +308,7 @@ impl Clients {
         let token = crate::env::operator_token();
         Self {
             council: Rc::new(ProgramClient::new(Program::Council, config.endpoints.council.clone(), token.clone())),
-            guardians: Rc::new(ProgramClient::new(Program::Guardians, config.endpoints.guardians.clone(), token)),
+            qa: Rc::new(ProgramClient::new(Program::Qa, config.endpoints.qa.clone(), token)),
             config_repo: Rc::new(ConfigRepoClient::new(
                 github.clone(),
                 config.config_repo.clone(),
@@ -321,7 +321,7 @@ impl Clients {
     pub fn program(&self, program: Program) -> Rc<ProgramClient> {
         match program {
             Program::Council => self.council.clone(),
-            Program::Guardians => self.guardians.clone(),
+            Program::Qa => self.qa.clone(),
         }
     }
 }
@@ -406,7 +406,7 @@ impl Console {
         }
     }
 
-    fn settle_flow(this: &Instance<Self>, program: ProgramId, result: Result<Flow, AuthFailure>) -> FlowOutcome {
+    fn finish_flow(this: &Instance<Self>, program: ProgramId, result: Result<Flow, AuthFailure>) -> FlowOutcome {
         match result {
             Ok(flow) => {
                 let catcher = this.with_mut(|console| console.observe(&flow));
@@ -425,13 +425,13 @@ impl Console {
 
     #[cfg(not(target_arch = "wasm32"))]
     async fn page_outcome(client: &ProgramClient, id: &str, forwarded: &Result<Flow, AuthFailure>) -> loopback::PageOutcome {
-        const SETTLE_POLLS: u32 = 30;
-        const SETTLE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+        const POLL_ATTEMPTS: u32 = 30;
+        const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
         let mut latest = match forwarded {
             Ok(flow) => flow.clone(),
             Err(failure) => return loopback::PageOutcome::Failed(failure.summary()),
         };
-        for _ in 0..SETTLE_POLLS {
+        for _ in 0..POLL_ATTEMPTS {
             match latest.state {
                 FlowState::Succeeded => return loopback::PageOutcome::SignedIn,
                 FlowState::Failed | FlowState::Cancelled | FlowState::Expired => {
@@ -439,7 +439,7 @@ impl Console {
                 }
                 FlowState::Pending => {}
             }
-            nsh_core::prelude::timer(SETTLE_EVERY).await;
+            nsh_core::prelude::timer(POLL_INTERVAL).await;
             match auth::flow(client, id).await {
                 Ok(flow) => latest = flow,
                 Err(_) => break,
@@ -454,24 +454,24 @@ mod comments_tests {
     use super::*;
 
     #[test]
-    fn comments_reload_ignores_stale_settlements() {
+    fn comments_reload_ignores_stale_completions() {
         let mut store = Store::default();
         let issue = IssueRef::try_from("owner/repo#1".to_owned()).unwrap();
         let slot = store.comments.entry(issue).or_default();
         let first = slot.begin();
-        slot.settle(first, Ok(Vec::new()));
+        slot.finish(first, Ok(Vec::new()));
         let previous = slot.value.clone();
 
         let older = slot.begin();
         let latest = slot.begin();
-        slot.settle(older, Err(Failure::Said("stale".into())));
+        slot.finish(older, Err(Failure::Said("stale".into())));
         assert_eq!(slot.value, previous);
         assert!(slot.state().loading);
         assert!(!slot.failed());
 
         let comment = Comment { id: 7, body: "latest".into(), html_url: String::new(), created_at: String::new() };
-        slot.settle(latest, Ok(vec![comment.clone()]));
-        slot.settle(older, Ok(Vec::new()));
+        slot.finish(latest, Ok(vec![comment.clone()]));
+        slot.finish(older, Ok(Vec::new()));
         assert_eq!(slot.data().map(Vec::as_slice), Some([comment].as_slice()));
         assert!(!slot.state().loading);
     }
@@ -542,11 +542,11 @@ impl Console {
         )
     }
 
-    pub async fn rewarm(this: Instance<Self>, base: String) -> RewarmView {
-        let Some(client) = this.with(|console| console.ready().map(|ready| ready.clients.guardians.clone())) else {
+    pub async fn rewarm(this: Instance<Self>, prewarm: String) -> RewarmView {
+        let Some(client) = this.with(|console| console.ready().map(|ready| ready.clients.qa.clone())) else {
             return RewarmView::NotReady;
         };
-        match client.rewarm(&base).await {
+        match client.rewarm(&prewarm).await {
             Ok(RewarmOutcome::Started) => RewarmView::Started,
             Ok(RewarmOutcome::Warming) => RewarmView::Warming,
             Ok(RewarmOutcome::Unknown) => RewarmView::Unknown,
@@ -563,14 +563,14 @@ impl Console {
         client.rebuild_queue().await
     }
 
-    pub async fn retry_panel(this: Instance<Self>, issue: String) -> QueueActionView {
+    pub async fn retry_review(this: Instance<Self>, issue: String) -> QueueActionView {
         let Ok(issue) = IssueRef::try_from(issue) else {
             return QueueActionView::NotAnIssue;
         };
         let Some(client) = Self::program_client(&this, ProgramId::Council) else {
             return QueueActionView::NotReady;
         };
-        client.retry_panel(issue.number).await
+        client.retry_review(issue.number).await
     }
 
     pub async fn auth_start(this: Instance<Self>, program: ProgramId, runtime: AuthRuntime, provider: String) -> FlowOutcome {
@@ -591,7 +591,7 @@ impl Console {
             return FlowOutcome::Failed { failure: AuthFailure::NotReady };
         };
         let result = auth::flow(&client, &id).await;
-        Self::settle_flow(&this, program, result)
+        Self::finish_flow(&this, program, result)
     }
 
     pub async fn auth_callback(this: Instance<Self>, program: ProgramId, id: String, callback_url: String) -> FlowOutcome {
@@ -599,7 +599,7 @@ impl Console {
             return FlowOutcome::Failed { failure: AuthFailure::NotReady };
         };
         let result = auth::callback(&client, &id, callback_url.trim()).await;
-        Self::settle_flow(&this, program, result)
+        Self::finish_flow(&this, program, result)
     }
 
     pub async fn auth_input(this: Instance<Self>, program: ProgramId, id: String, value: String) -> FlowOutcome {
@@ -607,7 +607,7 @@ impl Console {
             return FlowOutcome::Failed { failure: AuthFailure::NotReady };
         };
         let result = auth::input(&client, &id, &value).await;
-        Self::settle_flow(&this, program, result)
+        Self::finish_flow(&this, program, result)
     }
 
     pub async fn auth_cancel(this: Instance<Self>, program: ProgramId, id: String) -> FlowOutcome {
@@ -616,7 +616,7 @@ impl Console {
             return FlowOutcome::Failed { failure: AuthFailure::NotReady };
         };
         let result = auth::cancel(&client, &id).await;
-        Self::settle_flow(&this, program, result)
+        Self::finish_flow(&this, program, result)
     }
 
     pub async fn auth_catch(this: Instance<Self>, program: ProgramId, id: String, lang: Lang) -> CatchOutcome {
@@ -695,7 +695,7 @@ impl Console {
                 })
                 .expect("a source begins only once the console is ready");
                 let result = project::items(&clients.github, &project_ref, &fields).await;
-                Self::with_store(&this, |store| store.project.settle(seq, result));
+                Self::with_store(&this, |store| store.project.finish(seq, result));
             }
             SourceId::Implementations => {
                 let items = this.with(|console| {
@@ -706,7 +706,7 @@ impl Console {
                 match items {
                     Some(items) => {
                         let result = implementations::load(&clients.github, items).await;
-                        Self::with_store(&this, |store| store.implementations.settle(seq, result));
+                        Self::with_store(&this, |store| store.implementations.finish(seq, result));
                     }
                     None => Self::with_store(&this, |store| {
                         if store.implementations.meta.seq == seq {
@@ -717,51 +717,51 @@ impl Console {
             }
             SourceId::Rate => {
                 let result = rate::rate_limit(&clients.github).await;
-                Self::with_store(&this, |store| store.rate.settle(seq, result));
+                Self::with_store(&this, |store| store.rate.finish(seq, result));
             }
             SourceId::CouncilHealth => {
                 let result = clients.council.health().await;
-                Self::with_store(&this, |store| store.council.health.settle(seq, result));
+                Self::with_store(&this, |store| store.council.health.finish(seq, result));
             }
             SourceId::CouncilSessions => {
                 let result = clients.council.sessions().await;
-                Self::with_store(&this, |store| store.council.sessions.settle(seq, result));
+                Self::with_store(&this, |store| store.council.sessions.finish(seq, result));
             }
             SourceId::CouncilConfig => {
                 let result = configrepo::running(&clients.council.base).await;
-                Self::with_store(&this, |store| store.council.config.settle(seq, result));
+                Self::with_store(&this, |store| store.council.config.finish(seq, result));
             }
-            SourceId::GuardiansHealth => {
-                let result = clients.guardians.health().await;
-                Self::with_store(&this, |store| store.guardians.health.settle(seq, result));
+            SourceId::QaHealth => {
+                let result = clients.qa.health().await;
+                Self::with_store(&this, |store| store.qa.health.finish(seq, result));
             }
-            SourceId::GuardiansSessions => {
-                let result = clients.guardians.sessions().await;
-                Self::with_store(&this, |store| store.guardians.sessions.settle(seq, result));
+            SourceId::QaSessions => {
+                let result = clients.qa.sessions().await;
+                Self::with_store(&this, |store| store.qa.sessions.finish(seq, result));
             }
-            SourceId::GuardiansConfig => {
-                let result = configrepo::running(&clients.guardians.base).await;
-                Self::with_store(&this, |store| store.guardians.config.settle(seq, result));
+            SourceId::QaConfig => {
+                let result = configrepo::running(&clients.qa.base).await;
+                Self::with_store(&this, |store| store.qa.config.finish(seq, result));
             }
             SourceId::Queue => {
                 let result = clients.council.queue().await;
-                Self::with_store(&this, |store| store.queue.settle(seq, result));
+                Self::with_store(&this, |store| store.queue.finish(seq, result));
             }
-            SourceId::Bases => {
-                let result = clients.guardians.bases().await;
-                Self::with_store(&this, |store| store.bases.settle(seq, result));
+            SourceId::Prewarms => {
+                let result = clients.qa.prewarms().await;
+                Self::with_store(&this, |store| store.prewarms.finish(seq, result));
             }
             SourceId::Listing => {
                 let result = clients.config_repo.listing().await;
-                Self::with_store(&this, |store| store.listing.settle(seq, result));
+                Self::with_store(&this, |store| store.listing.finish(seq, result));
             }
             SourceId::CouncilAuth => {
                 let result = auth::status(&clients.council).await;
-                Self::with_store(&this, |store| store.council.auth.settle(seq, result));
+                Self::with_store(&this, |store| store.council.auth.finish(seq, result));
             }
-            SourceId::GuardiansAuth => {
-                let result = auth::status(&clients.guardians).await;
-                Self::with_store(&this, |store| store.guardians.auth.settle(seq, result));
+            SourceId::QaAuth => {
+                let result = auth::status(&clients.qa).await;
+                Self::with_store(&this, |store| store.qa.auth.finish(seq, result));
             }
         }
     }
@@ -778,7 +778,7 @@ impl Console {
                 && Rc::ptr_eq(&ready.clients.program(program), &client)
                 && let Some(slot) = ready.store.logs.pending(seq)
             {
-                slot.settle(seq, result.map(|bytes| crate::views::log::SessionRecord::parse(&bytes, &ready.config.digest)));
+                slot.finish(seq, result.map(|bytes| crate::views::log::SessionRecord::parse(&bytes, &ready.config.digest)));
             }
         });
     }
@@ -796,7 +796,7 @@ impl Console {
                 && Rc::ptr_eq(&ready.clients.github, &github)
                 && let Some(slot) = ready.store.comments.get_mut(&issue)
             {
-                slot.settle(seq, result);
+                slot.finish(seq, result);
             }
         });
     }

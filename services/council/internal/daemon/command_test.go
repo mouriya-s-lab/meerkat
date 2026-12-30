@@ -10,8 +10,8 @@ import (
 
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
-	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/queue"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/review"
 )
 
 func runDaemon(ctx context.Context, d *Daemon) <-chan struct{} {
@@ -25,16 +25,16 @@ func runDaemon(ctx context.Context, d *Daemon) <-chan struct{} {
 
 func TestRebuildCommandRunsTheFullRebuildPass(t *testing.T) {
 	reason := "model not found"
-	failed, err := markers.Comment("failed", markers.Panel{Event: markers.PanelFailed, Round: 1, Sessions: []markers.PanelSession{}, Error: &reason})
+	failed, err := markers.Comment("failed", markers.Review{Event: markers.ReviewFailed, Round: 1, Sessions: []markers.ReviewSession{}, Error: &reason})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gh := &fakeGitHub{items: []github.Item{agendaItem(1, "Done")}}
+	gh := &fakeGitHub{items: []github.Item{proposalItem(1, "Done")}}
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 2
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+	cfg.Council.MaxConcurrentReviews = 2
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
-	d, err := New(ctx, cfg, gh, project, fp)
+	d, err := New(ctx, cfg, gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +45,8 @@ func TestRebuildCommandRunsTheFullRebuildPass(t *testing.T) {
 	}()
 
 	gh.items = append(gh.items,
-		github.Item{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D2", "Status": "In Progress"}},
-		github.Item{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{"Kind": "Agenda"}},
+		github.Item{ID: "i2", Repo: "o/agenda", Number: 2, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D2", "Status": "In Progress"}},
+		github.Item{ID: "i3", Repo: "o/agenda", Number: 3, Fields: map[string]string{"Kind": "Proposal"}},
 	)
 	gh.comments = map[int][]github.Comment{2: {{Body: failed, CreatedAt: time.Now().Add(-time.Hour)}}}
 	if st := entryState(d.Queue(), "o/agenda#3"); st != "" {
@@ -59,7 +59,7 @@ func TestRebuildCommandRunsTheFullRebuildPass(t *testing.T) {
 	got := map[queue.Ref]queue.Start{}
 	for range 2 {
 		select {
-		case j := <-fp.started:
+		case j := <-fr.started:
 			got[j.Ref] = j.Start
 		case <-time.After(5 * time.Second):
 			t.Fatalf("started only %v after the rebuild command", got)
@@ -84,10 +84,10 @@ func TestRebuildCommandRunsTheFullRebuildPass(t *testing.T) {
 }
 
 func TestEveryAcceptedRebuildCommandRunsOneFullRebuild(t *testing.T) {
-	gh := &fakeGitHub{items: []github.Item{agendaItem(1, "Done"), agendaItem(2, "Done")}}
+	gh := &fakeGitHub{items: []github.Item{proposalItem(1, "Done"), proposalItem(2, "Done")}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, testConfig(), gh, project, &fakePanels{})
+	d, err := New(ctx, testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,9 +118,9 @@ func TestEveryAcceptedRebuildCommandRunsOneFullRebuild(t *testing.T) {
 }
 
 func TestRebuildIsRefusedAfterTheDaemonStopped(t *testing.T) {
-	gh := &fakeGitHub{items: []github.Item{agendaItem(1, "Done")}}
+	gh := &fakeGitHub{items: []github.Item{proposalItem(1, "Done")}}
 	ctx, cancel := context.WithCancel(context.Background())
-	d, err := New(ctx, testConfig(), gh, project, &fakePanels{})
+	d, err := New(ctx, testConfig(), gh, project, &fakeReviews{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +139,8 @@ func TestRebuildIsRefusedAfterTheDaemonStopped(t *testing.T) {
 
 func TestRebuildIsRefusedWhenTheDaemonContextEnded(t *testing.T) {
 	for range 50 {
-		gh := &fakeGitHub{items: []github.Item{agendaItem(1, "Done")}}
-		d, err := New(context.Background(), testConfig(), gh, project, &fakePanels{})
+		gh := &fakeGitHub{items: []github.Item{proposalItem(1, "Done")}}
+		d, err := New(context.Background(), testConfig(), gh, project, &fakeReviews{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,24 +160,24 @@ func TestRebuildIsRefusedWhenTheDaemonContextEnded(t *testing.T) {
 }
 
 func TestRebuildWaitsForABusyWorkerOnlyAsLongAsTheRequest(t *testing.T) {
-	fp := &endablePanels{started: make(chan endable, 8)}
-	gh := oneAgendaPanel()
+	fr := &endableReviews{started: make(chan endable, 8)}
+	gh := oneProposalReview()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, shutdownConfig(1), gh, project, fp)
+	d, err := New(ctx, shutdownConfig(1), gh, project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	startup := gh.projectCalls
 	ran := runDaemon(ctx, d)
-	stubborn := nextStart(t, fp.started)
+	stubborn := nextStart(t, fr.started)
 
 	gh.items[0].Closed = true
 	if err := d.Notify(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the worker to wait for the stopped panel", func() bool {
-		return errors.Is(context.Cause(stubborn.ctx), panel.ErrLeftDeliberation)
+	waitFor(t, "the worker to wait for the stopped review", func() bool {
+		return errors.Is(context.Cause(stubborn.ctx), review.ErrLeftDeliberation)
 	})
 
 	busy, stopWaiting := context.WithTimeout(ctx, 100*time.Millisecond)

@@ -1,8 +1,8 @@
 name: meerkat
 
 services:
-  guardians:
-    image: ghcr.io/mouriya-s-lab/meerkat-guardians:latest
+  qa:
+    image: ghcr.io/mouriya-s-lab/meerkat-qa:latest
     restart: unless-stopped
     init: true
     ports:
@@ -11,10 +11,10 @@ services:
       - meerkat_gh_token
       - meerkat_auth_token
     volumes:
-      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/guardians:/config/guardians:ro
+      - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/qa:/config/qa:ro
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
       - meerkat_auth:/var/lib/meerkat-auth
-      - guardians_state:/var/lib/meerkat-guardians
+      - qa_state:/var/lib/meerkat-qa
 
   council-daemon:
     image: ghcr.io/mouriya-s-lab/meerkat-council:latest
@@ -64,7 +64,7 @@ services:
     environment:
       CONFIG_REPO: ${MEERKAT_CONFIG_REPO:-}
       COUNCIL_URL: http://council-daemon:7421
-      GUARDIANS_URL: http://guardians:7410
+      QA_URL: http://qa:7410
       DISPATCH_URL: ${MEERKAT_DISPATCH_URL:-http://host.docker.internal:47593}
     secrets:
       - meerkat_gh_token
@@ -84,4 +84,4 @@ secrets:
 volumes:
   meerkat_auth:
   council_state:
-  guardians_state:
+  qa_state:

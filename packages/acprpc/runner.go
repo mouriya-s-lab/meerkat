@@ -75,10 +75,10 @@ func (r *Runner) Run(ctx context.Context, spec agentrpc.SessionSpec) (agentrpc.S
 	runCtx, cancel := context.WithCancel(runCtx)
 	defer cancel()
 	s := &session{r: r, spec: spec, outer: ctx, policy: newPolicy(spec),
-		calls: map[string]*call{}, pendingMCP: map[string][]string{}, synthetic: map[string]int{}, goal: map[string]bool{},
+		calls: map[string]*call{}, pendingMCP: map[string][]string{}, synthetic: map[string]int{}, completion: map[string]bool{},
 		prompts: make(chan promptDone, 1)}
-	for _, g := range spec.GoalTools {
-		s.goal[g] = true
+	for _, c := range spec.CompletionTools {
+		s.completion[c] = true
 	}
 	res, err := s.run(runCtx)
 	if err != nil && timeout != nil && context.Cause(runCtx) == error(timeout) {
@@ -127,18 +127,18 @@ type session struct {
 	id     string
 	model  string
 
-	replayUntil uint64
-	lastSeq     uint64
-	deferred    []toolEvent
-	goalResult  *agentrpc.SessionResult
-	parts       []agentrpc.Part
-	calls       map[string]*call
-	pendingMCP  map[string][]string
-	synthetic   map[string]int
-	nextCall    int
-	lastUsed    int64
-	goal        map[string]bool
-	prompts     chan promptDone
+	replayUntil      uint64
+	lastSeq          uint64
+	deferred         []toolEvent
+	completionResult *agentrpc.SessionResult
+	parts            []agentrpc.Part
+	calls            map[string]*call
+	pendingMCP       map[string][]string
+	synthetic        map[string]int
+	nextCall         int
+	lastUsed         int64
+	completion       map[string]bool
+	prompts          chan promptDone
 }
 
 type initializeResult struct {
@@ -183,7 +183,7 @@ func (s *session) run(ctx context.Context) (agentrpc.SessionResult, error) {
 
 	var parent agentrpc.SessionInfo
 	var forkID string
-	degraded := false
+	summaryFallback := false
 	if spec.ForkFrom != "" {
 		if parent, err = agentrpc.ReadSession(spec.ForkFrom); err != nil {
 			return failure(fmt.Sprintf("read fork source %s: %v", spec.ForkFrom, err))
@@ -194,7 +194,7 @@ func (s *session) run(ctx context.Context) (agentrpc.SessionResult, error) {
 				return failure(fmt.Sprintf("agy fork of %s failed: %v", parent.ID, err))
 			}
 			slog.Warn("agy fork failed; falling back to a summary-seeded session", "parent", parent.ID, "err", err)
-			forkID, degraded = "", true
+			forkID, summaryFallback = "", true
 		} else {
 			defer func() {
 				if s.outer.Err() == nil {
@@ -276,8 +276,8 @@ func (s *session) run(ctx context.Context) (agentrpc.SessionResult, error) {
 		}
 	}
 	meta := spec.Meta
-	if degraded {
-		if meta, err = degradedMeta(meta); err != nil {
+	if summaryFallback {
+		if meta, err = summaryFallbackMeta(meta); err != nil {
 			return failure(err.Error())
 		}
 	}
@@ -291,10 +291,10 @@ func (s *session) run(ctx context.Context) (agentrpc.SessionResult, error) {
 	}
 
 	opening := spec.Opening
-	if degraded {
-		opening = degradedOpening(parentSummary(parent.ToolArgs), opening)
+	if summaryFallback {
+		opening = summaryFallbackOpening(parentSummary(parent.ToolArgs), opening)
 	}
-	return s.hold(ctx, opening, events)
+	return s.awaitCompletion(ctx, opening, events)
 }
 
 func (s *session) setupFailure(ctx context.Context, step string, err error) (agentrpc.SessionResult, error) {
@@ -311,7 +311,7 @@ func (s *session) setupFailure(ctx context.Context, step string, err error) (age
 	return failure(fmt.Sprintf("agy %s: %v", step, err))
 }
 
-func (s *session) hold(ctx context.Context, opening string, events <-chan toolEvent) (agentrpc.SessionResult, error) {
+func (s *session) awaitCompletion(ctx context.Context, opening string, events <-chan toolEvent) (agentrpc.SessionResult, error) {
 	if err := s.w.User(opening); err != nil {
 		return failure(err.Error())
 	}
@@ -340,14 +340,14 @@ func (s *session) hold(ctx context.Context, opening string, events <-chan toolEv
 			turn = &p
 		}
 		ending := turn != nil && (turn.err != nil || s.lastSeq >= turn.seq)
-		if ending || s.goalResult != nil {
+		if ending || s.completionResult != nil {
 			s.flushDeferred()
 		}
-		if s.goalResult != nil {
+		if s.completionResult != nil {
 			_ = s.proc.conn.Notify("session/cancel", map[string]any{"sessionId": s.id})
 			s.closeTurn(turn, inbound, s.r.cfg.ExitGrace)
 			_ = s.proc.stop(s.r.cfg.ExitGrace)
-			return *s.goalResult, nil
+			return *s.completionResult, nil
 		}
 		switch {
 		case len(s.deferred) == 0:
@@ -428,7 +428,7 @@ func (s *session) flushDeferred() {
 
 func (s *session) exited() (agentrpc.SessionResult, error) {
 	s.flush("error", nil, "agy exited")
-	return failure(fmt.Sprintf("agy exited before a goal tool %v succeeded: %s", s.spec.GoalTools, s.proc.stderrTail()))
+	return failure(fmt.Sprintf("agy exited before a completion tool %v succeeded: %s", s.spec.CompletionTools, s.proc.stderrTail()))
 }
 
 func (s *session) prompt(ctx context.Context, text string) {
@@ -749,8 +749,8 @@ func (s *session) handleTool(ev toolEvent) {
 		s.parts = append(s.parts, agentrpc.ToolCallPart(id, ev.name, ev.args))
 	}
 	s.result(id, s.calls[id], ev.text, ev.isError)
-	if s.goalResult == nil && s.goal[ev.name] && !ev.isError {
-		s.goalResult = &agentrpc.SessionResult{SessionID: s.id, SessionFile: s.w.Path(), ToolName: ev.name, Args: ev.args}
+	if s.completionResult == nil && s.completion[ev.name] && !ev.isError {
+		s.completionResult = &agentrpc.SessionResult{SessionID: s.id, SessionFile: s.w.Path(), ToolName: ev.name, Args: ev.args}
 	}
 }
 

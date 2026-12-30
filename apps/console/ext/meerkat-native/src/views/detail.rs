@@ -5,10 +5,10 @@ use crate::{
         IssueRef,
         comments::Comment,
         implementations::finished,
-        markers::{DraftRow, Outcome, PanelEvent},
+        markers::{DraftRow, Outcome, ReviewEvent},
         project::{Kind, ProjectItem, Status},
     },
-    programs::{PanelProgress, Session},
+    programs::{ReviewProgress, Session},
     time,
     views::{
         SourceState,
@@ -57,7 +57,7 @@ pub struct AgendaHistory {
     versions: Vec<AgendaVersion>,
     decision: Option<AgendaDecision>,
     blockers: Vec<AgendaSession>,
-    stopped: Option<AgendaPanelEvent>,
+    stopped: Option<AgendaReviewEvent>,
     invalid: Vec<AgendaInvalid>,
 }
 
@@ -254,21 +254,21 @@ impl From<detail::SeatState> for AgendaSeatState {
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum AgendaPanelEvent {
+pub enum AgendaReviewEvent {
     Started,
     Resumed,
     Interrupted,
     Blocked,
     Failed,
 }
-impl From<PanelEvent> for AgendaPanelEvent {
-    fn from(value: PanelEvent) -> Self {
+impl From<ReviewEvent> for AgendaReviewEvent {
+    fn from(value: ReviewEvent) -> Self {
         match value {
-            PanelEvent::Started => Self::Started,
-            PanelEvent::Resumed => Self::Resumed,
-            PanelEvent::Interrupted => Self::Interrupted,
-            PanelEvent::Blocked => Self::Blocked,
-            PanelEvent::Failed => Self::Failed,
+            ReviewEvent::Started => Self::Started,
+            ReviewEvent::Resumed => Self::Resumed,
+            ReviewEvent::Interrupted => Self::Interrupted,
+            ReviewEvent::Blocked => Self::Blocked,
+            ReviewEvent::Failed => Self::Failed,
         }
     }
 }
@@ -286,8 +286,8 @@ pub enum AgendaField {
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgendaEvent {
-    Panel {
-        event: AgendaPanelEvent,
+    Review {
+        event: AgendaReviewEvent,
         prereq: Option<String>,
         error: Option<String>,
         post: ImplPost,
@@ -478,15 +478,15 @@ fn history(
     issue: &IssueRef,
     comments: &[Comment],
     sessions: &[Session],
-    panel: Option<&PanelProgress>,
+    review: Option<&ReviewProgress>,
 ) -> (AgendaHistory, Vec<IssueRef>) {
-    let rounds = detail::panel_history(comments);
+    let rounds = detail::review_history(comments);
     let decision = detail::decision_view(comments);
     let mut grouped = detail::round_sessions(&rounds, issue, sessions);
     let current = rounds.last();
     let stopped = current
         .and_then(detail::stopped)
-        .map(|(_, p)| p.marker.event.into());
+        .map(|(_, r)| r.marker.event.into());
     let blockers = grouped
         .get(&current.map_or(1, |r| r.number))
         .into_iter()
@@ -500,9 +500,9 @@ fn history(
         .enumerate()
         .map(|(i, &(round, v))| {
             let n = v.draft.marker.version;
-            let pending = panel
-                .filter(|p| p.version == Some(n))
-                .map_or(&[][..], |p| p.pending.as_slice());
+            let pending = review
+                .filter(|r| r.version == Some(n))
+                .map_or(&[][..], |r| r.pending.as_slice());
             let next = ordered.get(i + 1);
             let stop = rounds
                 .last()
@@ -555,11 +555,11 @@ fn history(
                 .events
                 .into_iter()
                 .map(|e| match e {
-                    RoundEvent::Panel(p) => AgendaEvent::Panel {
-                        event: p.marker.event.into(),
-                        error: p.marker.error,
-                        prereq: p.marker.prereq.map(|i| i.to_string()),
-                        post: p.comment.into(),
+                    RoundEvent::Review(r) => AgendaEvent::Review {
+                        event: r.marker.event.into(),
+                        error: r.marker.error,
+                        prereq: r.marker.prereq.map(|i| i.to_string()),
+                        post: r.comment.into(),
                     },
                     RoundEvent::Superseded(p) => AgendaEvent::Superseded {
                         by: p.marker.by.to_string(),
@@ -625,7 +625,7 @@ fn implementation(
                     .iter()
                     .find(|imp| imp.item.issue == *key)
             })
-            .map(|imp| detail::ask_timeline(i.text(), &imp.comments, time::instant(now)));
+            .map(|imp| detail::question_timeline(i.text(), &imp.comments, time::instant(now)));
         detail::impl_summary(
             finished(i),
             i.status == Some(Status::InProgress),
@@ -658,7 +658,7 @@ fn build(ready: &Ready, issue: &IssueRef, now: f64) -> AgendaDetailView {
             .sessions
             .data()
             .map_or(&[], Vec::as_slice),
-        queue.and_then(|q| q.panel.as_ref()),
+        queue.and_then(|q| q.review.as_ref()),
     );
     let keys: BTreeSet<_> = created
         .iter()
@@ -756,7 +756,7 @@ mod tests {
         .unwrap()
     }
     fn draft(n: u32) -> Comment {
-        let m = serde_json::json!({"v":1,"version":n,"rows":[{"id":"r","what":format!("proposal {n}"),"where":"","how":"","tradeoff":"","category":"","missingDesign":false,"deliver":null}],"supersedes":[],"settle":null,"withdrawn":null});
+        let m = serde_json::json!({"v":1,"version":n,"rows":[{"id":"r","what":format!("proposal {n}"),"where":"","how":"","tradeoff":"","category":"","missingDesign":false,"deliver":null}],"supersedes":[],"resolve":null,"withdrawn":null});
         Comment {
             id: n.into(),
             html_url: format!("u{n}"),
@@ -836,7 +836,7 @@ mod tests {
         let col = v.columns.iter().position(|c| c.seat == "Argon").unwrap();
         let r = v.rows.iter().find(|r| r.id == "G25-01").unwrap();
         assert_eq!(r.cells[col].stance, AgendaStance::Veto);
-        assert_eq!(r.cells[col].classification.as_deref(), Some("意图"));
+        assert_eq!(r.cells[col].classification.as_deref(), Some("需求"));
         assert_eq!(r.tally.veto, 1);
     }
 }

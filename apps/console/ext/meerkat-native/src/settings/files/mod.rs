@@ -1,7 +1,7 @@
 mod console;
 mod council;
 mod delivery;
-mod guardians;
+mod qa;
 mod shared;
 mod theme;
 
@@ -15,7 +15,7 @@ pub enum SettingsCategoryId {
     Console,
     Repos,
     Council,
-    Guardians,
+    Qa,
     Delivery,
     Appearance,
     Other,
@@ -33,19 +33,19 @@ pub const CATEGORIES: [(SettingsCategoryId, &[&str]); 6] = [
             "council/council.yaml",
             "council/seats.yaml",
             "council/tally.yaml",
-            "council/proxy-readers.yaml",
+            "council/repo-access.yaml",
             "council/runtime.yaml",
             "council/goals.yaml",
         ],
     ),
     (
-        Guardians,
+        Qa,
         &[
-            "guardians/guardians.yaml",
-            "guardians/bases.yaml",
-            "guardians/routing.yaml",
-            "guardians/runtime.yaml",
-            "guardians/goals.yaml",
+            "qa/qa.yaml",
+            "qa/prewarms.yaml",
+            "qa/routing.yaml",
+            "qa/runtime.yaml",
+            "qa/goals.yaml",
         ],
     ),
     (Delivery, &["dispatch/delivery.yaml"]),
@@ -63,7 +63,7 @@ pub fn format_of(path: &str) -> Format {
     match category_of(path) {
         Other => Format::Text,
         Appearance => Format::Json,
-        Console | Repos | Council | Guardians | Delivery => Format::Yaml,
+        Console | Repos | Council | Qa | Delivery => Format::Yaml,
     }
 }
 
@@ -85,7 +85,7 @@ pub fn spec_of(path: &str) -> Option<FileSpec> {
         Repos => shared::spec(path),
         Appearance => theme::spec(path),
         Council => council::spec(path),
-        Guardians => guardians::spec(path),
+        Qa => qa::spec(path),
         Delivery => delivery::spec(path),
         Other => None,
     }
@@ -97,7 +97,7 @@ pub fn template_of(path: &str) -> Option<&'static str> {
         Repos => shared::template(path),
         Appearance => theme::template(path),
         Council => council::template(path),
-        Guardians => guardians::template(path),
+        Qa => qa::template(path),
         Delivery => delivery::template(path),
         Other => None,
     }
@@ -118,19 +118,19 @@ mod tests {
                     "council/council.yaml",
                     "council/seats.yaml",
                     "council/tally.yaml",
-                    "council/proxy-readers.yaml",
+                    "council/repo-access.yaml",
                     "council/runtime.yaml",
                     "council/goals.yaml",
                 ],
             ),
             (
-                Guardians,
+                Qa,
                 &[
-                    "guardians/guardians.yaml",
-                    "guardians/bases.yaml",
-                    "guardians/routing.yaml",
-                    "guardians/runtime.yaml",
-                    "guardians/goals.yaml",
+                    "qa/qa.yaml",
+                    "qa/prewarms.yaml",
+                    "qa/routing.yaml",
+                    "qa/runtime.yaml",
+                    "qa/goals.yaml",
                 ],
             ),
             (Delivery, &["dispatch/delivery.yaml"]),

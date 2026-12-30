@@ -10,24 +10,24 @@ use crate::{
     configrepo::{self, Version},
     console::{Console, Ready},
     dag::{self, Council, Graph},
-    detail::{self, AskProgress, AskThread, OpenEscalation, TimelineItem},
+    detail::{self, OpenEscalation, QuestionProgress, QuestionThread, TimelineItem},
     gh::rate::{Api, Bucket},
-    programs::{BaseState, Program, Session, SessionState},
+    programs::{PrewarmState, Program, Session, SessionState},
     time,
 };
 
-pub fn graph(ready: &Ready, human_only: bool) -> Option<Graph> {
+pub fn graph(ready: &Ready, user_only: bool) -> Option<Graph> {
     let items = ready.store.project.data()?;
     let council = if ready.store.queue.failed() {
         Council::Unreachable
     } else {
         Council::Queue(ready.store.queue.data()?.as_slice())
     };
-    Some(dag::build(items, council, &ready.config.repos.agenda.repo, human_only))
+    Some(dag::build(items, council, &ready.config.repos.agenda.repo, user_only))
 }
 
 pub fn sessions(ready: &Ready) -> Vec<(Program, &Session)> {
-    let mut all: Vec<(Program, &Session)> = [Program::Council, Program::Guardians]
+    let mut all: Vec<(Program, &Session)> = [Program::Council, Program::Qa]
         .into_iter()
         .flat_map(|program| {
             ready
@@ -52,7 +52,7 @@ pub fn escalations(ready: &Ready, now: f64) -> Option<Vec<OpenEscalation>> {
             .implementations
             .iter()
             .flat_map(|implementation| {
-                let timeline = detail::ask_timeline(implementation.item.text(), &implementation.comments, now);
+                let timeline = detail::question_timeline(implementation.item.text(), &implementation.comments, now);
                 detail::open_escalations(&implementation.item.issue, &timeline)
             })
             .collect(),
@@ -62,7 +62,7 @@ pub fn escalations(ready: &Ready, now: f64) -> Option<Vec<OpenEscalation>> {
 pub fn auth_stores(ready: &Ready) -> Vec<StoreView> {
     auth_view::stores(&[
         (ProgramId::Council, ready.store.council.auth.data()),
-        (ProgramId::Guardians, ready.store.guardians.auth.data()),
+        (ProgramId::Qa, ready.store.qa.auth.data()),
     ])
 }
 
@@ -85,13 +85,13 @@ pub fn concerns(ready: &Ready, now: f64) -> Vec<Concern> {
     };
     attention::concerns(
         Inputs {
-            bases: store.bases.data().map(Vec::as_slice),
+            prewarms: store.prewarms.data().map(Vec::as_slice),
             auth: &auth,
             queue: store.queue.data().map(Vec::as_slice),
             escalations: escalations.as_deref(),
             rate: store.rate.data(),
             council: view(Program::Council),
-            guardians: view(Program::Guardians),
+            qa: view(Program::Qa),
             now_ms: now,
         },
         &ready.config.attention,
@@ -110,13 +110,13 @@ pub fn waiting(ready: &Ready, now: f64) -> Option<usize> {
             .implementations
             .iter()
             .filter(|implementation| {
-                detail::ask_timeline(implementation.item.text(), &implementation.comments, now)
+                detail::question_timeline(implementation.item.text(), &implementation.comments, now)
                     .iter()
                     .any(|item| {
                         matches!(
                             item,
-                            TimelineItem::Ask(AskThread {
-                                progress: AskProgress::Open { .. },
+                            TimelineItem::Question(QuestionThread {
+                                progress: QuestionProgress::Open { .. },
                                 ..
                             })
                         )
@@ -131,7 +131,7 @@ pub fn older_files(ready: &Ready) -> BTreeSet<String> {
         return BTreeSet::new();
     };
     let mut out = BTreeSet::new();
-    for program in [Program::Council, Program::Guardians] {
+    for program in [Program::Council, Program::Qa] {
         if let Some(running) = ready.store.program(program).config.data() {
             let files = running.files.iter().map(|file| (file.path.as_str(), file.sha.as_str()));
             if let Version::Older(files) = configrepo::compare(files, listing) {
@@ -176,7 +176,7 @@ pub struct NavCounts {
 #[serde(rename_all = "camelCase")]
 pub enum ProgramId {
     Council,
-    Guardians,
+    Qa,
 }
 
 crate::js_serde!(ProgramId);
@@ -184,7 +184,7 @@ impl From<Program> for ProgramId {
     fn from(program: Program) -> Self {
         match program {
             Program::Council => ProgramId::Council,
-            Program::Guardians => ProgramId::Guardians,
+            Program::Qa => ProgramId::Qa,
         }
     }
 }
@@ -284,7 +284,7 @@ pub struct PaletteSession {
 pub struct PaletteData {
     pub issues: Vec<PaletteIssue>,
     pub sessions: Vec<PaletteSession>,
-    pub bases: Vec<String>,
+    pub prewarms: Vec<String>,
 }
 
 crate::js_out!(ShellView, PaletteData);
@@ -327,13 +327,13 @@ fn palette(ready: &Ready) -> PaletteData {
             state: session.state.into(),
         })
         .collect();
-    let bases = ready
+    let prewarms = ready
         .store
-        .bases
+        .prewarms
         .data()
-        .map(|bases| bases.iter().map(|base| base.id.clone()).collect())
+        .map(|prewarms| prewarms.iter().map(|prewarm| prewarm.id.clone()).collect())
         .unwrap_or_default();
-    PaletteData { issues, sessions, bases }
+    PaletteData { issues, sessions, prewarms }
 }
 
 fn share(bucket: &Bucket) -> u128 {
@@ -392,9 +392,9 @@ pub fn counts(ready: &Ready, now: f64) -> NavCounts {
     let issues = store
         .queue
         .data()
-        .map(|queue| plain(queue.iter().filter(|entry| !entry.state.settled()).count()));
+        .map(|queue| plain(queue.iter().filter(|entry| !entry.state.finished()).count()));
     let implementations = waiting(ready, now).filter(|n| *n > 0).map(plain);
-    let running = [Program::Council, Program::Guardians]
+    let running = [Program::Council, Program::Qa]
         .into_iter()
         .map(|program| {
             store.program(program).sessions.data().map_or(0, |sessions| {
@@ -405,11 +405,11 @@ pub fn counts(ready: &Ready, now: f64) -> NavCounts {
             })
         })
         .sum();
-    let runtime = store.bases.data().and_then(|bases| {
-        let failed = bases.iter().any(|base| base.state == BaseState::Failed);
-        let n = bases
+    let runtime = store.prewarms.data().and_then(|prewarms| {
+        let failed = prewarms.iter().any(|prewarm| prewarm.state == PrewarmState::Failed);
+        let n = prewarms
             .iter()
-            .filter(|base| base.state == BaseState::Failed || base.needs_rewarm())
+            .filter(|prewarm| prewarm.state == PrewarmState::Failed || prewarm.needs_rewarm())
             .count();
         (n > 0).then(|| Count {
             n: n as u32,
@@ -442,7 +442,7 @@ impl Shell {
                 counts: counts(ready, now),
                 programs: vec![
                     program_status(ready, Program::Council),
-                    program_status(ready, Program::Guardians),
+                    program_status(ready, Program::Qa),
                 ],
                 rate: rate_view(ready),
             })

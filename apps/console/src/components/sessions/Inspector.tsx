@@ -29,7 +29,7 @@ function Facts(props: { facts: SessionFacts }) {
   </View>;
 }
 
-function DecisionLog(props: { session: OpenSession }) {
+function SessionDigest(props: { session: OpenSession }) {
   const raw = signal(false), abnormal = signal(false);
   const record = computed(() => { revision(); return Log.view(meerkat, props.session.program, props.session.id); });
   const showRaw = computed(() => raw() && !record().state.error ? record().raw : null);
@@ -37,7 +37,7 @@ function DecisionLog(props: { session: OpenSession }) {
     const { log, raw } = record();
     return log && raw ? t.counts(log.entries.length, raw.totalLines) : null;
   });
-  return <View class="gap-2"><Heading>{t.decisionLog()}</Heading><If when={counts()}>{count => <Small class="tabular-nums">{count()}</Small>}</If><View class="flex-row flex-wrap gap-1">
+  return <View class="gap-2"><Heading>{t.sessionDigest()}</Heading><If when={counts()}>{count => <Small class="tabular-nums">{count()}</Small>}</If><View class="flex-row flex-wrap gap-1">
     <Toggle id="session-abnormal" active={abnormal()} label={t.abnormal()} press={() => abnormal.update(v => !v)} />
     <Toggle id="session-compact" active={!raw()} label={t.compact()} press={() => raw.set(false)} />
     <Toggle id="session-raw" active={raw()} label={t.json()} press={() => raw.set(true)} />
@@ -49,6 +49,6 @@ export function Inspector(props: { facts: SessionFacts | null; narrow: boolean }
   return <Scroll class="flex-1 bg-background"><If when={openSession()} else={<Empty>{t.select()}</Empty>}>{key => <View testID={`session-inspector-${key().id}`} class="gap-3 p-3">
     <If when={props.narrow}><TextButton label={shell.back()} onPress={() => openSession.set(null)} /></If>
     <If when={props.facts} else={<View class="gap-2"><Small>{program(key().program)}</Small><Title>{key().id}</Title><Small>{t.missing()}</Small></View>}>{f => <Facts facts={f()} />}</If>
-    <Hairline /><DecisionLog session={key()} />
+    <Hairline /><SessionDigest session={key()} />
   </View>}</If></Scroll>;
 }

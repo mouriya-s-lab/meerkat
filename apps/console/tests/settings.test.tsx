@@ -1,5 +1,5 @@
 import { describe, expect, test, type App } from "nsh/test";
-import { AGENDA, COUNCIL, DISPATCH, GITHUB, GUARDIANS, openConsole, text, type Routes } from "./harness";
+import { AGENDA, COUNCIL, DISPATCH, GITHUB, openConsole, QA, text, type Routes } from "./harness";
 import treeUrl from "../ext/meerkat-native/tests/fixtures/settings/tree.json?url";
 import blobsUrl from "../ext/meerkat-native/tests/fixtures/settings/blobs.json?url";
 import passUrl from "../ext/meerkat-native/tests/fixtures/settings/check-pass.json?url";
@@ -12,7 +12,7 @@ const council = "council/council.yaml";
 const consoleFile = "meerkat/meerkat.yaml";
 const checkUrl = `${COUNCIL}/v1/config/check`;
 const refresh = "id:field-refreshSeconds";
-const panels = "id:field-maxConcurrentPanels";
+const reviews = "id:field-maxConcurrentReviews";
 const save = "id:settings-save";
 const raw = `id:settings-raw-${consoleFile}`;
 const mode = (value: "raw" | "form" | "diff") => `id:settings-mode-${consoleFile}-${value}`;
@@ -36,9 +36,9 @@ async function fixtures(scenario: Scenario) {
         return { status: 503 };
       }
       const { files }: { files: Record<string, string> } = JSON.parse(body!);
-      return files[council].includes("maxConcurrentPanels: 0") ? fail : pass;
+      return files[council].includes("maxConcurrentReviews: 0") ? fail : pass;
     },
-    [`POST ${GUARDIANS}/v1/config/check`]: pass,
+    [`POST ${QA}/v1/config/check`]: pass,
     [`POST ${DISPATCH}/meerkat-config/check`]: pass,
     [`PUT ${repo}/contents/*`]: scenario === "conflict"
       ? { status: 409, body: JSON.parse(await text(conflictUrl)) }
@@ -75,7 +75,7 @@ for (const lang of ["en", "zh"] as const) {
     await app.waitFor(id);
     expect(app.accessibility(id)?.name).toBe(category === "console" ? (zh ? "控制台" : "Console") : (zh ? "议会" : "Council"));
     await app.press(id);
-    await app.waitFor(category === "console" ? refresh : panels);
+    await app.waitFor(category === "console" ? refresh : reviews);
     for (const label of zh ? ["表单设置", "变更差异", "原始源码"] : ["Form", "Diff", "Raw source"]) expect(app.texts()).toContain(label);
     return { app, yaml };
   }
@@ -109,35 +109,35 @@ for (const lang of ["en", "zh"] as const) {
 
     test("a reader rejection appears inline and in the summary until corrected", async () => {
       const { app } = await settings("council");
-      await setNumber(app, panels, "0");
-      await app.waitFor("id:issue-maxConcurrentPanels");
-      expect(app.accessibility("id:issue-maxConcurrentPanels")?.name).toContain("must be a positive integer");
-      expect(app.accessibility(`id:settings-file-issues-${council}`)?.name).toContain("line 3: a panel limit of 0 stops every session");
+      await setNumber(app, reviews, "0");
+      await app.waitFor("id:issue-maxConcurrentReviews");
+      expect(app.accessibility("id:issue-maxConcurrentReviews")?.name).toContain("must be a positive integer");
+      expect(app.accessibility(`id:settings-file-issues-${council}`)?.name).toContain("line 3: a review limit of 0 stops every session");
       expect(app.enabled(save)).toBe(false);
-      await setNumber(app, panels, "3");
+      await setNumber(app, reviews, "3");
       await passes(app);
-      expect(app.shows("id:issue-maxConcurrentPanels")).toBe(false);
+      expect(app.shows("id:issue-maxConcurrentReviews")).toBe(false);
       await committed(app, council);
     });
 
     test("a 409 keeps the draft through dismissal and reload", async () => {
       const { app } = await settings("council", "conflict");
-      await setNumber(app, panels, "3");
+      await setNumber(app, reviews, "3");
       await passes(app);
       await app.press(save);
       await app.waitFor(`id:outcome-${council}`);
       expect(app.accessibility(`id:outcome-${council}`)?.name).toContain(zh ? "冲突" : "Conflict");
-      expect(app.value(panels)).toBe("3");
+      expect(app.value(reviews)).toBe("3");
       expect(app.shows("id:settings-dirty-council")).toBe(true);
       const keep = `id:conflict-keep-${council}`;
       const reload = `id:conflict-reload-${council}`;
       await app.press(keep);
       expect(app.shows(keep)).toBe(false);
       expect(app.texts()).toContain(zh ? "冲突 · 已保留草稿" : "Conflict · draft kept");
-      expect(app.value(panels)).toBe("3");
+      expect(app.value(reviews)).toBe("3");
       await app.press(reload);
       await app.waitFor(reload, { state: "gone" });
-      expect(app.value(panels)).toBe("3");
+      expect(app.value(reviews)).toBe("3");
       expect(app.shows("id:settings-dirty-council")).toBe(true);
     });
 
@@ -152,7 +152,7 @@ for (const lang of ["en", "zh"] as const) {
 
     test("retry rechecks the same draft after a transient reader outage", async () => {
       const { app } = await settings("council", "unreachable");
-      await setNumber(app, panels, "3");
+      await setNumber(app, reviews, "3");
       await app.waitFor(`text:${zh ? "保存受阻：议会 不可达" : "Blocked: Council unreachable"}`);
       expect(app.enabled(save)).toBe(false);
       await app.press("id:settings-retry");
@@ -162,36 +162,36 @@ for (const lang of ["en", "zh"] as const) {
       expect(checks[1].body).toBe(checks[0].body);
     });
 
-    test("agy, concurrency and multi-guardian routing fields are edited in the form", async () => {
+    test("agy, concurrency and multi-agent routing fields are edited in the form", async () => {
       const { routes } = await fixtures("normal");
       const app = await openConsole({ entry: "../App.tsx", lang, routes, height: 3200 });
-      const runtime = "guardians/runtime.yaml";
-      const routing = "guardians/routing.yaml";
+      const runtime = "qa/runtime.yaml";
+      const routing = "qa/routing.yaml";
       const councilRuntime = "council/runtime.yaml";
       const field = (path: string, name: string) => `id:settings-file-${path} >> id:field-${name}`;
       await app.waitFor("id:nav-settings");
       await app.press("id:nav-settings");
-      await app.waitFor("id:settings-category-guardians");
-      await app.press("id:settings-category-guardians");
-      await app.waitFor(field(runtime, "maxConcurrentProxies"));
-      for (const label of zh ? ["最大并发代读数", "最大并发询问数", "允许摘要降级", "数据目录", "Antigravity (agy)"]
-        : ["Maximum concurrent proxy reads", "Maximum concurrent queries", "Allow summary fallback", "Data directory", "Antigravity (agy)"]) {
+      await app.waitFor("id:settings-category-qa");
+      await app.press("id:settings-category-qa");
+      await app.waitFor(field(runtime, "maxConcurrentLookups"));
+      for (const label of zh ? ["最大并发检索数", "最大并发提问数", "允许摘要回退", "数据目录", "Antigravity (agy)"]
+        : ["Maximum concurrent lookups", "Maximum concurrent questions", "Allow summary fallback", "Data directory", "Antigravity (agy)"]) {
         expect(app.shows(`id:settings-file-${runtime} >> text:${label}`)).toBe(true);
       }
-      await setNumber(app, field(runtime, "maxConcurrentProxies"), "4");
-      await setNumber(app, field(runtime, "maxConcurrentQueries"), "2");
+      await setNumber(app, field(runtime, "maxConcurrentLookups"), "4");
+      await setNumber(app, field(runtime, "maxConcurrentQuestions"), "2");
       await app.type(field(runtime, "agy.dataDir"), "/var/lib/agy");
       await app.press(field(runtime, "agy.allowSummaryFallback"));
 
-      expect(app.value(field(routing, "routes[0].guardian"))).toBe("product-opus");
-      await app.type(field(routing, "routes[0].guardians"), "design-sonnet");
-      await app.submit(field(routing, "routes[0].guardians"));
-      await app.type(field(routing, "routes[0].guardians"), "product-opus");
-      await app.submit(field(routing, "routes[0].guardians"));
-      await app.waitUntil(() => app.value(field(routing, "routes[0].guardian")) === "");
+      expect(app.value(field(routing, "routes[0].agent"))).toBe("product-opus");
+      await app.type(field(routing, "routes[0].agents"), "design-sonnet");
+      await app.submit(field(routing, "routes[0].agents"));
+      await app.type(field(routing, "routes[0].agents"), "product-opus");
+      await app.submit(field(routing, "routes[0].agents"));
+      await app.waitUntil(() => app.value(field(routing, "routes[0].agent")) === "");
       expect(app.shows(`id:settings-file-${routing} >> text:design-sonnet`)).toBe(true);
-      await app.type(field(routing, "routes[1].guardian"), "-v2");
-      expect(app.value(field(routing, "routes[1].guardian"))).toBe("product-opus-v2");
+      await app.type(field(routing, "routes[1].agent"), "-v2");
+      expect(app.value(field(routing, "routes[1].agent"))).toBe("product-opus-v2");
 
       await app.press("id:settings-category-council");
       await app.waitFor(field(councilRuntime, "agy.bin"));
@@ -202,18 +202,18 @@ for (const lang of ["en", "zh"] as const) {
       const put = (path: string) => app.requests().find(r => r.method === "PUT" && r.url === `${repo}/contents/${path}`);
       await app.waitUntil(() => [runtime, routing, councilRuntime].every(path => put(path)));
       const saved = (path: string) => atob(JSON.parse(put(path)!.body!).content);
-      for (const line of ["maxConcurrentProxies: 4", "maxConcurrentQueries: 2", "dataDir: /var/lib/agy", "allowSummaryFallback: true"]) expect(saved(runtime)).toContain(line);
+      for (const line of ["maxConcurrentLookups: 4", "maxConcurrentQuestions: 2", "dataDir: /var/lib/agy", "allowSummaryFallback: true"]) expect(saved(runtime)).toContain(line);
       const routed = saved(routing);
-      expect(routed).toContain("guardians:");
+      expect(routed).toContain("agents:");
       expect(routed).toContain("- design-sonnet");
-      expect(routed).toContain("guardian: product-opus-v2");
-      expect(routed.match(/guardian: /g)).toHaveLength(1);
+      expect(routed).toContain("agent: product-opus-v2");
+      expect(routed.match(/agent: /g)).toHaveLength(1);
       for (const line of ["agy:", "bin: agy", "readyTimeoutSeconds: 90", "executable: omp"]) expect(saved(councilRuntime)).toContain(line);
     });
 
     test("mod+r rechecks the same draft after a transient reader outage", async () => {
       const { app } = await settings("council", "unreachable");
-      await setNumber(app, panels, "3");
+      await setNumber(app, reviews, "3");
       await app.waitFor(`text:${zh ? "保存受阻：议会 不可达" : "Blocked: Council unreachable"}`);
       await app.keyboard.press("mod+r");
       await passes(app);

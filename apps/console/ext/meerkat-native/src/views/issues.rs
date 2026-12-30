@@ -36,18 +36,18 @@ impl From<Group> for IssueGroup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum SettledMode {
+pub enum FinishedMode {
     Fold,
     Show,
     Hide,
 }
 
-impl From<SettledMode> for Closed {
-    fn from(mode: SettledMode) -> Self {
+impl From<FinishedMode> for Closed {
+    fn from(mode: FinishedMode) -> Self {
         match mode {
-            SettledMode::Fold => Self::Fold,
-            SettledMode::Show => Self::Show,
-            SettledMode::Hide => Self::Hide,
+            FinishedMode::Fold => Self::Fold,
+            FinishedMode::Show => Self::Show,
+            FinishedMode::Hide => Self::Hide,
         }
     }
 }
@@ -56,7 +56,7 @@ impl From<SettledMode> for Closed {
 #[serde(rename_all = "camelCase")]
 pub struct IssueFilters {
     pub group: Option<IssueGroup>,
-    pub settled: SettledMode,
+    pub finished: FinishedMode,
     pub query: String,
     pub selected: Option<String>,
 }
@@ -128,7 +128,7 @@ pub struct IssueSection {
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct IssuePanel {
+pub struct IssueReview {
     pub round: u32,
     pub version: Option<u32>,
     pub votes: Vec<String>,
@@ -151,7 +151,7 @@ pub struct AgendaNode {
     pub agenda: String,
     pub title: String,
     pub url: String,
-    pub human: bool,
+    pub user: bool,
     pub proposer: Option<String>,
     pub status: IssueStatus,
     pub closed: bool,
@@ -160,7 +160,7 @@ pub struct AgendaNode {
     pub completed: u32,
     pub total: u32,
     pub notes: Vec<String>,
-    pub panel: Option<IssuePanel>,
+    pub review: Option<IssueReview>,
     pub bounds: Option<IssueBox>,
     pub waits: Vec<usize>,
     pub blocks_open: Vec<usize>,
@@ -269,15 +269,15 @@ fn project_view(
             .is_none_or(|g| Some(g) == node.state.group().map(Into::into))
             && matches_query(node, &query)
     };
-    let settled = filters.settled.into();
-    let layout = dag::layout(graph, settled, &keep);
+    let finished = filters.finished.into();
+    let layout = dag::layout(graph, finished, &keep);
     let geometry = dag::geometry(graph, &layout, sizes);
     let mut groups = Vec::new();
     for g in Group::ALL {
         let mut rows = dag::rows(graph, g, &keep);
         let count = rows.len();
         if g == Group::Closed {
-            match settled {
+            match finished {
                 Closed::Hide => continue,
                 Closed::Fold => rows.truncate(dag::LATEST_CLOSED),
                 Closed::Show => (),
@@ -327,13 +327,13 @@ fn project_view(
                     .unwrap_or_else(|| format!("#{}", n.issue.number)),
                 title: n.title.clone(),
                 url: n.url.clone(),
-                human: match n.kind {
-                    NodeKind::Human => true,
-                    NodeKind::Agenda => false,
+                user: match n.kind {
+                    NodeKind::User => true,
+                    NodeKind::Proposal => false,
                 },
                 proposer: n.proposer.as_ref().map(|p| match p {
-                    Proposer::Human => fields.proposer.options.human.to_string(),
-                    Proposer::Guardians => fields.proposer.options.guardians.to_string(),
+                    Proposer::User => fields.proposer.options.user.to_string(),
+                    Proposer::Qa => fields.proposer.options.qa.to_string(),
                     Proposer::Coordination => fields.proposer.options.coordination.to_string(),
                     Proposer::Other(s) => s.clone(),
                 }),
@@ -344,11 +344,11 @@ fn project_view(
                 completed: n.sub_issues.completed,
                 total: n.sub_issues.total,
                 notes: n.notes.clone(),
-                panel: n.panel.as_ref().map(|p| IssuePanel {
-                    round: p.round,
-                    version: p.version,
-                    votes: p.votes.clone(),
-                    pending: p.pending.clone(),
+                review: n.review.as_ref().map(|r| IssueReview {
+                    round: r.round,
+                    version: r.version,
+                    votes: r.votes.clone(),
+                    pending: r.pending.clone(),
                 }),
                 bounds: geometry.boxes[i].map(|r| IssueBox {
                     x: r.x,
@@ -423,8 +423,8 @@ fn project_view(
     }
 }
 
-fn build(ready: &Ready, _now: f64, human_only: bool, filters: &IssueFilters) -> Option<IssuesView> {
-    let graph = shell::graph(ready, human_only)?;
+fn build(ready: &Ready, _now: f64, user_only: bool, filters: &IssueFilters) -> Option<IssuesView> {
+    let graph = shell::graph(ready, user_only)?;
     Some(project_view(
         &graph,
         &ready.config.fields,
@@ -441,10 +441,10 @@ impl Issues {
     pub fn view(
         console: Instance<Console>,
         now: f64,
-        human_only: bool,
+        user_only: bool,
         filters: IssueFilters,
     ) -> Option<IssuesView> {
-        console.with(|console| build(console.ready()?, now, human_only, &filters))
+        console.with(|console| build(console.ready()?, now, user_only, &filters))
     }
 }
 
@@ -460,7 +460,7 @@ mod tests {
 
     const REPO: &str = "mouriya-s-lab/meerkat-e2e-agenda";
 
-    fn view_with_council(mode: SettledMode, selected: u64, council: Council<'_>) -> IssuesView {
+    fn view_with_council(mode: FinishedMode, selected: u64, council: Council<'_>) -> IssuesView {
         let fields = serde_yaml_ng::from_str::<Project>(include_str!(
             "../../tests/fixtures/config/shared/project.yaml"
         ))
@@ -488,14 +488,14 @@ mod tests {
             sizes(&theme),
             &IssueFilters {
                 group: None,
-                settled: mode,
+                finished: mode,
                 query: String::new(),
                 selected: Some(format!("{REPO}#{selected}")),
             },
         )
     }
 
-    fn view(mode: SettledMode, selected: u64) -> IssuesView {
+    fn view(mode: FinishedMode, selected: u64) -> IssuesView {
         view_with_council(mode, selected, Council::Unreachable)
     }
 
@@ -516,7 +516,7 @@ mod tests {
             entry.reference = format!("{REPO}#{number}").try_into().unwrap();
             entry.state = state;
         }
-        let v = view_with_council(SettledMode::Show, 4, Council::Queue(&queue));
+        let v = view_with_council(FinishedMode::Show, 4, Council::Queue(&queue));
         let expected = [
             IssueGroup::Attention,
             IssueGroup::Deliberating,
@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn recorded_membership_and_closed_issue_group() {
-        let v = view(SettledMode::Show, 85);
+        let v = view(FinishedMode::Show, 85);
         let list: BTreeSet<_> = v
             .groups
             .iter()
@@ -586,17 +586,17 @@ mod tests {
 
     #[test]
     fn recorded_edges_and_folded_chain() {
-        let v = view(SettledMode::Show, 5);
+        let v = view(FinishedMode::Show, 5);
         let id = |i: usize| &v.nodes[i].title;
         let selected = v.inspector.unwrap();
-        assert_eq!(id(selected.node), "C1 ev: human 2");
+        assert_eq!(id(selected.node), "C1 ev: user 2");
         assert_eq!(
             selected
                 .prerequisites
                 .iter()
                 .map(|&i| id(i).as_str())
                 .collect::<Vec<_>>(),
-            ["C1 ev: human 1"]
+            ["C1 ev: user 1"]
         );
         let counted = v
             .diagram
@@ -609,15 +609,15 @@ mod tests {
         assert!(v.diagram.edges.iter().any(|e| matches!(
             e.relation,
             IssueEdgeKind::Ignored { .. }
-        ) && id(e.from) == "C1 ev: agenda 1"
-            && id(e.to) == "C1 ev: agenda 2"));
-        let fold = view(SettledMode::Fold, 4);
+        ) && id(e.from) == "C1 ev: proposal 1"
+            && id(e.to) == "C1 ev: proposal 2"));
+        let fold = view(FinishedMode::Fold, 4);
         let from = fold.inspector.as_ref().unwrap();
         let to = from
             .blocks
             .iter()
             .copied()
-            .find(|&i| fold.nodes[i].title == "C1 ev: human 2")
+            .find(|&i| fold.nodes[i].title == "C1 ev: user 2")
             .unwrap();
         assert!(
             fold.diagram

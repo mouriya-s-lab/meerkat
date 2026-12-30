@@ -6,22 +6,22 @@
     "golden": "tools/draft-full.json"
   },
   {
-    "name": "draft-no-proxy-no-code",
+    "name": "draft-no-access-no-code",
     "kind": "draft",
-    "context": "contexts/no-proxy-no-code.json",
-    "golden": "tools/draft-no-proxy-no-code.json"
+    "context": "contexts/no-access-no-code.json",
+    "golden": "tools/draft-no-access-no-code.json"
   },
   {
-    "name": "draft-proxy-no-content",
+    "name": "draft-access-no-content",
     "kind": "draft",
-    "context": "contexts/proxy-no-content.json",
-    "golden": "tools/draft-proxy-no-content.json"
+    "context": "contexts/access-no-content.json",
+    "golden": "tools/draft-access-no-content.json"
   },
   {
-    "name": "draft-proxy-others-only",
+    "name": "draft-access-others-only",
     "kind": "draft",
-    "context": "contexts/proxy-others-only.json",
-    "golden": "tools/draft-proxy-others-only.json"
+    "context": "contexts/access-others-only.json",
+    "golden": "tools/draft-access-others-only.json"
   },
   {
     "name": "revise-full",

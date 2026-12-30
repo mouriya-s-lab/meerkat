@@ -16,7 +16,7 @@ type Action =
   | { kind: "go"; page: Page }
   | { kind: "refresh" }
   | { kind: "show"; view: "list" | "graph" }
-  | { kind: "rewarm"; base: string }
+  | { kind: "rewarm"; prewarm: string }
   | { kind: "rebuildQueue" }
   | { kind: "lang"; lang: "zh" | "en" };
 
@@ -42,7 +42,7 @@ function run(action: Action): void {
       showIssues(action.view);
       return;
     case "rewarm":
-      void rewarm(action.base);
+      void rewarm(action.prewarm);
       return;
     case "rebuildQueue":
       showIssues("list");
@@ -94,9 +94,9 @@ const entries = computed<Entry[]>(() => {
     { item: { id: "show:graph", label: palette.showGraph() }, action: { kind: "show", view: "graph" } },
     { item: { id: "refresh", label: palette.refreshNow(), shortcut: REFRESH_KEY }, action: { kind: "refresh" } },
     { item: { id: "rebuild-queue", label: queue.rebuild() }, action: { kind: "rebuildQueue" } },
-    ...(data?.bases ?? []).map<Entry>((base) => ({
-      item: { id: `rewarm:${base}`, label: palette.rewarm(base) },
-      action: { kind: "rewarm", base },
+    ...(data?.prewarms ?? []).map<Entry>((prewarm) => ({
+      item: { id: `rewarm:${prewarm}`, label: palette.rewarm(prewarm) },
+      action: { kind: "rewarm", prewarm },
     })),
     {
       item: { id: "lang:zh", label: palette.language("中文"), checked: lang() === "zh" },

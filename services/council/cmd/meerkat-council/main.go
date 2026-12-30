@@ -1,7 +1,3 @@
-// Command meerkat-council runs the Meerkat council.
-//
-//	meerkat-council app    --config-root <dir>   repository webhook endpoint; wakes the daemon
-//	meerkat-council daemon --config-root <dir>   agenda queue rebuilt from GitHub; panels; HTTP API
 package main
 
 import (
@@ -26,7 +22,7 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/daemon"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/mcptools"
-	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/review"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/tally"
 )
@@ -110,7 +106,7 @@ func runDaemon(ctx context.Context, root string) error {
 			return err
 		}
 		defer agy.Close()
-		deps := mcptools.Deps{Issues: gh, GuardiansURL: cfg.Runtime.GuardiansURL}
+		deps := mcptools.Deps{Issues: gh, QAURL: cfg.Runtime.QAURL}
 		runners.Agy = agy
 		runners.Tools = func(kind config.SessionKind, contextFile string) (agentrpc.Toolset, error) {
 			return mcptools.FromContextFile(kind, contextFile, deps)
@@ -133,13 +129,11 @@ func runDaemon(ctx context.Context, root string) error {
 		return err
 	}
 	defer bridge.Close()
-	runner := panel.New(cfg, gh, project, reg, tally.New(cfg, gh, project))
+	runner := review.New(cfg, gh, project, reg, tally.New(cfg, gh, project))
 	d, err := daemon.New(ctx, cfg, gh, project, runner)
 	if err != nil {
 		return err
 	}
-	// Run stops the panels when ctx ends, cancelling them with a shutdown cause, and returns once they
-	// have ended or daemon.shutdownTimeoutSeconds has passed; wait for it before exiting.
 	ctx, cancel := context.WithCancel(ctx)
 	ran := make(chan struct{})
 	go func() {

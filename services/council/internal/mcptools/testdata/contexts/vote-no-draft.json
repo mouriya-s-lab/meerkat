@@ -1,6 +1,6 @@
 {
   "ref": "Org/Agenda#7",
-  "seat": "Guardian",
+  "seat": "Argon",
   "rights": [
     "vote",
     "veto"
@@ -15,8 +15,8 @@
     ],
     "omp": []
   },
-  "proxy": {
-    "seat": "Guardian",
+  "repoAccess": {
+    "seat": "Argon",
     "default": "opus",
     "others": [
       "sonnet"
@@ -26,7 +26,7 @@
     ],
     "note": ""
   },
-  "humanIssues": [
+  "userIssues": [
     {
       "ref": "Org/Agenda#3",
       "decided": true
@@ -39,8 +39,8 @@
   "draft": null,
   "escalation": null,
   "categories": [
-    "intent",
-    "design",
+    "需求",
+    "技术",
     "code"
   ],
   "disputed": []

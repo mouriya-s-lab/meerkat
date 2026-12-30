@@ -9,33 +9,22 @@ import (
 	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 )
 
-// SessionSpec is one headless omp session held until one of its goal tools succeeds.
 type SessionSpec struct {
 	Options            Options
-	Opening            string   // first prompt
-	Continue           string   // prompt sent after each prompt_result that arrives before the goal
-	GoalTools          []string // any one succeeding completes the session
+	Opening            string
+	Continue           string
+	CompletionTools    []string
 	MaxContinuePrompts int
-	ReadyTimeout       time.Duration // bounds the wait for the ready frame
-	ExitGrace          time.Duration // after stdin closes, the process is killed if it has not exited by then
-	// MaxDuration bounds the whole session, from starting omp to a goal tool succeeding; zero
-	// means no bound.
-	MaxDuration time.Duration
-	// OnReady, if set, is called once the session id and file are known, before the opening prompt.
-	OnReady func(sessionID, sessionFile string)
+	ReadyTimeout       time.Duration
+	ExitGrace          time.Duration
+	MaxDuration        time.Duration
+	OnReady            func(sessionID, sessionFile string)
 }
 
-// SessionResult is a session whose goal tool succeeded; Args are that call's arguments.
 type SessionResult = agentrpc.SessionResult
 
-// SessionFailure is a session that ended without a goal tool succeeding.
 type SessionFailure = agentrpc.SessionFailure
 
-// RunSession starts omp, sends the opening prompt and holds the session until a goal tool
-// succeeds, then closes stdin and waits for exit. It fails when omp exits first, a prompt_result
-// reports a non-retryable error, MaxContinuePrompts continue prompts did not reach the goal,
-// MaxDuration elapses (reason "session timeout after <N>s"), or ctx ends; a failed session's omp
-// is killed. LLM retries are omp's; RunSession never retries a turn itself.
 func RunSession(ctx context.Context, s SessionSpec) (SessionResult, error) {
 	fail := func(reason string) (SessionResult, error) { return SessionResult{}, &SessionFailure{Reason: reason} }
 
@@ -57,7 +46,7 @@ func RunSession(ctx context.Context, s SessionSpec) (SessionResult, error) {
 		}
 		return fail(err.Error())
 	}
-	res, err := hold(ctx, proc, s)
+	res, err := awaitCompletion(ctx, proc, s)
 	if err != nil {
 		_ = proc.Kill()
 		_ = proc.Wait()
@@ -68,7 +57,7 @@ func RunSession(ctx context.Context, s SessionSpec) (SessionResult, error) {
 	return res, err
 }
 
-func hold(ctx context.Context, proc *Process, s SessionSpec) (SessionResult, error) {
+func awaitCompletion(ctx context.Context, proc *Process, s SessionSpec) (SessionResult, error) {
 	fail := func(reason string) (SessionResult, error) { return SessionResult{}, &SessionFailure{Reason: reason} }
 
 	data, err := proc.Call(ctx, map[string]any{"type": "get_state"})
@@ -85,9 +74,9 @@ func hold(ctx context.Context, proc *Process, s SessionSpec) (SessionResult, err
 	if s.OnReady != nil {
 		s.OnReady(state.SessionID, state.SessionFile)
 	}
-	goal := make(map[string]bool, len(s.GoalTools))
-	for _, t := range s.GoalTools {
-		goal[t] = true
+	completion := make(map[string]bool, len(s.CompletionTools))
+	for _, t := range s.CompletionTools {
+		completion[t] = true
 	}
 
 	if err := proc.Prompt(ctx, s.Opening); err != nil {
@@ -102,13 +91,13 @@ func hold(ctx context.Context, proc *Process, s SessionSpec) (SessionResult, err
 		case e, ok := <-proc.Events():
 			if !ok {
 				proc.awaitStderr()
-				return fail(fmt.Sprintf("omp exited before a goal tool %v succeeded: %s", s.GoalTools, proc.StderrTail()))
+				return fail(fmt.Sprintf("omp exited before a completion tool %v succeeded: %s", s.CompletionTools, proc.StderrTail()))
 			}
-			if v, ok := DecodeToolStart(e); ok && goal[v.ToolName] {
+			if v, ok := DecodeToolStart(e); ok && completion[v.ToolName] {
 				starts[v.ToolCallID] = v.Args
 				continue
 			}
-			if v, ok := DecodeToolEnd(e); ok && goal[v.ToolName] && !v.IsError {
+			if v, ok := DecodeToolEnd(e); ok && completion[v.ToolName] && !v.IsError {
 				args, ok := starts[v.ToolCallID]
 				if !ok {
 					return fail(fmt.Sprintf("%s ended without a start event for %s", v.ToolName, v.ToolCallID))
@@ -135,7 +124,6 @@ func hold(ctx context.Context, proc *Process, s SessionSpec) (SessionResult, err
 	}
 }
 
-// waitExit waits for a process whose stdin is closed, killing it after grace.
 func waitExit(proc *Process, grace time.Duration) {
 	done := make(chan struct{})
 	go func() {

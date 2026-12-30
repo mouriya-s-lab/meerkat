@@ -25,10 +25,10 @@ const baseContext = {
 	rights: ["arbitrate"],
 	agendaRepo: "Org/Agenda",
 	repos: { code: ["Org/Code"], design: [], omp: [] },
-	humanIssues: [],
+	userIssues: [],
 	draft: null,
 	escalation: null,
-	categories: ["intent"],
+	categories: ["需求"],
 	disputed: ["D7-01"],
 };
 
@@ -37,10 +37,10 @@ const realFetch = globalThis.fetch;
 beforeEach(() => {
 	Object.assign(process.env, {
 		MEERKAT_KIND: "arbitrate",
-		MEERKAT_GOAL_TOOLS: "meerkat_ruling",
+		MEERKAT_COMPLETION_TOOLS: "meerkat_ruling",
 		MEERKAT_CONTINUE: "continue",
 		MEERKAT_META: "{}",
-		MEERKAT_GUARDIANS_URL: "http://guardians.invalid/",
+		MEERKAT_QA_URL: "http://qa.invalid/",
 	});
 });
 afterEach(() => {
@@ -48,21 +48,32 @@ afterEach(() => {
 	globalThis.fetch = realFetch;
 });
 
-test("an arbitrate-only seat without a proxy-readers.yaml entry loads and refuses proxy reads", async () => {
-	const tools = load({ ...baseContext, proxy: { seat: "", default: "", others: null, content: null, note: "" } });
-	const read = tools.get("meerkat_proxy_read");
-	expect(read).toBeDefined();
+test("an arbitrate-only seat without a repo-access.yaml entry loads and refuses repo lookups", async () => {
+	const tools = load({ ...baseContext, repoAccess: { seat: "", default: "", others: null, content: null, note: "" } });
+	const lookup = tools.get("meerkat_lookup_repo");
+	expect(lookup).toBeDefined();
 	expect(tools.get("meerkat_ruling")).toBeDefined();
-	await expect(read!.execute("c1", { repo: "Org/Code", question: "q" })).rejects.toThrow("is not in the proxy-read mapping");
+	await expect(lookup!.execute("c1", { repo: "Org/Code", question: "q" })).rejects.toThrow("is not in the repo-access mapping");
 });
 
-test("a proxy read sends the configured repository name, whatever case the seat typed", async () => {
-	const tools = load({ ...baseContext, proxy: { seat: "Judge", default: "m/a", others: [], content: ["code"], note: "" } });
-	let sent: { repo?: string } = {};
+test("a repo lookup sends the configured repository name and omits empty agent", async () => {
+	const tools = load({ ...baseContext, repoAccess: { seat: "Judge", default: "m/a", others: [], content: ["code"], note: "" } });
+	let sent: Record<string, unknown> = {};
 	globalThis.fetch = (async (_url: string, init: RequestInit) => {
 		sent = JSON.parse(String(init.body));
 		return new Response(JSON.stringify({ session: "s", facts: "f" }), { status: 200 });
 	}) as typeof fetch;
-	await tools.get("meerkat_proxy_read")!.execute("c1", { repo: " org/code ", question: "q" });
-	expect(sent.repo).toBe("Org/Code");
+	await tools.get("meerkat_lookup_repo")!.execute("c1", { repo: " org/code ", question: "q", agent: "" });
+	expect(sent).toEqual({ seat: "Judge", model: "m/a", repo: "Org/Code", question: "q", agenda: "Org/Agenda#7" });
+});
+
+test("a repo lookup includes agent when non-empty", async () => {
+	const tools = load({ ...baseContext, repoAccess: { seat: "Judge", default: "m/a", others: [], content: ["code"], note: "" } });
+	let sent: Record<string, unknown> = {};
+	globalThis.fetch = (async (_url: string, init: RequestInit) => {
+		sent = JSON.parse(String(init.body));
+		return new Response(JSON.stringify({ session: "s", facts: "f" }), { status: 200 });
+	}) as typeof fetch;
+	await tools.get("meerkat_lookup_repo")!.execute("c1", { repo: "Org/Code", question: "q", agent: "qa-code" });
+	expect(sent).toEqual({ seat: "Judge", model: "m/a", repo: "Org/Code", question: "q", agenda: "Org/Agenda#7", agent: "qa-code" });
 });

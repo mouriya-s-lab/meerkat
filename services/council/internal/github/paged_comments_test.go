@@ -1,10 +1,5 @@
 package github
 
-// Large paged load: the stub serves P pages x C comments of ~8 KiB bodies
-// chained by Link rel="next", exactly like GitHub pagination. The stub
-// regenerates bodies per request, so nothing but the consumer's own retention
-// lives past a page.
-
 import (
 	"context"
 	"fmt"
@@ -28,8 +23,6 @@ const (
 )
 
 func pagedBody(seed, i int) string {
-	// Deterministic 8 KiB body from a small seed: no big fixture lives in the
-	// test process; the stub rebuilds the same bytes on every request.
 	var sb strings.Builder
 	sb.Grow(pagedPadBytes)
 	fmt.Fprintf(&sb, "comment %d seed %d ", i, seed)
@@ -38,7 +31,7 @@ func pagedBody(seed, i int) string {
 	}
 	pad := sb.String()[:pagedPadBytes-128]
 	if i%pagedMarkerEvery == 2 {
-		return fmt.Sprintf("%s\nplain human discussion, no marker", pad)
+		return fmt.Sprintf("%s\nplain discussion, no marker", pad)
 	}
 	return fmt.Sprintf("%s\n<!-- meerkat:superseded {\"v\":1,\"by\":\"o/agenda#9\"} -->", pad)
 }
@@ -77,7 +70,7 @@ func stubPagedComments(seed int) (*Client, func()) {
 			r2 := r.Clone(r.Context())
 			r2.URL.Scheme = u.Scheme
 			r2.URL.Host = u.Host
-			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api/v3")
+			r2.URL.Path = strings.TrimPrefix(r2.URL.Path, "/api/v3")
 			if r2.URL.Path == "" {
 				r2.URL.Path = "/"
 			}
@@ -90,10 +83,6 @@ func stubPagedComments(seed int) (*Client, func()) {
 	return &Client{rest: rest}, srv.Close
 }
 
-// Streaming over the paged stub visits every comment oldest-first and parses
-// the same markers CommentMarkers yields: the two paths agree marker for
-// marker, and the count matches the analytically expected value (every 4th
-// comment carries no marker).
 func TestPagedCommentsAgree(t *testing.T) {
 	const seed = 7
 	c, close := stubPagedComments(seed)

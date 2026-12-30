@@ -5,7 +5,7 @@ import { noticeText } from "../../i18n/auth";
 import { actionLabel, needMeta, needTitle, overview } from "../../i18n/overview";
 import { rt, rewarmResult } from "../../i18n/runtime";
 import { ago } from "../../i18n/time";
-import { fetchSource, now, retryNotices, retryPanel, rewarm } from "../../state/console";
+import { fetchSource, now, retryNotices, retryReview, rewarm } from "../../state/console";
 import { focusFailed, go, openDetail, openImplementation, showSession } from "../../state/nav";
 import { Chip, Empty, Hairline, Heading, Num, Panel, Small, TextButton } from "../ui";
 
@@ -40,14 +40,14 @@ export function Needs(props: { rows: OverviewNeed[] }) {
       case "sessionGroup": return focusFailed(a.program, a.task);
       case "retry": return void fetchSource(a.source);
       case "rewarm": return void confirm.set(a);
-      case "retryPanel": return void retryPanel(a.issue);
+      case "retryReview": return void retryReview(a.issue);
       case "signIn": return go("runtime");
     }
     return a satisfies never;
   }
   function retried(n: OverviewNeed): string {
     const a = n.secondary;
-    const notice = a?.kind === "retryPanel" ? retryNotices().get(a.issue) : undefined;
+    const notice = a?.kind === "retryReview" ? retryNotices().get(a.issue) : undefined;
     return notice ? noticeText(notice, "retry") : "";
   }
   async function send() {
@@ -64,7 +64,7 @@ export function Needs(props: { rows: OverviewNeed[] }) {
       return <NeedRow need={r()} act={act} busy={outcome() === "sending"} result={message()} />;
     }}</Each><If when={!props.rows.length}><Empty>{overview.nothing()}</Empty></If>
     <Dialog open={!!confirm()} animation="none" onOpenChange={e => { if (!e.open) confirm.set(null); }} accessibilityLabel={rt.confirm()} class="m-4 max-w-[460px] self-center rounded-(--radius-panel) border border-border bg-popover p-4">
-      <If when={confirm()}>{a => <View class="gap-3"><Heading>{rt.confirm()}</Heading><Text>{overview.rewarmDetail(a().guardian,a().repo,a().model)}</Text>
+      <If when={confirm()}>{a => <View class="gap-3"><Heading>{rt.confirm()}</Heading><Text>{overview.rewarmDetail(a().agent, a().repo, a().model)}</Text>
         <View class="flex-row justify-end gap-2"><TextButton label={rt.cancel()} onPress={() => confirm.set(null)} /><TextButton primary label={rt.rewarm()} onPress={() => void send()} /></View>
       </View>}</If>
     </Dialog>
@@ -72,16 +72,16 @@ export function Needs(props: { rows: OverviewNeed[] }) {
 }
 
 function secondaryId(a: NeedAction): string | undefined {
-  return a.kind === "retryPanel" ? `need-retry-panel-${a.issue}` : undefined;
+  return a.kind === "retryReview" ? `need-retry-review-${a.issue}` : undefined;
 }
 
 function needKey(s: NeedSubject): string {
   switch (s.kind) {
     case "agenda": return `agenda:${s.agenda}`;
-    case "escalation": return `${s.issue}:${s.ask}`;
+    case "escalation": return `${s.issue}:${s.question}`;
     case "sessions": return `${s.program}:${s.task}`;
     case "health": return s.program;
-    case "baseFailed": case "baseStale": case "forkDegraded": return `${s.kind}:${s.name}`;
+    case "prewarmFailed": case "prewarmStale": case "summaryFallback": return `${s.kind}:${s.name}`;
     case "signedOut": return `${s.kind}:${s.runtime}:${s.name}:${s.programs.join(",")}`;
     case "authBroken": return `${s.kind}:${s.programs.join(",")}`;
     case "rate": return s.api;

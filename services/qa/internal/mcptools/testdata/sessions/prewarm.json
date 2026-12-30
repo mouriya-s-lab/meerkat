@@ -1,0 +1,14 @@
+{
+  "kind": "prewarm",
+  "completionTools": ["meerkat_prewarm_ready"],
+  "continue": "Call meerkat_prewarm_ready once you have finished reading the repository.",
+  "meta": {
+    "kind": "prewarm",
+    "prewarm": "main",
+    "model": "test/model"
+  },
+  "link": {
+    "base": "https://dispatch.example/launch/",
+    "frontend": { "kind": "terminal" }
+  }
+}

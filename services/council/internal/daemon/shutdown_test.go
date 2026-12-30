@@ -7,18 +7,17 @@ import (
 
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/config"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/github"
-	"github.com/mouriya-s-lab/meerkat/services/council/internal/panel"
+	"github.com/mouriya-s-lab/meerkat/services/council/internal/review"
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/sessions"
 )
 
-// stubbornPanels ignores its context: it ends only when release is closed.
-type stubbornPanels struct {
-	started chan panel.Job
+type stubbornReviews struct {
+	started chan review.Job
 	release chan struct{}
 	causes  chan error
 }
 
-func (f *stubbornPanels) Run(ctx context.Context, j panel.Job) {
+func (f *stubbornReviews) Run(ctx context.Context, j review.Job) {
 	f.started <- j
 	<-f.release
 	f.causes <- context.Cause(ctx)
@@ -26,24 +25,22 @@ func (f *stubbornPanels) Run(ctx context.Context, j panel.Job) {
 
 func shutdownConfig(timeoutSeconds int) *config.Config {
 	cfg := testConfig()
-	cfg.Council.MaxConcurrentPanels = 1
+	cfg.Council.MaxConcurrentReviews = 1
 	cfg.Runtime.Daemon.ShutdownTimeoutSeconds = timeoutSeconds
 	return cfg
 }
 
-func oneAgendaPanel() *fakeGitHub {
+func oneProposalReview() *fakeGitHub {
 	return &fakeGitHub{items: []github.Item{
-		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Agenda", "Agenda": "D1", "Status": "Todo"}},
+		{ID: "i1", Repo: "o/agenda", Number: 1, Fields: map[string]string{"Kind": "Proposal", "Agenda": "D1", "Status": "Todo"}},
 	}}
 }
 
-// A daemon stop cancels its running panels with the stop as the cause and the time of the cancel,
-// and Run returns only after the panel has ended.
-func TestShutdownCancelsPanelsWithTheStopTime(t *testing.T) {
-	fp := &fakePanels{started: make(chan panel.Job, 8), ended: make(chan error, 8)}
+func TestShutdownCancelsReviewsWithTheStopTime(t *testing.T) {
+	fr := &fakeReviews{started: make(chan review.Job, 8), ended: make(chan error, 8)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, shutdownConfig(5), oneAgendaPanel(), project, fp)
+	d, err := New(ctx, shutdownConfig(5), oneProposalReview(), project, fr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,11 +49,11 @@ func TestShutdownCancelsPanelsWithTheStopTime(t *testing.T) {
 		d.Run(ctx)
 		close(ran)
 	}()
-	<-fp.started
+	<-fr.started
 
 	before := time.Now().UTC()
 	cancel()
-	cause := <-fp.ended
+	cause := <-fr.ended
 	at, ok := sessions.ShutdownAt(cause)
 	if !ok {
 		t.Fatalf("cause = %v, want a daemon shutdown", cause)
@@ -67,13 +64,12 @@ func TestShutdownCancelsPanelsWithTheStopTime(t *testing.T) {
 	<-ran
 }
 
-// A panel that ignores its cancel does not hold the daemon: Run returns after the shutdown timeout.
-func TestShutdownReturnsAfterTimeoutWithStubbornPanel(t *testing.T) {
-	sp := &stubbornPanels{started: make(chan panel.Job, 8), release: make(chan struct{}), causes: make(chan error, 8)}
-	defer close(sp.release)
+func TestShutdownReturnsAfterTimeoutWithStubbornReview(t *testing.T) {
+	sr := &stubbornReviews{started: make(chan review.Job, 8), release: make(chan struct{}), causes: make(chan error, 8)}
+	defer close(sr.release)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d, err := New(ctx, shutdownConfig(1), oneAgendaPanel(), project, sp)
+	d, err := New(ctx, shutdownConfig(1), oneProposalReview(), project, sr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +78,7 @@ func TestShutdownReturnsAfterTimeoutWithStubbornPanel(t *testing.T) {
 		d.Run(ctx)
 		close(ran)
 	}()
-	<-sp.started
+	<-sr.started
 
 	start := time.Now()
 	cancel()

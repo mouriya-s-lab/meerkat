@@ -1,27 +1,3 @@
-# Serves Meerkat's web build and, on the same origin, the Meerkat config it
-# loads, the GitHub API, the two programs it reads and dispatch's Meerkat config
-# check. The browser holds no credential: the GitHub token comes from this
-# process's environment. /gh passes only the console's REST reads, GraphQL
-# requests passing the mutation check, and config-repo YAML, JSON and Markdown
-# file PUTs.
-# /config serves only the four files the web build reads at startup.
-# The program proxies allow only the console's reads, config checks, queue
-# rebuild and panel retry, guardian rewarm and sign-in routes.
-#
-# Environment:
-#   LISTEN         address to listen on, e.g. :8088
-#   SITE_DIR       the web build (`nsh package --target web` output)
-#   CONFIG_DIR     the Meerkat config directory served at /config, e.g. the
-#                  checkout's config.example; read-only, never cached
-#   GH_TOKEN       token sent to the GitHub API (may be able to write)
-#   CONFIG_REPO    the config repo whose files the web build may save, e.g.
-#                  mouriya-s-lab/meerkat-config; unset: no write is passed
-#   COUNCIL_URL    the council daemon, e.g. http://127.0.0.1:7421
-#   GUARDIANS_URL  the guardians program, e.g. http://127.0.0.1:7410
-#   DISPATCH_URL   the omp-dispatch launcher's Meerkat config check listener,
-#                  e.g. http://127.0.0.1:47593
-#   MEERKAT_AUTH_TOKEN  the council and guardians operator token; unset: none
-#                  is sent
 {
 	admin off
 	auto_https off
@@ -42,14 +18,13 @@
 
 http://{$LISTEN} {
 	route {
-		# Check before handle_path normalizes away dot segments and doubled slashes.
-		@unsafeProxy expression `(path('/gh/*', '/council/*', '/guardians/*', '/dispatch/*') || {path}.matches(r'(?i)^/(?:gh|council|guardians|dispatch)/')) && ({path}.contains('..') || {path}.contains('//') || {path}.contains('\\'))`
+		@unsafeProxy expression `(path('/gh/*', '/council/*', '/qa/*', '/dispatch/*') || {path}.matches(r'(?i)^/(?:gh|council|qa|dispatch)/')) && ({path}.contains('..') || {path}.contains('//') || {path}.contains('\\'))`
 		respond @unsafeProxy 403
 
 		@escapedConfig expression `{path}.matches(r'(?i)^/config/') && !path('/config/*')`
 		respond @escapedConfig 404
 
-		@encodedProgram expression `path('/council/*', '/guardians/*', '/dispatch/*') && {http.request.uri}.matches(r'(?i)^[^?]*%2f')`
+		@encodedProgram expression `path('/council/*', '/qa/*', '/dispatch/*') && {http.request.uri}.matches(r'(?i)^[^?]*%2f')`
 		respond @encodedProgram 403
 
 		handle_path /gh/* {
@@ -59,8 +34,6 @@ http://{$LISTEN} {
 			@ghEncoded header Content-Encoding *
 			respond @ghEncoded 403
 
-			# A body read by CEL must be complete; do not inspect or proxy an
-			# unknown-length or oversized write (64KB is 64000 bytes).
 			@ghBadSize {
 				method POST PUT
 				not expression `{http.request.header.Content-Length}.matches(r'^[0-9]+$') && int({http.request.header.Content-Length}) <= 64000`
@@ -104,7 +77,6 @@ http://{$LISTEN} {
 			respond @noDir 404
 			@otherFile not path /meerkat/meerkat.yaml /meerkat/theme.json /shared/repos.yaml /shared/project.yaml
 			respond @otherFile 404
-			# path is case-insensitive; only the exact filenames are public.
 			@configAlias not expression `{http.request.orig_uri}.matches(r'^/config/(?:meerkat/(?:meerkat\.yaml|theme\.json)|shared/(?:repos|project)\.yaml)(?:\?.*)?$')`
 			respond @configAlias 404
 			header Cache-Control "no-store"
@@ -134,24 +106,24 @@ http://{$LISTEN} {
 			}
 		}
 
-		handle_path /guardians/* {
-			@guardiansDenied {
+		handle_path /qa/* {
+			@qaDenied {
 				not {
 					method GET HEAD
-					path_regexp ^/v1/(?:health|sessions|bases|config|sessions/[^/]+/log|auth/status|auth/flows/[^/]+)$
+					path_regexp ^/v1/(?:health|sessions|prewarms|config|sessions/[^/]+/log|auth/status|auth/flows/[^/]+)$
 				}
 				not {
 					method POST
-					path_regexp ^/v1/(?:config/check|bases/[^/]+/rewarm|auth/flows|auth/flows/[^/]+/(?:callback|input)|auth/omp/(?:api-key|logout)|auth/agy/logout)$
+					path_regexp ^/v1/(?:config/check|prewarms/[^/]+/rewarm|auth/flows|auth/flows/[^/]+/(?:callback|input)|auth/omp/(?:api-key|logout)|auth/agy/logout)$
 				}
 				not {
 					method DELETE
 					path_regexp ^/v1/auth/flows/[^/]+$
 				}
 			}
-			respond @guardiansDenied 403
+			respond @qaDenied 403
 			import operatorToken
-			reverse_proxy {$GUARDIANS_URL} {
+			reverse_proxy {$QA_URL} {
 				import noUpstreamCORS
 			}
 		}

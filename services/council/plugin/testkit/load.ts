@@ -24,10 +24,10 @@ export interface Loaded {
 export interface LoadSpec {
 	kind: Kind;
 	contextFile: string;
-	goalTools?: string;
+	completionTools?: string;
 	continueText?: string;
 	meta?: string;
-	guardiansURL?: string;
+	qaURL?: string;
 }
 
 export interface GoldenTool {
@@ -36,7 +36,7 @@ export interface GoldenTool {
 	inputSchema: JsonSchema;
 }
 
-export const goalToolOf = (kind: Kind): string => {
+export const completionToolOf = (kind: Kind): string => {
 	switch (kind) {
 		case "draft":
 		case "revise":
@@ -48,19 +48,19 @@ export const goalToolOf = (kind: Kind): string => {
 	}
 };
 
-export const guardiansBase = "http://guardians.invalid";
+export const qaBase = "http://qa.invalid";
 
-const envKeys = ["MEERKAT_KIND", "MEERKAT_GOAL_TOOLS", "MEERKAT_CONTINUE", "MEERKAT_META", "MEERKAT_CONTEXT", "MEERKAT_GUARDIANS_URL"] as const;
+const envKeys = ["MEERKAT_KIND", "MEERKAT_COMPLETION_TOOLS", "MEERKAT_CONTINUE", "MEERKAT_META", "MEERKAT_CONTEXT", "MEERKAT_QA_URL"] as const;
 
 export function loadPlugin(spec: LoadSpec, zod: unknown = recorderZod): Loaded {
 	const saved = new Map<string, string | undefined>(envKeys.map(k => [k, process.env[k]]));
 	const values: Record<(typeof envKeys)[number], string> = {
 		MEERKAT_KIND: spec.kind,
-		MEERKAT_GOAL_TOOLS: spec.goalTools ?? goalToolOf(spec.kind),
+		MEERKAT_COMPLETION_TOOLS: spec.completionTools ?? completionToolOf(spec.kind),
 		MEERKAT_CONTINUE: spec.continueText ?? "continue the task",
 		MEERKAT_META: spec.meta ?? "{}",
 		MEERKAT_CONTEXT: spec.contextFile,
-		MEERKAT_GUARDIANS_URL: spec.guardiansURL ?? `${guardiansBase}/`,
+		MEERKAT_QA_URL: spec.qaURL ?? `${qaBase}/`,
 	};
 	const tools: PluginTool[] = [];
 	const meta: unknown[] = [];

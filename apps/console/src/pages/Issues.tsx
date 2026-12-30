@@ -8,7 +8,7 @@ import {
   ResizablePanelGroup,
   SplitView,
 } from "nsh/base";
-import { type IssueGroup, Issues, type SettledMode } from "meerkat-native";
+import { type FinishedMode, type IssueGroup, Issues } from "meerkat-native";
 import { AgendaDetail } from "../components/detail/AgendaDetail";
 import { IssueGraph } from "../components/issues/Graph";
 import { Inspector } from "../components/issues/Inspector";
@@ -16,29 +16,29 @@ import { Action, IssueList } from "../components/issues/List";
 import { Empty, Skeleton, Small, SourceBar } from "../components/ui";
 import { noticeText, queue } from "../i18n/auth";
 import { shell } from "../i18n/common";
-import { groupName, issues, settledName } from "../i18n/issues";
+import { finishedName, groupName, issues } from "../i18n/issues";
 import { fetchSource, meerkat, now, rebuildNotice, rebuildQueue, revision, settings, sourceState } from "../state/console";
 import { issueView, openedAgenda, paletteOpen, selectedIssue } from "../state/nav";
 
 const group = signal<IssueGroup | null>(null);
 const groups: (IssueGroup | null)[] = [null, "attention", "deliberating", "ready", "waiting", "closed"];
-const settledOverride = signal<SettledMode | null>(null);
-const humanOverride = signal<boolean | null>(null);
+const finishedOverride = signal<FinishedMode | null>(null);
+const userOverride = signal<boolean | null>(null);
 const query = signal("");
 
 function IssuesBrowser() {
-  const settled = computed(() => settledOverride() ?? (settings()?.hideDecided ? "fold" : "show"));
-  const human = computed(() => humanOverride() ?? settings()?.humanOnly ?? false);
+  const finished = computed(() => finishedOverride() ?? (settings()?.hideDecided ? "fold" : "show"));
+  const user = computed(() => userOverride() ?? settings()?.userOnly ?? false);
   const data = computed(() => {
     revision();
-    return Issues.view(meerkat, now(), human(), {
+    return Issues.view(meerkat, now(), user(), {
       group: group(),
-      settled: settled(),
+      finished: finished(),
       query: query(),
       selected: selectedIssue(),
     });
   });
-  const expand = () => settledOverride.set("show");
+  const expand = () => finishedOverride.set("show");
   const narrow = computed(() => windowSize().width < 900 || horizontalSizeClass() === "compact");
   const list = createNavStack(["issues"]);
   const facts = createNavStack(["inspector"]);
@@ -90,15 +90,15 @@ function IssuesBrowser() {
           onPress={() => group.set(groups[(groups.indexOf(group()) + 1) % groups.length])}
         />
         <Action
-          label={`${issues.settled()} · ${settledName(settled())}`}
+          label={`${issues.finished()} · ${finishedName(finished())}`}
           onPress={() =>
-            settledOverride.set(settled() === "fold" ? "show" : settled() === "show" ? "hide" : "fold")}
+            finishedOverride.set(finished() === "fold" ? "show" : finished() === "show" ? "hide" : "fold")}
         />
         <Action
-          id="human-only"
-          label={`${issues.humanOnly()} · ${issues.on(human())}`}
-          active={human()}
-          onPress={() => humanOverride.set(!human())}
+          id="user-only"
+          label={`${issues.userOnly()} · ${issues.on(user())}`}
+          active={user()}
+          onPress={() => userOverride.set(!user())}
         />
         <Action
           id="rebuild-queue"

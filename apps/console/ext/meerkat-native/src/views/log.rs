@@ -64,14 +64,14 @@ impl From<ProgramId> for Program {
     fn from(id: ProgramId) -> Self {
         match id {
             ProgramId::Council => Self::Council,
-            ProgramId::Guardians => Self::Guardians,
+            ProgramId::Qa => Self::Qa,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionRecord {
-    pub log: digest::DecisionLog,
+    pub log: digest::SessionDigest,
     pub raw: RawTail,
 }
 
@@ -130,13 +130,13 @@ impl SessionRecord {
 #[serde(rename_all = "camelCase")]
 pub struct SessionLogView {
     pub state: SourceState,
-    pub log: Option<DecisionLogView>,
+    pub log: Option<SessionDigestView>,
     pub raw: Option<RawTail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct DecisionLogView {
+pub struct SessionDigestView {
     pub entries: Vec<LogEntryView>,
     pub truncated: Option<TruncationView>,
     pub unreadable: usize,
@@ -163,7 +163,7 @@ pub enum LogItemView {
     Opening {
         body: LogBodyView,
     },
-    ProgramPrompt {
+    RunnerPrompt {
         body: LogBodyView,
     },
     AssistantText {
@@ -222,7 +222,7 @@ pub struct LogMetaView {
     pub kind: String,
     pub reference: Option<String>,
     pub seat: Option<String>,
-    pub base: Option<String>,
+    pub prewarm: Option<String>,
     pub model: Option<String>,
     pub round: Option<u32>,
     pub version: Option<u32>,
@@ -244,7 +244,7 @@ impl From<&digest::DigestItem> for LogItemView {
         use digest::DigestItem as Item;
         match item {
             Item::Opening(body) => Self::Opening { body: body.into() },
-            Item::ProgramPrompt(body) => Self::ProgramPrompt { body: body.into() },
+            Item::RunnerPrompt(body) => Self::RunnerPrompt { body: body.into() },
             Item::AssistantText(text) => Self::AssistantText { text: text.clone() },
             Item::ToolCall { name, args, result } => Self::ToolCall {
                 name: name.clone(),
@@ -280,7 +280,7 @@ impl From<&digest::DigestItem> for LogItemView {
                     kind: m.kind.clone(),
                     reference: m.reference.clone(),
                     seat: m.seat.clone(),
-                    base: m.base.clone(),
+                    prewarm: m.prewarm.clone(),
                     model: m.model.clone(),
                     round: m.round,
                     version: m.version,
@@ -290,8 +290,8 @@ impl From<&digest::DigestItem> for LogItemView {
     }
 }
 
-impl From<&digest::DecisionLog> for DecisionLogView {
-    fn from(log: &digest::DecisionLog) -> Self {
+impl From<&digest::SessionDigest> for SessionDigestView {
+    fn from(log: &digest::SessionDigest) -> Self {
         Self {
             entries: log
                 .entries
@@ -339,7 +339,7 @@ mod tests {
     fn rules(max: u32) -> Digest {
         Digest {
             max_bytes: max.try_into().unwrap(),
-            keep_tools: vec!["meerkat_base_ready".to_owned().try_into().unwrap()],
+            keep_tools: vec!["meerkat_prewarm_ready".to_owned().try_into().unwrap()],
             fold_tools: vec![],
             show_assistant_text: true,
         }
@@ -384,7 +384,7 @@ mod tests {
             store.begin(p, &i.to_string());
         }
         store.begin(p, "0");
-        store.begin(Program::Guardians, "0");
+        store.begin(Program::Qa, "0");
         assert_eq!(store.slots.len(), 8);
         assert!(store.position(p, "0").is_some());
         assert!(store.position(p, "1").is_none());
@@ -396,10 +396,10 @@ mod tests {
 
     #[test]
     fn recorded_tool_results_and_recovered_retries_reach_the_view() {
-        let convert = |bytes: &[u8]| DecisionLogView::from(&digest::parse(bytes, &rules(u32::MAX)));
-        let base = convert(include_bytes!("../../tests/fixtures/guardians-base.jsonl"));
-        assert!(base.entries.iter().any(|e| matches!(&e.item, LogItemView::ToolCall { name, args, result: Some(r) }
-            if name == "meerkat_base_ready" && args.starts_with("{\n  ") && e.at.is_some() && r.at == Some(1794001638739.0)
+        let convert = |bytes: &[u8]| SessionDigestView::from(&digest::parse(bytes, &rules(u32::MAX)));
+        let prewarm = convert(include_bytes!("../../tests/fixtures/qa-prewarm.jsonl"));
+        assert!(prewarm.entries.iter().any(|e| matches!(&e.item, LogItemView::ToolCall { name, args, result: Some(r) }
+            if name == "meerkat_prewarm_ready" && args.starts_with("{\n  ") && e.at.is_some() && r.at == Some(1794001638739.0)
                 && !r.is_error && matches!(&r.body, LogBodyView::Text { text } if text == "recorded"))));
         let retry = convert(include_bytes!(
             "../../tests/fixtures/omp-retry-recovered.jsonl"

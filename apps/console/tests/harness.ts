@@ -7,10 +7,10 @@ import councilHealth from "../ext/meerkat-native/tests/fixtures/responses/counci
 import councilQueue from "../ext/meerkat-native/tests/fixtures/responses/council-queue.json?url";
 import councilSessions from "../ext/meerkat-native/tests/fixtures/responses/council-sessions.json?url";
 import councilConfig from "../ext/meerkat-native/tests/fixtures/responses/council-config.json?url";
-import guardiansHealth from "../ext/meerkat-native/tests/fixtures/responses/guardians-health.json?url";
-import guardiansBases from "../ext/meerkat-native/tests/fixtures/responses/guardians-bases.json?url";
-import guardiansSessions from "../ext/meerkat-native/tests/fixtures/responses/guardians-sessions.json?url";
-import guardiansConfig from "../ext/meerkat-native/tests/fixtures/responses/guardians-config.json?url";
+import qaHealth from "../ext/meerkat-native/tests/fixtures/responses/qa-health.json?url";
+import qaPrewarms from "../ext/meerkat-native/tests/fixtures/responses/qa-prewarms.json?url";
+import qaSessions from "../ext/meerkat-native/tests/fixtures/responses/qa-sessions.json?url";
+import qaConfig from "../ext/meerkat-native/tests/fixtures/responses/qa-config.json?url";
 import githubProject from "../ext/meerkat-native/tests/fixtures/responses/github-project.json?url";
 import githubRate from "../ext/meerkat-native/tests/fixtures/responses/github-rate-limit.json?url";
 import githubBranch from "../ext/meerkat-native/tests/fixtures/responses/github-config-branch.json?url";
@@ -59,7 +59,7 @@ import voteLog from "../ext/meerkat-native/tests/fixtures/detail/design-23-vote-
 export const CONFIG = "http://config.test";
 export const GITHUB = "http://github.test";
 export const COUNCIL = "http://council.test";
-export const GUARDIANS = "http://guardians.test";
+export const QA = "http://qa.test";
 export const DISPATCH = "http://dispatch.test";
 export const AGENDA = "mouriya-s-lab/meerkat-e2e-agenda";
 
@@ -102,10 +102,10 @@ export async function baseRoutes(): Promise<Routes> {
     [`GET ${COUNCIL}/v1/queue`]: await json(councilQueue),
     [`GET ${COUNCIL}/v1/sessions?limit=200`]: await json(councilSessions),
     [`GET ${COUNCIL}/v1/config`]: await json(councilConfig),
-    [`GET ${GUARDIANS}/v1/health`]: await json(guardiansHealth),
-    [`GET ${GUARDIANS}/v1/bases`]: await json(guardiansBases),
-    [`GET ${GUARDIANS}/v1/sessions?limit=200`]: await json(guardiansSessions),
-    [`GET ${GUARDIANS}/v1/config`]: await json(guardiansConfig),
+    [`GET ${QA}/v1/health`]: await json(qaHealth),
+    [`GET ${QA}/v1/prewarms`]: await json(qaPrewarms),
+    [`GET ${QA}/v1/sessions?limit=200`]: await json(qaSessions),
+    [`GET ${QA}/v1/config`]: await json(qaConfig),
     [`POST ${GITHUB}/graphql`]: await json(githubProject),
     [`GET ${GITHUB}/rate_limit`]: await json(githubRate),
     [`GET ${GITHUB}/repos/${AGENDA}/branches/main`]: await json(githubBranch),

@@ -1,0 +1,29 @@
+{
+  "ref": "Org/Agenda#7",
+  "seat": "Reader",
+  "rights": [
+    "draft"
+  ],
+  "agendaRepo": "Org/Agenda",
+  "repos": {
+    "code": [
+      "Org/Code"
+    ],
+    "design": [],
+    "omp": []
+  },
+  "repoAccess": {
+    "seat": "Reader",
+    "default": "opus",
+    "others": [],
+    "content": [],
+    "note": ""
+  },
+  "userIssues": [],
+  "draft": null,
+  "escalation": null,
+  "categories": [
+    "需求"
+  ],
+  "disputed": []
+}

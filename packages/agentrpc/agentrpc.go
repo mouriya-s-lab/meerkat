@@ -44,7 +44,7 @@ type SessionSpec struct {
 	SessionDir         string
 	Cwd                string
 	ForkFrom           string
-	GoalTools          []string
+	CompletionTools    []string
 	Opening            string
 	Continue           string
 	Meta               json.RawMessage

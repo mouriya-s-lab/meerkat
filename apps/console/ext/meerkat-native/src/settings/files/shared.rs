@@ -214,8 +214,8 @@ mod tests {
         };
         assert_eq!(text_value(name, false), "Agenda");
         assert_eq!(
-            text_value(option_label(&fields[3], "guardians"), false),
-            "Guardians"
+            text_value(option_label(&fields[3], "qa"), false),
+            "QA"
         );
         let edited = form(
             PROJECT_FILE,
