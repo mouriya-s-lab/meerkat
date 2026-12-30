@@ -1,5 +1,3 @@
-// Command meerkat-guardians serves proxy reads and decision asks from forks of pre-warmed headless omp
-// base sessions.
 package main
 
 import (
@@ -19,15 +17,15 @@ import (
 	"github.com/mouriya-s-lab/meerkat/packages/acprpc"
 	"github.com/mouriya-s-lab/meerkat/packages/agentrpc"
 	"github.com/mouriya-s-lab/meerkat/packages/authbridge"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/api"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/checkout"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/github"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/mcptools"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/api"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/checkout"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/github"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/lookups"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/mcptools"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/prewarms"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/questions"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/sessions"
 )
 
 const (
@@ -36,14 +34,14 @@ const (
 )
 
 func main() {
-	root := flag.String("config-root", "", "directory holding guardians/ and shared/ (required)")
+	root := flag.String("config-root", "", "directory holding qa/ and shared/ (required)")
 	flag.Parse()
 	if *root == "" {
-		fmt.Fprintln(os.Stderr, "meerkat-guardians: --config-root is required")
+		fmt.Fprintln(os.Stderr, "meerkat-qa: --config-root is required")
 		os.Exit(2)
 	}
 	if err := run(*root); err != nil {
-		fmt.Fprintln(os.Stderr, "meerkat-guardians:", err)
+		fmt.Fprintln(os.Stderr, "meerkat-qa:", err)
 		os.Exit(1)
 	}
 }
@@ -97,7 +95,7 @@ func run(root string) error {
 	}
 	defer bridge.Close()
 	srv := &http.Server{
-		Handler:           api.New(cfg, s.reg, s.bases, s.proxy, s.asks, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken}).Handler(),
+		Handler:           api.New(cfg, s.reg, s.prewarms, s.lookups, s.questions, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken}).Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
@@ -128,34 +126,34 @@ func resolveAuthDir(fallback string) string {
 }
 
 type services struct {
-	reg   *sessions.Registry
-	bases *bases.Manager
-	proxy *proxy.Runner
-	asks  *asks.Runner
+	reg       *sessions.Registry
+	prewarms  *prewarms.Manager
+	lookups   *lookups.Runner
+	questions *questions.Runner
 }
 
-func newServices(ctx context.Context, cfg *config.Config, gh asks.GitHub, runners sessions.Runners) (*services, error) {
+func newServices(ctx context.Context, cfg *config.Config, gh questions.GitHub, runners sessions.Runners) (*services, error) {
 	reg := sessions.NewRegistry(cfg.LaunchLink, runners)
-	bm := bases.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
-	ar, err := asks.New(ctx, cfg, reg, bm, gh)
+	pm := prewarms.New(ctx, cfg, reg, checkout.New(cfg.Runtime.CheckoutsDir))
+	qr, err := questions.New(ctx, cfg, reg, pm, gh)
 	if err != nil {
 		return nil, err
 	}
-	bm.OnReady(func(b config.Base) { ar.RecoverRepo(ctx, b.Repo) })
-	return &services{reg: reg, bases: bm, proxy: proxy.New(cfg, reg, bm), asks: ar}, nil
+	pm.OnReady(func(p config.Prewarm) { qr.RecoverRepo(ctx, p.Repo) })
+	return &services{reg: reg, prewarms: pm, lookups: lookups.New(cfg, reg, pm), questions: qr}, nil
 }
 
 func (s *services) start(ctx context.Context) error {
-	if err := s.bases.WarmMissing(); err != nil {
+	if err := s.prewarms.WarmMissing(); err != nil {
 		return err
 	}
-	go s.asks.Recover(ctx)
+	go s.questions.Recover(ctx)
 	return nil
 }
 
 func (s *services) wait() {
-	s.bases.Wait()
-	s.asks.Wait()
+	s.prewarms.Wait()
+	s.questions.Wait()
 }
 
 func shutdown(stop context.CancelFunc, srv *http.Server, s *services) error {

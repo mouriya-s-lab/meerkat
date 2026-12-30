@@ -1,4 +1,3 @@
-// Package api serves the guardians HTTP API, including the runtime login routes under /v1/auth.
 package api
 
 import (
@@ -14,19 +13,19 @@ import (
 	"time"
 
 	"github.com/mouriya-s-lab/meerkat/packages/authbridge"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/asks"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/bases"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/config"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/proxy"
-	"github.com/mouriya-s-lab/meerkat/services/guardians/internal/sessions"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/config"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/lookups"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/prewarms"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/questions"
+	"github.com/mouriya-s-lab/meerkat/services/qa/internal/sessions"
 )
 
 type Server struct {
 	cfg       *config.Config
 	reg       *sessions.Registry
-	bases     *bases.Manager
-	proxy     *proxy.Runner
-	asks      *asks.Runner
+	prewarms  *prewarms.Manager
+	lookups   *lookups.Runner
+	questions *questions.Runner
 	startedAt time.Time
 	auth      Auth
 }
@@ -36,18 +35,17 @@ type Auth struct {
 	OperatorToken string
 }
 
-func New(cfg *config.Config, reg *sessions.Registry, b *bases.Manager, p *proxy.Runner, a *asks.Runner, startedAt time.Time, auth Auth) *Server {
-	return &Server{cfg: cfg, reg: reg, bases: b, proxy: p, asks: a, startedAt: startedAt, auth: auth}
+func New(cfg *config.Config, reg *sessions.Registry, p *prewarms.Manager, l *lookups.Runner, q *questions.Runner, startedAt time.Time, auth Auth) *Server {
+	return &Server{cfg: cfg, reg: reg, prewarms: p, lookups: l, questions: q, startedAt: startedAt, auth: auth}
 }
 
-// Handler returns the API routes wrapped with CORS headers.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
-	mux.HandleFunc("GET /v1/bases", s.listBases)
-	mux.Handle("POST /v1/bases/{id}/rewarm", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.rewarm)))
-	mux.HandleFunc("POST /v1/proxy-reads", s.proxyRead)
-	mux.HandleFunc("POST /v1/asks", s.submitAsk)
+	mux.HandleFunc("GET /v1/prewarms", s.listPrewarms)
+	mux.Handle("POST /v1/prewarms/{id}/rewarm", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.rewarm)))
+	mux.HandleFunc("POST /v1/lookups", s.lookup)
+	mux.HandleFunc("POST /v1/questions", s.submitQuestion)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)
 	mux.HandleFunc("GET /v1/sessions/{id}/log", s.sessionLog)
 	mux.HandleFunc("GET /v1/config", s.showConfig)
@@ -55,13 +53,14 @@ func (s *Server) Handler() http.Handler {
 	if s.auth.Bridge != nil {
 		s.auth.Bridge.Register(mux)
 	}
-	mux.HandleFunc("OPTIONS /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		w.WriteHeader(http.StatusNoContent)
-	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if r.Method == http.MethodOptions {
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -71,11 +70,11 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
 		version = bi.Main.Version
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"component": "guardians", "version": version, "startedAt": s.startedAt})
+	writeJSON(w, http.StatusOK, map[string]any{"component": "qa", "version": version, "startedAt": s.startedAt})
 }
 
-func (s *Server) listBases(w http.ResponseWriter, r *http.Request) {
-	views, err := s.bases.List(r.Context())
+func (s *Server) listPrewarms(w http.ResponseWriter, r *http.Request) {
+	views, err := s.prewarms.List(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -84,13 +83,13 @@ func (s *Server) listBases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rewarm(w http.ResponseWriter, r *http.Request) {
-	switch err := s.bases.Rewarm(r.PathValue("id")); {
+	switch err := s.prewarms.Rewarm(r.PathValue("id")); {
 	case err == nil:
-		writeJSON(w, http.StatusAccepted, map[string]string{"base": r.PathValue("id")})
-	case errors.Is(err, bases.ErrUnknown):
-		writeError(w, http.StatusNotFound, "unknown_base", "no base "+r.PathValue("id"))
-	case errors.Is(err, bases.ErrWarming):
-		writeError(w, http.StatusConflict, "warming", "base "+r.PathValue("id")+" is warming")
+		writeJSON(w, http.StatusAccepted, map[string]string{"prewarm": r.PathValue("id")})
+	case errors.Is(err, prewarms.ErrUnknown):
+		writeError(w, http.StatusNotFound, "unknown_prewarm", "no prewarm "+r.PathValue("id"))
+	case errors.Is(err, prewarms.ErrWarming):
+		writeError(w, http.StatusConflict, "warming", "prewarm "+r.PathValue("id")+" is warming")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 	}
@@ -112,21 +111,21 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, v any) bool {
 	return false
 }
 
-func (s *Server) proxyRead(w http.ResponseWriter, r *http.Request) {
-	var req proxy.Request
+func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
+	var req lookups.Request
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	res, err := s.proxy.Read(r.Context(), req)
+	res, err := s.lookups.Read(r.Context(), req)
 	var (
-		rejected *proxy.RejectedError
-		failed   *proxy.SessionFailed
+		rejected *lookups.RejectedError
+		failed   *lookups.SessionFailed
 	)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, res)
 	case errors.As(err, &rejected):
-		status, code := rejection(rejected.Reason)
+		status, code := lookupRejection(rejected.Reason)
 		writeError(w, status, code, rejected.Message)
 	case errors.As(err, &failed):
 		writeError(w, http.StatusBadGateway, "session_failed", failed.Reason)
@@ -135,55 +134,55 @@ func (s *Server) proxyRead(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func rejection(r proxy.Rejection) (int, string) {
+func lookupRejection(r lookups.Rejection) (int, string) {
 	switch r {
-	case proxy.Invalid:
+	case lookups.Invalid:
 		return http.StatusBadRequest, "invalid_request"
-	case proxy.NoGuardian:
-		return http.StatusNotFound, "no_guardian"
-	case proxy.BaseNotReady:
-		return http.StatusConflict, "base_not_ready"
+	case lookups.NoAgent:
+		return http.StatusNotFound, "no_agent"
+	case lookups.PrewarmNotReady:
+		return http.StatusConflict, "prewarm_not_ready"
 	}
-	panic(fmt.Sprintf("unhandled proxy rejection %d", r))
+	panic(fmt.Sprintf("unhandled lookup rejection %d", r))
 }
 
-func (s *Server) submitAsk(w http.ResponseWriter, r *http.Request) {
-	var req asks.Request
+func (s *Server) submitQuestion(w http.ResponseWriter, r *http.Request) {
+	var req questions.Request
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	out, err := s.asks.Submit(r.Context(), req)
-	var rejected *asks.RejectedError
+	out, err := s.questions.Submit(r.Context(), req)
+	var rejected *questions.RejectedError
 	switch {
 	case errors.As(err, &rejected):
-		status, code := askRejection(rejected.Reason)
+		status, code := questionRejection(rejected.Reason)
 		writeError(w, status, code, rejected.Message)
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	body := map[string]string{"ask": strconv.FormatInt(req.Comment, 10)}
+	body := map[string]string{"question": strconv.FormatInt(req.Comment, 10)}
 	switch out {
-	case asks.Started:
+	case questions.Started:
 		writeJSON(w, http.StatusAccepted, body)
-	case asks.Exists:
+	case questions.Exists:
 		writeJSON(w, http.StatusOK, body)
 	default:
-		panic(fmt.Sprintf("unhandled ask outcome %d", out))
+		panic(fmt.Sprintf("unhandled question outcome %d", out))
 	}
 }
 
-func askRejection(r asks.Rejection) (int, string) {
+func questionRejection(r questions.Rejection) (int, string) {
 	switch r {
-	case asks.Invalid:
+	case questions.Invalid:
 		return http.StatusBadRequest, "invalid_request"
-	case asks.UnknownRepo:
+	case questions.UnknownRepo:
 		return http.StatusNotFound, "unknown_repo"
-	case asks.BaseNotReady:
-		return http.StatusConflict, "base_not_ready"
+	case questions.PrewarmNotReady:
+		return http.StatusConflict, "prewarm_not_ready"
 	}
-	panic(fmt.Sprintf("unhandled ask rejection %d", r))
+	panic(fmt.Sprintf("unhandled question rejection %d", r))
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -196,12 +195,12 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	goals := map[sessions.Kind][]string{
-		sessions.KindBase:  s.cfg.Goals.Base.Tools,
-		sessions.KindProxy: s.cfg.Goals.Proxy.Tools,
-		sessions.KindQuery: s.cfg.Goals.Query.Tools,
+	completions := map[sessions.Kind][]string{
+		sessions.KindPrewarm:  s.cfg.Goals.Prewarm.CompletionTools,
+		sessions.KindLookup:   s.cfg.Goals.Lookup.CompletionTools,
+		sessions.KindQuestion: s.cfg.Goals.Question.CompletionTools,
 	}
-	list, err := s.reg.List(s.cfg.Runtime.SessionsDir, goals, limit)
+	list, err := s.reg.List(s.cfg.Runtime.SessionsDir, completions, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -232,18 +231,15 @@ func (s *Server) sessionLog(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// configCheckBody is the body of POST /v1/config/check: the candidate files by path under the config root.
 type configCheckBody struct {
 	Files map[string]string `json:"files"`
 }
 
-// configCheckResult is the answer of POST /v1/config/check; errors is present only when ok is false.
 type configCheckResult struct {
 	OK     bool               `json:"ok"`
 	Errors []config.Violation `json:"errors,omitempty"`
 }
 
-// maxConfigCheckBody bounds the candidate set a check request may carry.
 const maxConfigCheckBody = 8 << 20
 
 func (s *Server) showConfig(w http.ResponseWriter, _ *http.Request) {
@@ -268,7 +264,6 @@ func (s *Server) checkConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, configCheckResult{Errors: errs})
 }
 
-// decodeBody decodes the request body into v as exactly one JSON object with no unknown fields.
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxConfigCheckBody))
 	dec.DisallowUnknownFields()
