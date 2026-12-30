@@ -1,7 +1,3 @@
-// Package config loads and validates the council configuration under <config-root>:
-// council/{runtime,council,seats,goals,proxy-readers}.yaml, the seat prompt files and
-// shared/{repos,project}.yaml. Unknown keys and missing required keys are errors that name the
-// file and the YAML key path.
 package config
 
 import (
@@ -30,21 +26,18 @@ import (
 	"github.com/mouriya-s-lab/meerkat/services/council/internal/markers"
 )
 
-// Config is the validated configuration.
 type Config struct {
-	Runtime      Runtime
-	Council      Council
-	Tally        Tally
-	Seats        []Seat
-	Goals        Goals
-	ProxyReaders []ProxyReader
-	Repos        Repos
-	Project      Project
-	Loaded       Loaded
+	Runtime    Runtime
+	Council    Council
+	Tally      Tally
+	Seats      []Seat
+	Goals      Goals
+	RepoAccess []RepoAccess
+	Repos      Repos
+	Project    Project
+	Loaded     Loaded
 }
 
-// Issue is one configuration error: its file, the YAML key path (empty when the error is not about a
-// key) and its message. Its text is the startup error.
 type Issue struct {
 	File    string `json:"file"`
 	Key     string `json:"key"`
@@ -58,14 +51,11 @@ func (i Issue) Error() string {
 	return i.File + ": " + i.Key + ": " + i.Message
 }
 
-// Loaded is the configuration as it was loaded: when, and the git blob sha of every file read to
-// build it, sorted by path.
 type Loaded struct {
 	LoadedAt time.Time    `json:"loadedAt"`
 	Files    []LoadedFile `json:"files"`
 }
 
-// LoadedFile is one loaded file: its path relative to the config root and its git blob sha.
 type LoadedFile struct {
 	Path string `json:"path"`
 	SHA  string `json:"sha"`
@@ -76,7 +66,7 @@ type Runtime struct {
 	Daemon                Daemon `yaml:"daemon"`
 	SessionsDir           string `yaml:"sessionsDir"`
 	CheckoutDir           string `yaml:"checkoutDir"`
-	GuardiansURL          string `yaml:"guardiansURL"`
+	QAURL                 string `yaml:"qaURL"`
 	OMP                   OMP    `yaml:"omp"`
 	Agy                   *Agy   `yaml:"agy"`
 	MaxContinuePrompts    int    `yaml:"maxContinuePrompts"`
@@ -109,12 +99,10 @@ type Daemon struct {
 	ShutdownTimeoutSeconds int    `yaml:"shutdownTimeoutSeconds"`
 }
 
-// RebuildInterval is the period of the daemon's full queue rebuild.
 func (d Daemon) RebuildInterval() time.Duration {
 	return time.Duration(d.RebuildIntervalSeconds) * time.Second
 }
 
-// ShutdownTimeout bounds how long a daemon stop waits for its panels to end after cancelling them.
 func (d Daemon) ShutdownTimeout() time.Duration {
 	return time.Duration(d.ShutdownTimeoutSeconds) * time.Second
 }
@@ -128,24 +116,20 @@ type OMP struct {
 	ExitGraceSeconds    int      `yaml:"exitGraceSeconds"`
 }
 
-// ReadyTimeout bounds the wait for an omp child's ready frame.
 func (o OMP) ReadyTimeout() time.Duration { return time.Duration(o.ReadyTimeoutSeconds) * time.Second }
 
-// ExitGrace is how long an omp child may take to exit after its stdin closes.
 func (o OMP) ExitGrace() time.Duration { return time.Duration(o.ExitGraceSeconds) * time.Second }
 
 type Council struct {
-	Agenda              Agenda     `yaml:"agenda"`
-	MaxConcurrentPanels int        `yaml:"maxConcurrentPanels"`
-	Resume              Resume     `yaml:"resume"`
-	ImplIssue           ImplIssue  `yaml:"implIssue"`
-	LaunchLink          LaunchLink `yaml:"launchLink"`
-	Reply               Reply      `yaml:"reply"`
-	// Archive is nil when decisions are not archived in the agenda repository.
-	Archive *Archive `yaml:"archive"`
+	Agenda               Agenda     `yaml:"agenda"`
+	MaxConcurrentReviews int        `yaml:"maxConcurrentReviews"`
+	Resume               Resume     `yaml:"resume"`
+	ImplIssue            ImplIssue  `yaml:"implIssue"`
+	LaunchLink           LaunchLink `yaml:"launchLink"`
+	Reply                Reply      `yaml:"reply"`
+	Archive              *Archive   `yaml:"archive"`
 }
 
-// ImplIssue holds the title and body templates of an implementation issue.
 type ImplIssue struct {
 	Title string `yaml:"title"`
 	Body  string `yaml:"body"`
@@ -153,29 +137,22 @@ type ImplIssue struct {
 	title, body *template.Template
 }
 
-// ImplIssueData is what the implementation issue templates see.
 type ImplIssueData struct {
-	Ref, Agenda string // the agenda issue and its Agenda number
+	Ref, Agenda string
 	Row         markers.Row
-	// Link is the issue's launch link; empty on the pass that creates the issue.
-	Link string
-	// Replaces is the implementation issue and ask this issue replaces, or nil.
-	Replaces *ReplacesData
+	Link        string
+	Replaces    *ReplacesData
 }
 
 type ReplacesData struct {
-	Old string
-	Ask int64
+	Old      string
+	Question int64
 }
 
-// RenderTitle executes the title template.
 func (t *ImplIssue) RenderTitle(d ImplIssueData) (string, error) { return render(t.title, d) }
 
-// RenderBody executes the body template.
 func (t *ImplIssue) RenderBody(d ImplIssueData) (string, error) { return render(t.body, d) }
 
-// LaunchLink is the omp-dispatch launch link of an implementation issue:
-// <base>/<owner>/<repo>/issues/<n>?spec=<{"cwd":<cwd>,"frontend":<frontend>}>.
 type LaunchLink struct {
 	Base     string   `yaml:"base"`
 	Frontend Frontend `yaml:"frontend"`
@@ -185,7 +162,6 @@ type Frontend struct {
 	Kind string `yaml:"kind" json:"kind"`
 }
 
-// Link returns the launch link of issue n of repo, started in cwd.
 func (l LaunchLink) Link(repo string, n int, cwd string) (string, error) {
 	spec, err := json.Marshal(struct {
 		Cwd      string   `json:"cwd"`
@@ -197,50 +173,40 @@ func (l LaunchLink) Link(repo string, n int, cwd string) (string, error) {
 	return fmt.Sprintf("%s/%s/issues/%d?%s", strings.TrimRight(l.Base, "/"), repo, n, url.Values{"spec": {string(spec)}}.Encode()), nil
 }
 
-// Reply holds the body template of a meerkat:reply that settles an escalated ask.
 type Reply struct {
 	Body string `yaml:"body"`
 
 	body *template.Template
 }
 
-// ReplyData is what the reply template sees: the agenda issue, the draft's settle text and the
-// decision table.
 type ReplyData struct {
 	Ref, Agenda, Text, Table string
 }
 
-// RenderBody executes the body template.
 func (r *Reply) RenderBody(d ReplyData) (string, error) { return render(r.body, d) }
 
-// Archive names the agenda-repository directories of decision and vote files.
 type Archive struct {
 	Decisions string `yaml:"decisions"`
 	Votes     string `yaml:"votes"`
 }
 
-// Tally is council/tally.yaml.
 type Tally struct {
 	Threshold   Threshold   `yaml:"threshold"`
 	Veto        Veto        `yaml:"veto"`
 	Arbitration Arbitration `yaml:"arbitration"`
 	MaxRounds   int         `yaml:"maxRounds"`
-	// Categories are the row categories a draft may use and a ruling may assign.
-	Categories []string `yaml:"categories"`
+	Categories  []string    `yaml:"categories"`
 }
 
-// Threshold is the share of eligible seats whose approval passes a row.
 type Threshold struct {
 	Numerator   int `yaml:"numerator"`
 	Denominator int `yaml:"denominator"`
 }
 
-// Of returns ceil(numerator × eligible / denominator).
 func (t Threshold) Of(eligible int) int {
 	return (t.Numerator*eligible + t.Denominator - 1) / t.Denominator
 }
 
-// Veto names the seats whose vetoes can stand and the categories they stand on.
 type Veto struct {
 	Seats      []string `yaml:"seats"`
 	Categories []string `yaml:"categories"`
@@ -250,7 +216,6 @@ type Arbitration struct {
 	Seat string `yaml:"seat"`
 }
 
-// Resume is how a panel continues after an interrupt: fork the killed sessions or start fresh ones.
 type Resume string
 
 const (
@@ -258,13 +223,11 @@ const (
 	ResumeFresh Resume = "fresh"
 )
 
-// Agenda numbers are <Prefix><n> with n >= First.
 type Agenda struct {
 	Prefix string `yaml:"prefix"`
 	First  int    `yaml:"first"`
 }
 
-// Right is what a seat may do in a panel.
 type Right string
 
 const (
@@ -284,10 +247,8 @@ type Seat struct {
 	Rights []Right  `yaml:"rights"`
 }
 
-// Has reports whether the seat holds right r.
 func (s Seat) Has(r Right) bool { return slices.Contains(s.Rights, r) }
 
-// SessionKind is the kind of a seat session.
 type SessionKind string
 
 const (
@@ -297,25 +258,21 @@ const (
 	KindArbitrate SessionKind = "arbitrate"
 )
 
-// SessionKinds are every session kind, in goals.yaml order.
 var SessionKinds = []SessionKind{KindDraft, KindVote, KindRevise, KindArbitrate}
 
-// Council plugin tools (plugin/index.ts).
 const (
-	ToolReadIssue = "meerkat_read_issue"
-	ToolProxyRead = "meerkat_proxy_read"
-	ToolDraft     = "meerkat_draft"
-	ToolVote      = "meerkat_vote"
-	ToolRuling    = "meerkat_ruling"
+	ToolReadIssue  = "meerkat_read_issue"
+	ToolLookupRepo = "meerkat_lookup_repo"
+	ToolDraft      = "meerkat_draft"
+	ToolVote       = "meerkat_vote"
+	ToolRuling     = "meerkat_ruling"
 )
 
-// PluginTools are the plugin tools registered in a session of kind k.
 func (k SessionKind) PluginTools() []string {
-	return append([]string{ToolReadIssue, ToolProxyRead}, k.goalCapable()...)
+	return append([]string{ToolReadIssue, ToolLookupRepo}, k.completionCapable()...)
 }
 
-// goalCapable are the plugin tools of kind k whose arguments the program acts on.
-func (k SessionKind) goalCapable() []string {
+func (k SessionKind) completionCapable() []string {
 	switch k {
 	case KindDraft, KindRevise:
 		return []string{ToolDraft}
@@ -327,7 +284,6 @@ func (k SessionKind) goalCapable() []string {
 	panic(fmt.Sprintf("unknown session kind %q", k))
 }
 
-// Goals holds each session kind's goal tools and prompts (council/goals.yaml).
 type Goals struct {
 	Draft     Goal `yaml:"draft"`
 	Vote      Goal `yaml:"vote"`
@@ -335,7 +291,6 @@ type Goals struct {
 	Arbitrate Goal `yaml:"arbitrate"`
 }
 
-// Of returns the goal of kind k.
 func (g *Goals) Of(k SessionKind) *Goal {
 	switch k {
 	case KindDraft:
@@ -350,59 +305,43 @@ func (g *Goals) Of(k SessionKind) *Goal {
 	panic(fmt.Sprintf("unknown session kind %q", k))
 }
 
-// Goal is one session kind: any of GoalTools succeeding completes the session; Opening is the first
-// prompt of a new session, Resume the first prompt of a session forked from a killed one, Continue
-// the prompt sent while no goal tool has succeeded.
 type Goal struct {
-	GoalTools []string `yaml:"goalTools"`
-	Opening   string   `yaml:"opening"`
-	Continue  string   `yaml:"continue"`
-	Resume    string   `yaml:"resume"`
+	CompletionTools []string `yaml:"completionTools"`
+	Opening         string   `yaml:"opening"`
+	Continue        string   `yaml:"continue"`
+	Resume          string   `yaml:"resume"`
 
 	opening, resume *template.Template
 }
 
-// OpeningData is what the opening and resume templates see.
 type OpeningData struct {
 	Ref, Title, Body, Agenda string
 	Round, Version           int
-	// MaxRounds is tally.yaml maxRounds.
-	MaxRounds int
-	// Draft is the draft marker JSON: the draft voted on (vote), revised (revise) or disputed
-	// (arbitrate); empty for draft sessions.
-	Draft      string
-	Escalation *EscalationData
-	// Counterexamples are the opposing votes' counterexamples on the draft (revise sessions).
-	Counterexamples []CounterexampleData
-	// Disputes are the rows to arbitrate with the vetoes that disputed them (arbitrate sessions).
-	Disputes []DisputeData
-	// Categories are tally.yaml categories.
-	Categories []string
+	MaxRounds                int
+	Draft                    string
+	Escalation               *EscalationData
+	Counterexamples          []CounterexampleData
+	Disputes                 []DisputeData
+	Categories               []string
 }
 
-// EscalationData is the ask an agenda issue was raised from: its implementation issue, the ask
-// comment id and the ask comment's text.
 type EscalationData struct {
-	Issue   string
-	Ask     int64
-	AskText string
+	Issue        string
+	Question     int64
+	QuestionText string
 }
 
-// CounterexampleData is one seat's counterexample against one row.
 type CounterexampleData struct {
 	Seat, Row, Counterexample string
 }
 
-// DisputeData is one disputed row: its draft row and the veto that disputes its category.
 type DisputeData struct {
 	Row                            markers.Row
 	Seat, Citation, Classification string
 }
 
-// RenderOpening executes the opening template.
 func (g *Goal) RenderOpening(d OpeningData) (string, error) { return render(g.opening, d) }
 
-// RenderResume executes the resume template.
 func (g *Goal) RenderResume(d OpeningData) (string, error) { return render(g.resume, d) }
 
 func render(t *template.Template, d any) (string, error) {
@@ -413,7 +352,6 @@ func render(t *template.Template, d any) (string, error) {
 	return b.String(), nil
 }
 
-// Content is a category of repositories a seat may have read by proxy.
 type Content string
 
 const (
@@ -424,8 +362,7 @@ const (
 
 var contents = []Content{ContentCode, ContentDesign, ContentOMP}
 
-// ProxyReader is a seat's proxy-read mapping (council/proxy-readers.yaml).
-type ProxyReader struct {
+type RepoAccess struct {
 	Seat    string    `yaml:"seat" json:"seat"`
 	Default string    `yaml:"default" json:"default"`
 	Others  []string  `yaml:"others" json:"others"`
@@ -433,21 +370,18 @@ type ProxyReader struct {
 	Note    string    `yaml:"note" json:"note"`
 }
 
-// ProxyReader returns the proxy-read mapping of seat id.
-func (c *Config) ProxyReader(seat string) (ProxyReader, bool) {
-	i := slices.IndexFunc(c.ProxyReaders, func(p ProxyReader) bool { return p.Seat == seat })
+func (c *Config) RepoAccessFor(seat string) (RepoAccess, bool) {
+	i := slices.IndexFunc(c.RepoAccess, func(r RepoAccess) bool { return r.Seat == seat })
 	if i < 0 {
-		return ProxyReader{}, false
+		return RepoAccess{}, false
 	}
-	return c.ProxyReaders[i], true
+	return c.RepoAccess[i], true
 }
 
-// DraftSeat returns the one seat with the draft right.
 func (c *Config) DraftSeat() Seat {
 	return c.Seats[slices.IndexFunc(c.Seats, func(s Seat) bool { return s.Has(RightDraft) })]
 }
 
-// Seat returns the seat with id.
 func (c *Config) Seat(id string) (Seat, bool) {
 	i := slices.IndexFunc(c.Seats, func(s Seat) bool { return s.ID == id })
 	if i < 0 {
@@ -478,8 +412,6 @@ type CodeRepo struct {
 	Cwd  string `yaml:"cwd"`
 }
 
-// Project maps each semantic Project field to its GitHub field name and, for single-select
-// fields, each semantic option to its GitHub option name. Node ids are resolved at startup.
 type Project struct {
 	Fields ProjectFields `yaml:"fields"`
 }
@@ -508,41 +440,37 @@ type StatusOptions struct {
 }
 
 type KindOptions struct {
-	Human          string `yaml:"human"`
-	Agenda         string `yaml:"agenda"`
+	User           string `yaml:"user"`
+	Proposal       string `yaml:"proposal"`
 	Implementation string `yaml:"implementation"`
 }
 
 type ProposerOptions struct {
-	Human       string `yaml:"human"`
-	Guardians   string `yaml:"guardians"`
-	CouncilSeat string `yaml:"coordination"` // proposed by a council seat
+	User         string `yaml:"user"`
+	QA           string `yaml:"qa"`
+	Coordination string `yaml:"coordination"`
 }
 
-// Named is one semantic option key with its GitHub option name.
 type Named struct{ Key, Name string }
 
-// List returns the status options in a fixed order.
 func (o StatusOptions) List() []Named {
 	return []Named{{"todo", o.Todo}, {"inProgress", o.InProgress}, {"done", o.Done}, {"superseded", o.Superseded}}
 }
 
-// List returns the kind options in a fixed order.
 func (o KindOptions) List() []Named {
-	return []Named{{"human", o.Human}, {"agenda", o.Agenda}, {"implementation", o.Implementation}}
+	return []Named{{"user", o.User}, {"proposal", o.Proposal}, {"implementation", o.Implementation}}
 }
 
-// List returns the proposer options in a fixed order.
 func (o ProposerOptions) List() []Named {
-	return []Named{{"human", o.Human}, {"guardians", o.Guardians}, {"coordination", o.CouncilSeat}}
+	return []Named{{"user", o.User}, {"qa", o.QA}, {"coordination", o.Coordination}}
 }
 
 type seatsFile struct {
 	Seats []Seat `yaml:"seats"`
 }
 
-type proxyReadersFile struct {
-	Seats []ProxyReader `yaml:"seats"`
+type repoAccessFile struct {
+	Seats []RepoAccess `yaml:"seats"`
 }
 
 var (
@@ -551,7 +479,6 @@ var (
 	prefixPattern = regexp.MustCompile(`^[A-Za-z]+$`)
 )
 
-// Load reads and validates the configuration under root.
 func Load(root string) (*Config, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -560,9 +487,6 @@ func Load(root string) (*Config, error) {
 	return load(abs, os.DirFS(abs))
 }
 
-// Check validates candidate configuration files, given by path relative to the config root and by
-// content, with the loader Load uses. The candidates are the only files there are: nothing is read
-// from disk, and a file not given does not exist. It returns the issues Load would fail with.
 func Check(files map[string]string) ([]Issue, error) {
 	_, err := load("", memFS(files))
 	if err == nil {
@@ -583,8 +507,6 @@ func Check(files map[string]string) ([]Issue, error) {
 	return issues, nil
 }
 
-// load reads and validates the configuration files of fsys. root is the config root; it only makes
-// the runtime and prompt paths the config stores absolute.
 func load(root string, fsys fs.FS) (*Config, error) {
 	src := &source{fsys: fsys, blobs: map[string]string{}}
 	var (
@@ -593,7 +515,7 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		ty  Tally
 		sf  seatsFile
 		gl  Goals
-		pr  proxyReadersFile
+		ra  repoAccessFile
 		rep Repos
 		prj Project
 	)
@@ -606,7 +528,7 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		{"council/tally.yaml", &ty},
 		{"council/seats.yaml", &sf},
 		{"council/goals.yaml", &gl},
-		{"council/proxy-readers.yaml", &pr},
+		{"council/repo-access.yaml", &ra},
 		{"shared/repos.yaml", &rep},
 		{"shared/project.yaml", &prj},
 	} {
@@ -616,7 +538,7 @@ func load(root string, fsys fs.FS) (*Config, error) {
 	}
 
 	v := &validator{src: src}
-	cfg := &Config{Runtime: rt, Council: cn, Tally: ty, Seats: sf.Seats, Goals: gl, ProxyReaders: pr.Seats, Repos: rep, Project: prj}
+	cfg := &Config{Runtime: rt, Council: cn, Tally: ty, Seats: sf.Seats, Goals: gl, RepoAccess: ra.Seats, Repos: rep, Project: prj}
 	councilDir := filepath.Join(root, "council")
 	resolve := func(p string) string {
 		if p == "" || filepath.IsAbs(p) {
@@ -625,7 +547,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		return filepath.Join(councilDir, p)
 	}
 
-	// runtime.yaml
 	{
 		f := v.file("council/runtime.yaml")
 		r := &cfg.Runtime
@@ -637,7 +558,7 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		f.positive("daemon.shutdownTimeoutSeconds", r.Daemon.ShutdownTimeoutSeconds)
 		f.str("sessionsDir", r.SessionsDir)
 		f.str("checkoutDir", r.CheckoutDir)
-		f.url("guardiansURL", r.GuardiansURL)
+		f.url("qaURL", r.QAURL)
 		f.str("omp.executable", r.OMP.Executable)
 		f.str("omp.agentDir", r.OMP.AgentDir)
 		f.str("omp.extension", r.OMP.Extension)
@@ -664,7 +585,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		}
 	}
 
-	// council.yaml
 	{
 		f := v.file("council/council.yaml")
 		a := cfg.Council.Agenda
@@ -672,7 +592,7 @@ func load(root string, fsys fs.FS) (*Config, error) {
 			f.errorf("agenda.prefix", "%q must be letters only", a.Prefix)
 		}
 		f.positive("agenda.first", a.First)
-		f.positive("maxConcurrentPanels", cfg.Council.MaxConcurrentPanels)
+		f.positive("maxConcurrentReviews", cfg.Council.MaxConcurrentReviews)
 		switch cfg.Council.Resume {
 		case ResumeFork, ResumeFresh:
 		case "":
@@ -692,7 +612,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		}
 	}
 
-	// seats.yaml
 	{
 		f := v.file("council/seats.yaml")
 		f.nonEmpty("seats", len(cfg.Seats))
@@ -764,7 +683,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		}
 	}
 
-	// tally.yaml
 	{
 		f := v.file("council/tally.yaml")
 		t := cfg.Tally
@@ -810,21 +728,20 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		seat("arbitration.seat", t.Arbitration.Seat, RightArbitrate)
 	}
 
-	// goals.yaml
 	{
 		f := v.file("council/goals.yaml")
 		for _, k := range SessionKinds {
 			g := cfg.Goals.Of(k)
 			p := string(k)
-			f.nonEmpty(p+".goalTools", len(g.GoalTools))
+			f.nonEmpty(p+".completionTools", len(g.CompletionTools))
 			seen := map[string]bool{}
-			for j, t := range g.GoalTools {
-				tp := fmt.Sprintf("%s.goalTools[%d]", p, j)
+			for j, t := range g.CompletionTools {
+				tp := fmt.Sprintf("%s.completionTools[%d]", p, j)
 				switch {
-				case !slices.Contains(k.goalCapable(), t):
-					f.errorf(tp, "%q is not a %s goal tool of the council plugin (%s)", t, k, strings.Join(k.goalCapable(), ", "))
+				case !slices.Contains(k.completionCapable(), t):
+					f.errorf(tp, "%q is not a %s completion tool of the council plugin (%s)", t, k, strings.Join(k.completionCapable(), ", "))
 				case seen[t]:
-					f.errorf(tp, "duplicate goal tool %q", t)
+					f.errorf(tp, "duplicate completion tool %q", t)
 				}
 				seen[t] = true
 			}
@@ -834,12 +751,11 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		}
 	}
 
-	// proxy-readers.yaml
 	{
-		f := v.file("council/proxy-readers.yaml")
-		f.present("seats", cfg.ProxyReaders != nil)
+		f := v.file("council/repo-access.yaml")
+		f.present("seats", cfg.RepoAccess != nil)
 		seen := map[string]bool{}
-		for i, r := range cfg.ProxyReaders {
+		for i, r := range cfg.RepoAccess {
 			p := fmt.Sprintf("seats[%d]", i)
 			if f.str(p+".seat", r.Seat) {
 				switch _, ok := cfg.Seat(r.Seat); {
@@ -876,7 +792,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		}
 	}
 
-	// shared/repos.yaml
 	{
 		f := v.file("shared/repos.yaml")
 		f.repo("agenda.repo", rep.Agenda.Repo)
@@ -897,7 +812,6 @@ func load(root string, fsys fs.FS) (*Config, error) {
 		}
 	}
 
-	// shared/project.yaml
 	{
 		f := v.file("shared/project.yaml")
 		p := cfg.Project.Fields
@@ -914,19 +828,16 @@ func load(root string, fsys fs.FS) (*Config, error) {
 	return cfg, nil
 }
 
-// validator collects the load errors of one load; files are read through src.
 type validator struct {
 	errs []error
 	src  *source
 }
 
-// source reads configuration files from fsys and records the git blob sha of each file it reads.
 type source struct {
 	fsys  fs.FS
 	blobs map[string]string
 }
 
-// read returns the content of rel, a path relative to the config root, and records its blob sha.
 func (s *source) read(rel string) ([]byte, error) {
 	b, err := fs.ReadFile(s.fsys, rel)
 	if err != nil {
@@ -936,7 +847,6 @@ func (s *source) read(rel string) ([]byte, error) {
 	return b, nil
 }
 
-// files lists the files read so far, sorted by path.
 func (s *source) files() []LoadedFile {
 	out := make([]LoadedFile, 0, len(s.blobs))
 	for p, sha := range s.blobs {
@@ -946,7 +856,6 @@ func (s *source) files() []LoadedFile {
 	return out
 }
 
-// blobSHA is the git blob sha of content b: sha1 over "blob <len>\x00" followed by b.
 func blobSHA(b []byte) string {
 	h := sha1.New()
 	fmt.Fprintf(h, "blob %d\x00", len(b))
@@ -954,8 +863,6 @@ func blobSHA(b []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// memFS is a read-only in-memory fs.FS over the files of a check; a directory exists where some
-// file lies beneath it.
 type memFS map[string]string
 
 func (m memFS) Open(name string) (fs.File, error) {
@@ -973,7 +880,6 @@ func (m memFS) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// memFile is an open memFS file (r set) or directory.
 type memFile struct {
 	info memInfo
 	r    *strings.Reader
@@ -1071,7 +977,6 @@ func (f fileValidator) url(path, s string) {
 	}
 }
 
-// exists reports unless rel, a file relative to the config root, is a readable file; it records the file.
 func (f fileValidator) exists(path, rel string) {
 	st, err := fs.Stat(f.v.src.fsys, rel)
 	if err != nil {
@@ -1083,15 +988,12 @@ func (f fileValidator) exists(path, rel string) {
 	}
 }
 
-// repoPath checks a directory of the agenda repository: relative, slash-separated and clean.
 func (f fileValidator) repoPath(key, s string) {
 	if f.str(key, s) && (path.IsAbs(s) || path.Clean(s) != s || s == "." || s == ".." || strings.HasPrefix(s, "../")) {
 		f.errorf(key, "%q is not a clean relative directory of the repository", s)
 	}
 }
 
-// template parses s as a text/template and executes it with each sample, so that a field the
-// data does not have, or a nil the template does not guard, is a load error, not a panel failure.
 func (f fileValidator) template(path, s string, samples ...any) *template.Template {
 	if !f.str(path, s) {
 		return nil
@@ -1110,12 +1012,11 @@ func (f fileValidator) template(path, s string, samples ...any) *template.Templa
 	return t
 }
 
-// openingSamples are opening data with and without an escalation, counterexamples and disputes.
 func openingSamples() []any {
 	row := sampleRow()
 	full := OpeningData{
 		Ref: "o/r#1", Title: "t", Body: "b", Agenda: "A1", Round: 2, Version: 2, MaxRounds: 2, Draft: "{}",
-		Escalation:      &EscalationData{Issue: "o/c#1", Ask: 1, AskText: "a"},
+		Escalation:      &EscalationData{Issue: "o/c#1", Question: 1, QuestionText: "a"},
 		Counterexamples: []CounterexampleData{{Seat: "S", Row: row.ID, Counterexample: "c"}},
 		Disputes:        []DisputeData{{Row: row, Seat: "S", Citation: "o/r#2", Classification: "k"}},
 		Categories:      []string{"k"},
@@ -1124,12 +1025,10 @@ func openingSamples() []any {
 	return []any{bare, full}
 }
 
-// implIssueSamples are implementation issue data on the create and edit passes, with and
-// without a replaced issue.
 func implIssueSamples() []any {
 	var out []any
 	for _, link := range []string{"", "http://h/o/c/issues/1?spec=x"} {
-		for _, rep := range []*ReplacesData{nil, {Old: "o/c#2", Ask: 1}} {
+		for _, rep := range []*ReplacesData{nil, {Old: "o/c#2", Question: 1}} {
 			out = append(out, ImplIssueData{Ref: "o/r#1", Agenda: "A1", Row: sampleRow(), Link: link, Replaces: rep})
 		}
 	}
@@ -1156,7 +1055,6 @@ func (f fileValidator) selectField(path, name string, options []Named) {
 	}
 }
 
-// decodeFile strictly decodes the file rel of src into dst. Decode errors are reported with the YAML key path.
 func decodeFile(src *source, rel string, dst any) error {
 	b, err := src.read(rel)
 	if err != nil {
@@ -1179,7 +1077,6 @@ func decodeFile(src *source, rel string, dst any) error {
 	return Issue{File: rel, Message: err.Error()}
 }
 
-// keyPath returns the YAML path (without the leading "$.") of the node at pos.
 func keyPath(src []byte, pos *token.Position) string {
 	file, err := parser.ParseBytes(src, 0)
 	if err != nil || pos == nil {
