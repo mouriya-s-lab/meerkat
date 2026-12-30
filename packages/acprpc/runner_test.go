@@ -58,7 +58,7 @@ func newRig(t *testing.T, fallback bool) *rig {
 
 func (g *rig) toolset() agentrpc.Toolset {
 	var tools []agentrpc.MCPTool
-	for _, name := range []string{"meerkat_read_issue", "meerkat_base_ready", "meerkat_return_facts", "meerkat_fail"} {
+	for _, name := range []string{"meerkat_read_issue", "meerkat_prewarm_ready", "meerkat_return_facts", "meerkat_fail"} {
 		tools = append(tools, agentrpc.MCPTool{Name: name, Description: "does " + name, InputSchema: json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"}}}`)})
 	}
 	return agentrpc.Toolset{Tools: tools, Handle: func(_ context.Context, name string, args json.RawMessage) (string, error) {
@@ -75,9 +75,9 @@ func (g *rig) toolset() agentrpc.Toolset {
 func (g *rig) spec(plan string, env ...string) agentrpc.SessionSpec {
 	return agentrpc.SessionSpec{
 		Model: "agy/gemini-4-neon", SystemPromptFile: g.prompt, Tools: []string{"read", "grep", "glob"}, Toolset: g.toolset(),
-		SessionDir: g.sessions, Cwd: g.cwd, GoalTools: []string{"meerkat_base_ready", "meerkat_return_facts"},
-		Opening: "open", Continue: "keep going", MaxContinuePrompts: 2, Meta: json.RawMessage(`{"kind":"base"}`),
-		Env: append([]string{"FAKE_ACP=1", "GORACE=atexit_sleep_ms=0", "FAKE_ACP_GOALS=meerkat_base_ready,meerkat_return_facts", "FAKE_ACP_PLAN=" + plan}, env...),
+		SessionDir: g.sessions, Cwd: g.cwd, CompletionTools: []string{"meerkat_prewarm_ready", "meerkat_return_facts"},
+		Opening: "open", Continue: "keep going", MaxContinuePrompts: 2, Meta: json.RawMessage(`{"kind":"prewarm"}`),
+		Env: append([]string{"FAKE_ACP=1", "GORACE=atexit_sleep_ms=0", "FAKE_ACP_COMPLETIONS=meerkat_prewarm_ready,meerkat_return_facts", "FAKE_ACP_PLAN=" + plan}, env...),
 	}
 }
 
@@ -196,14 +196,14 @@ func assertSignature(t *testing.T, path string, want []string) []entry {
 	return es
 }
 
-func TestFreshSessionHoldsUntilTheGoalAndWritesAnOmpShapedSessionFile(t *testing.T) {
+func TestFreshSessionAwaitsCompletionAndWritesAnOmpShapedSessionFile(t *testing.T) {
 	g := newRig(t, false)
-	spec := g.spec("think:hmm,text:hello,read:/src/a.go,mcp:meerkat_read_issue,usage|mcp:meerkat_base_ready")
+	spec := g.spec("think:hmm,text:hello,read:/src/a.go,mcp:meerkat_read_issue,usage|mcp:meerkat_prewarm_ready")
 	var ready []string
 	spec.OnReady = func(id, file string) { ready = append(ready, id, file) }
 	res := mustRun(t, g, spec)
 
-	if res.ToolName != "meerkat_base_ready" || string(res.Args) != `{"summary":"fake summary"}` {
+	if res.ToolName != "meerkat_prewarm_ready" || string(res.Args) != `{"summary":"fake summary"}` {
 		t.Fatalf("result = %+v", res)
 	}
 	if !slices.Equal(ready, []string{res.SessionID, res.SessionFile}) {
@@ -214,7 +214,7 @@ func TestFreshSessionHoldsUntilTheGoalAndWritesAnOmpShapedSessionFile(t *testing
 	}
 	es := assertSignature(t, res.SessionFile, []string{
 		"session",
-		`meta {"kind":"base"}`,
+		`meta {"kind":"prewarm"}`,
 		"user open",
 		`assistant toolUse [thinking:hmm text:hello call:read{"Path":"/src/a.go"}]`,
 		"result read false contents of /src/a.go",
@@ -222,8 +222,8 @@ func TestFreshSessionHoldsUntilTheGoalAndWritesAnOmpShapedSessionFile(t *testing
 		"result meerkat_read_issue false ok meerkat_read_issue",
 		"assistant stop []",
 		"continue keep going",
-		`assistant toolUse [call:meerkat_base_ready{"summary":"fake summary"}]`,
-		"result meerkat_base_ready false ok meerkat_base_ready",
+		`assistant toolUse [call:meerkat_prewarm_ready{"summary":"fake summary"}]`,
+		"result meerkat_prewarm_ready false ok meerkat_prewarm_ready",
 		"assistant aborted []",
 	})
 	if es[0].ID != res.SessionID || es[0].ParentSession != "" {
@@ -233,47 +233,47 @@ func TestFreshSessionHoldsUntilTheGoalAndWritesAnOmpShapedSessionFile(t *testing
 	if *final.Usage != (agentrpc.Usage{Input: 100, Output: 10, CacheRead: 1000, CacheWrite: 50, TotalTokens: 1163}) || final.Model != "gemini-4-neon" {
 		t.Fatalf("turn usage %+v model %s", final.Usage, final.Model)
 	}
-	if goalTurn := es[len(es)-1].Message; goalTurn.Usage == nil || goalTurn.Usage.Input != 200 || goalTurn.Usage.CacheRead != 1000 {
-		t.Fatalf("the goal turn's usage is lost: %+v", goalTurn.Usage)
+	if completionTurn := es[len(es)-1].Message; completionTurn.Usage == nil || completionTurn.Usage.Input != 200 || completionTurn.Usage.CacheRead != 1000 {
+		t.Fatalf("the completion turn's usage is lost: %+v", completionTurn.Usage)
 	}
 	if !fakeacp.ConversationExists(g.data, res.SessionID) {
 		t.Fatal("a fresh session's conversation must stay in the store for later forks")
 	}
-	if want := []string{`meerkat_read_issue {"summary":"fake summary"}`, `meerkat_base_ready {"summary":"fake summary"}`}; !slices.Equal(g.calls, want) {
+	if want := []string{`meerkat_read_issue {"summary":"fake summary"}`, `meerkat_prewarm_ready {"summary":"fake summary"}`}; !slices.Equal(g.calls, want) {
 		t.Fatalf("handler calls %v", g.calls)
 	}
 }
 
 func TestForkLoadsAVacuumedCopyAndRemovesItOnExit(t *testing.T) {
 	g := newRig(t, false)
-	base := mustRun(t, g, g.spec("text:base answer,mcp:meerkat_base_ready"))
+	prewarm := mustRun(t, g, g.spec("text:prewarm answer,mcp:meerkat_prewarm_ready"))
 
 	spec := g.spec("recall,mcp:meerkat_return_facts")
-	spec.ForkFrom = base.SessionFile
-	spec.Meta = json.RawMessage(`{"kind":"proxy"}`)
+	spec.ForkFrom = prewarm.SessionFile
+	spec.Meta = json.RawMessage(`{"kind":"lookup"}`)
 	fork := mustRun(t, g, spec)
 
-	if fork.SessionID == base.SessionID || fork.ToolName != "meerkat_return_facts" {
+	if fork.SessionID == prewarm.SessionID || fork.ToolName != "meerkat_return_facts" {
 		t.Fatalf("fork result %+v", fork)
 	}
 	es := assertSignature(t, fork.SessionFile, []string{
 		"session",
-		`meta {"kind":"base"}`,
-		`meta {"kind":"proxy"}`,
+		`meta {"kind":"prewarm"}`,
+		`meta {"kind":"lookup"}`,
 		"user open",
 		`assistant toolUse [text:recall open/open call:meerkat_return_facts{"summary":"fake summary"}]`,
 		"result meerkat_return_facts false ok meerkat_return_facts",
 		"assistant aborted []",
 	})
-	if es[0].ParentSession != base.SessionID {
-		t.Fatalf("fork parentSession = %q, want %q", es[0].ParentSession, base.SessionID)
+	if es[0].ParentSession != prewarm.SessionID {
+		t.Fatalf("fork parentSession = %q, want %q", es[0].ParentSession, prewarm.SessionID)
 	}
 	header, _ := time.Parse(time.RFC3339Nano, es[0].Timestamp)
 	if parentMeta, _ := time.Parse(time.RFC3339Nano, es[1].Timestamp); !parentMeta.Before(header) {
 		t.Fatalf("the parent's meta keeps its own time (%s) before the fork header (%s)", es[1].Timestamp, es[0].Timestamp)
 	}
 	info, err := agentrpc.ReadSession(fork.SessionFile)
-	if err != nil || string(info.Meta) != `{"kind":"proxy"}` {
+	if err != nil || string(info.Meta) != `{"kind":"lookup"}` {
 		t.Fatalf("ReadSession meta = %s, %v", info.Meta, err)
 	}
 
@@ -287,7 +287,7 @@ func TestForkLoadsAVacuumedCopyAndRemovesItOnExit(t *testing.T) {
 			t.Fatalf("%s survived the fork's exit (%v)", p, err)
 		}
 	}
-	if cascade, err := fakeacp.CascadeID(g.data, base.SessionID); err != nil || cascade != base.SessionID {
+	if cascade, err := fakeacp.CascadeID(g.data, prewarm.SessionID); err != nil || cascade != prewarm.SessionID {
 		t.Fatalf("the parent conversation changed: cascade %q, %v", cascade, err)
 	}
 }
@@ -300,11 +300,11 @@ func parentWithoutConversation(t *testing.T, g *rig, summary string) string {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	if err := w.Meta(json.RawMessage(`{"kind":"base","base":"b1"}`)); err != nil {
+	if err := w.Meta(json.RawMessage(`{"kind":"prewarm","prewarm":"p1"}`)); err != nil {
 		t.Fatal(err)
 	}
 	args, _ := json.Marshal(map[string]string{"summary": summary})
-	if err := w.Assistant(agentrpc.AssistantMessage{Content: []agentrpc.Part{agentrpc.ToolCallPart("c1", "meerkat_base_ready", args)}, StopReason: "toolUse"}); err != nil {
+	if err := w.Assistant(agentrpc.AssistantMessage{Content: []agentrpc.Part{agentrpc.ToolCallPart("c1", "meerkat_prewarm_ready", args)}, StopReason: "toolUse"}); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -323,11 +323,11 @@ func TestForkWithoutTheParentConversationFailsLoudByDefault(t *testing.T) {
 	}
 }
 
-func TestSummaryFallbackIsOptInAndMarksTheForkDegraded(t *testing.T) {
+func TestSummaryFallbackIsOptInAndMarksSummaryFallback(t *testing.T) {
 	g := newRig(t, true)
 	spec := g.spec("recall,mcp:meerkat_return_facts")
-	spec.ForkFrom = parentWithoutConversation(t, g, "the base read the repo")
-	spec.Meta = json.RawMessage(`{"kind":"proxy"}`)
+	spec.ForkFrom = parentWithoutConversation(t, g, "the prewarm read the repo")
+	spec.Meta = json.RawMessage(`{"kind":"lookup"}`)
 	res := mustRun(t, g, spec)
 	es := entries(t, res.SessionFile)
 	if es[0].ParentSession != "11111111-2222-3333-4444-555555555555" {
@@ -339,11 +339,11 @@ func TestSummaryFallbackIsOptInAndMarksTheForkDegraded(t *testing.T) {
 	}
 	var meta map[string]any
 	_ = json.Unmarshal(info.Meta, &meta)
-	if meta["forkDegraded"] != true || meta["kind"] != "proxy" {
+	if meta["summaryFallback"] != true || meta["kind"] != "lookup" || len(meta) != 2 {
 		t.Fatalf("meta = %s", info.Meta)
 	}
 	opening := signature(es)[3]
-	if !strings.HasPrefix(opening, "user The conversation this session continues could not be restored") || !strings.Contains(opening, "the base read the repo") || !strings.HasSuffix(opening, "\n\nopen") {
+	if !strings.HasPrefix(opening, "user The conversation this session continues could not be restored") || !strings.Contains(opening, "the prewarm read the repo") || !strings.HasSuffix(opening, "\n\nopen") {
 		t.Fatalf("opening = %q", opening)
 	}
 }
@@ -361,7 +361,7 @@ func TestModelAndEffortSelection(t *testing.T) {
 	g := newRig(t, false)
 	for _, c := range cases {
 		t.Run(c.mode+" "+c.model, func(t *testing.T) {
-			spec := g.spec("model,mcp:meerkat_base_ready", "FAKE_ACP_MODEL_MODE="+c.mode)
+			spec := g.spec("model,mcp:meerkat_prewarm_ready", "FAKE_ACP_MODEL_MODE="+c.mode)
 			spec.Model = c.model
 			res := mustRun(t, g, spec)
 			es := entries(t, res.SessionFile)
@@ -377,7 +377,7 @@ func TestModelAndEffortSelection(t *testing.T) {
 		{"legacy", "agy/gemini-4-pro:high", "agy model gemini-4-pro-high is not offered"},
 		{"config", "gemini-4-pro", "is not an agy/ model"},
 	} {
-		spec := g.spec("mcp:meerkat_base_ready", "FAKE_ACP_MODEL_MODE="+c.mode)
+		spec := g.spec("mcp:meerkat_prewarm_ready", "FAKE_ACP_MODEL_MODE="+c.mode)
 		spec.Model = c.model
 		_, err := run(t, g, spec)
 		if reason := failureReason(t, err); !strings.Contains(reason, c.want) {
@@ -386,9 +386,9 @@ func TestModelAndEffortSelection(t *testing.T) {
 	}
 }
 
-func TestContinueLimitEndsAGoallessSession(t *testing.T) {
+func TestContinueLimitEndsAnIncompleteSession(t *testing.T) {
 	g := newRig(t, false)
-	res, err := run(t, g, g.spec("text:a|text:b|text:c|mcp:meerkat_base_ready"))
+	res, err := run(t, g, g.spec("text:a|text:b|text:c|mcp:meerkat_prewarm_ready"))
 	if reason := failureReason(t, err); reason != "continue limit reached" {
 		t.Fatalf("reason %q result %+v", reason, res)
 	}
@@ -397,7 +397,7 @@ func TestContinueLimitEndsAGoallessSession(t *testing.T) {
 		t.Fatalf("session files %v", files)
 	}
 	assertSignature(t, files[0], []string{
-		"session", `meta {"kind":"base"}`, "user open",
+		"session", `meta {"kind":"prewarm"}`, "user open",
 		"assistant stop [text:a]", "continue keep going",
 		"assistant stop [text:b]", "continue keep going",
 		"assistant stop [text:c]",
@@ -413,14 +413,14 @@ func TestQuotaNoticeEndsTheSessionWithA429Error(t *testing.T) {
 	}
 	files, _ := filepath.Glob(filepath.Join(g.sessions, "*.jsonl"))
 	assertSignature(t, files[0], []string{
-		"session", `meta {"kind":"base"}`, "user open",
+		"session", `meta {"kind":"prewarm"}`, "user open",
 		"assistant error [text:partial] error=429 RESOURCE_EXHAUSTED: Quota reached for model, retry later",
 	})
 }
 
 func TestAuthErrorsFailTheSession(t *testing.T) {
 	g := newRig(t, false)
-	_, err := run(t, g, g.spec("mcp:meerkat_base_ready", "FAKE_ACP_AUTH=missing"))
+	_, err := run(t, g, g.spec("mcp:meerkat_prewarm_ready", "FAKE_ACP_AUTH=missing"))
 	if reason := failureReason(t, err); reason != "agy authentication required: Authentication required" {
 		t.Fatalf("session/new reason %q", reason)
 	}
@@ -430,20 +430,20 @@ func TestAuthErrorsFailTheSession(t *testing.T) {
 	}
 	files, _ := filepath.Glob(filepath.Join(g.sessions, "*.jsonl"))
 	assertSignature(t, files[0], []string{
-		"session", `meta {"kind":"base"}`, "user open",
+		"session", `meta {"kind":"prewarm"}`, "user open",
 		"assistant error [text:x] error=agy authentication required: Authentication required: sign in to Antigravity",
 	})
 }
 
 func TestPermissionRequestsFollowTheSessionPolicy(t *testing.T) {
 	g := newRig(t, false)
-	res := mustRun(t, g, g.spec("perm:read_file,perm:run_command,perm:mcp_meerkat_meerkat_read_issue,perm:mcp_meerkat_meerkat_unknown,mcp:meerkat_base_ready"))
+	res := mustRun(t, g, g.spec("perm:read_file,perm:run_command,perm:mcp_meerkat_meerkat_read_issue,perm:mcp_meerkat_meerkat_unknown,mcp:meerkat_prewarm_ready"))
 	es := entries(t, res.SessionFile)
-	if got := signature(es)[3]; got != `assistant toolUse [text:permission read_file selected yespermission run_command selected nopermission mcp_meerkat_meerkat_read_issue selected yespermission mcp_meerkat_meerkat_unknown selected no call:meerkat_base_ready{"summary":"fake summary"}]` {
+	if got := signature(es)[3]; got != `assistant toolUse [text:permission read_file selected yespermission run_command selected nopermission mcp_meerkat_meerkat_read_issue selected yespermission mcp_meerkat_meerkat_unknown selected no call:meerkat_prewarm_ready{"summary":"fake summary"}]` {
 		t.Fatalf("permission outcomes %s", got)
 	}
 
-	spec := g.spec("perm:read_file,mcp:meerkat_base_ready")
+	spec := g.spec("perm:read_file,mcp:meerkat_prewarm_ready")
 	spec.Tools = nil
 	res = mustRun(t, g, spec)
 	if got := signature(entries(t, res.SessionFile))[3]; !strings.HasPrefix(got, "assistant toolUse [text:permission read_file selected no ") {
@@ -453,51 +453,51 @@ func TestPermissionRequestsFollowTheSessionPolicy(t *testing.T) {
 
 func TestOutOfPolicyToolCallCancelsTheTurn(t *testing.T) {
 	g := newRig(t, false)
-	res := mustRun(t, g, g.spec("bash:rm -rf /tmp/x|mcp:meerkat_base_ready"))
+	res := mustRun(t, g, g.spec("bash:rm -rf /tmp/x|mcp:meerkat_prewarm_ready"))
 	assertSignature(t, res.SessionFile, []string{
-		"session", `meta {"kind":"base"}`, "user open",
+		"session", `meta {"kind":"prewarm"}`, "user open",
 		`assistant toolUse [call:run_command{"CommandLine":"rm -rf /tmp/x"}]`,
 		"result run_command true run_command is outside this session's tool policy; meerkat cancelled the turn",
 		"assistant aborted []",
 		"continue keep going",
-		`assistant toolUse [call:meerkat_base_ready{"summary":"fake summary"}]`,
-		"result meerkat_base_ready false ok meerkat_base_ready",
+		`assistant toolUse [call:meerkat_prewarm_ready{"summary":"fake summary"}]`,
+		"result meerkat_prewarm_ready false ok meerkat_prewarm_ready",
 		"assistant aborted []",
 	})
 }
 
 func TestToolResultsArriveOnceWhateverOrderMCPAndACPUse(t *testing.T) {
 	g := newRig(t, false)
-	res := mustRun(t, g, g.spec("mcpfirst:meerkat_fail,mcp:meerkat_base_ready"))
+	res := mustRun(t, g, g.spec("mcpfirst:meerkat_fail,mcp:meerkat_prewarm_ready"))
 	assertSignature(t, res.SessionFile, []string{
-		"session", `meta {"kind":"base"}`, "user open",
+		"session", `meta {"kind":"prewarm"}`, "user open",
 		`assistant toolUse [call:meerkat_fail{"summary":"fake summary"}]`,
 		"result meerkat_fail true tool refused",
-		`assistant toolUse [call:meerkat_base_ready{"summary":"fake summary"}]`,
-		"result meerkat_base_ready false ok meerkat_base_ready",
+		`assistant toolUse [call:meerkat_prewarm_ready{"summary":"fake summary"}]`,
+		"result meerkat_prewarm_ready false ok meerkat_prewarm_ready",
 		"assistant aborted []",
 	})
 
-	res = mustRun(t, g, g.spec("text:before,mcpsilent:meerkat_read_issue|mcp:meerkat_base_ready"))
+	res = mustRun(t, g, g.spec("text:before,mcpsilent:meerkat_read_issue|mcp:meerkat_prewarm_ready"))
 	assertSignature(t, res.SessionFile, []string{
-		"session", `meta {"kind":"base"}`, "user open",
+		"session", `meta {"kind":"prewarm"}`, "user open",
 		`assistant toolUse [text:before call:meerkat_read_issue{"summary":"fake summary"}]`,
 		"result meerkat_read_issue false ok meerkat_read_issue",
 		"assistant stop []",
 		"continue keep going",
-		`assistant toolUse [call:meerkat_base_ready{"summary":"fake summary"}]`,
-		"result meerkat_base_ready false ok meerkat_base_ready",
+		`assistant toolUse [call:meerkat_prewarm_ready{"summary":"fake summary"}]`,
+		"result meerkat_prewarm_ready false ok meerkat_prewarm_ready",
 		"assistant aborted []",
 	})
 }
 
 func TestCancellationAndTimeout(t *testing.T) {
 	g := newRig(t, false)
-	base := mustRun(t, g, g.spec("mcp:meerkat_base_ready"))
+	prewarm := mustRun(t, g, g.spec("mcp:meerkat_prewarm_ready"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	spec := g.spec("hang")
-	spec.ForkFrom = base.SessionFile
+	spec.ForkFrom = prewarm.SessionFile
 	var forkID string
 	spec.OnReady = func(id, _ string) {
 		forkID = id
@@ -513,7 +513,7 @@ func TestCancellationAndTimeout(t *testing.T) {
 	}
 
 	spec = g.spec("hang")
-	spec.ForkFrom = base.SessionFile
+	spec.ForkFrom = prewarm.SessionFile
 	spec.MaxDuration = 1500 * time.Millisecond
 	spec.OnReady = func(id, _ string) { forkID = id }
 	_, err = run(t, g, spec)
@@ -528,7 +528,7 @@ func TestCancellationAndTimeout(t *testing.T) {
 func TestAgyExitingEarlyCarriesItsStderr(t *testing.T) {
 	g := newRig(t, false)
 	_, err := run(t, g, g.spec("text:x,exit"))
-	if reason := failureReason(t, err); !strings.HasPrefix(reason, "agy exited before a goal tool [meerkat_base_ready meerkat_return_facts] succeeded: ") ||
+	if reason := failureReason(t, err); !strings.HasPrefix(reason, "agy exited before a completion tool [meerkat_prewarm_ready meerkat_return_facts] succeeded: ") ||
 		!strings.Contains(reason, "fakeacp: exiting mid-turn as planned") {
 		t.Fatalf("reason %q", reason)
 	}
@@ -540,12 +540,12 @@ func TestAgyExitingEarlyCarriesItsStderr(t *testing.T) {
 
 func TestToolSchemasAreTheSameForEverySession(t *testing.T) {
 	g := newRig(t, false)
-	first := mustRun(t, g, g.spec("tools,mcp:meerkat_base_ready"))
+	first := mustRun(t, g, g.spec("tools,mcp:meerkat_prewarm_ready"))
 	spec := g.spec("tools,mcp:meerkat_return_facts")
 	spec.ForkFrom = first.SessionFile
 	second := mustRun(t, g, spec)
 	a, b := signature(entries(t, first.SessionFile))[3], signature(entries(t, second.SessionFile))[4]
-	tools := "text:tools meerkat_read_issue/meerkat_base_ready/meerkat_return_facts/meerkat_fail"
+	tools := "text:tools meerkat_read_issue/meerkat_prewarm_ready/meerkat_return_facts/meerkat_fail"
 	if !strings.Contains(a, tools) || !strings.Contains(b, tools) {
 		t.Fatalf("tool lists %q %q", a, b)
 	}

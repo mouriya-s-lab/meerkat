@@ -15,8 +15,6 @@ import (
 	"github.com/mouriya-s-lab/meerkat/packages/omprpc/fakeomp"
 )
 
-// The test binary doubles as a fake omp: every FAKE_OMP_PLAN set runs fakeomp on stdio, so
-// the tests drive the same implementation cmd/fake-omp serves.
 func TestMain(m *testing.M) {
 	if os.Getenv("FAKE_OMP_PLAN") != "" {
 		os.Exit(fakeomp.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -24,8 +22,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// startFake starts the test binary as a fake omp. env carries the extra control variables;
-// args carries the arguments (at least --session-dir).
 func startFake(t *testing.T, plan string, args []string, env ...string) (*Process, error) {
 	t.Helper()
 	exe, err := os.Executable()
@@ -38,14 +34,13 @@ func startFake(t *testing.T, plan string, args []string, env ...string) (*Proces
 		Env: append([]string{"FAKE_OMP_PLAN=" + plan}, env...)})
 }
 
-// goalEnv resolves the goal step's canned arguments file once per test.
-func goalEnv(t *testing.T) []string {
+func completionEnv(t *testing.T) []string {
 	t.Helper()
 	argsFile := filepath.Join(t.TempDir(), "args.json")
 	if err := os.WriteFile(argsFile, []byte(`{"facts":"main.go:15"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"FAKE_OMP_GOAL=meerkat_return_facts", "FAKE_OMP_ARGS=" + argsFile}
+	return []string{"FAKE_OMP_COMPLETION=meerkat_return_facts", "FAKE_OMP_ARGS=" + argsFile}
 }
 
 func TestStartFailsWithStderrTail(t *testing.T) {
@@ -63,7 +58,7 @@ func TestStartFailsOnUnknownPlanStep(t *testing.T) {
 }
 
 func TestStartFailsWithoutSessionDir(t *testing.T) {
-	_, err := startFake(t, "goal", nil)
+	_, err := startFake(t, "complete", nil)
 	if err == nil || !strings.Contains(err.Error(), "--session-dir") {
 		t.Fatalf("want missing --session-dir error, got %v", err)
 	}
@@ -71,7 +66,7 @@ func TestStartFailsWithoutSessionDir(t *testing.T) {
 
 func TestCallAndEvents(t *testing.T) {
 	sessDir := t.TempDir()
-	p, err := startFake(t, "text,goal,retry", []string{"--session-dir", sessDir}, goalEnv(t)...)
+	p, err := startFake(t, "text,complete,retry", []string{"--session-dir", sessDir}, completionEnv(t)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +88,6 @@ func TestCallAndEvents(t *testing.T) {
 		!strings.HasSuffix(st.SessionFile, ".jsonl") {
 		t.Fatalf("get_state data %s, want a %s/<UTC>_<uuid>.jsonl named after its id", data, sessDir)
 	}
-	// Like omp's, a fresh session has no file before its first assistant message.
 	if _, err := os.Stat(st.SessionFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("session file before the first assistant message: %v, want it absent", err)
 	}
@@ -103,8 +97,6 @@ func TestCallAndEvents(t *testing.T) {
 		t.Fatalf("want failure naming command and message, got %v", err)
 	}
 
-	// The three prompts run the plan's three steps; drain each turn's events before the
-	// next prompt, as RunSession does between prompts.
 	if err := p.Prompt(ctx, "hi"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +117,6 @@ func TestCallAndEvents(t *testing.T) {
 		end    ToolEnd
 		result PromptResult
 	)
-	// The goal turn's own prompt_result is consumed too; the retry turn supplies the
-	// error result the old protocol fixture asserted.
 	for e := range p.Events() {
 		if e.Type == "response" {
 			t.Fatalf("response leaked into events: %s", e.Raw)
@@ -162,10 +152,9 @@ func TestCallAndEvents(t *testing.T) {
 	if result.Status != "error" || result.Error == nil || !result.Error.Retryable || result.Error.Message != "429 slow down" {
 		t.Fatalf("result = %+v", result)
 	}
-	// The text turn's assistant message created the file, with get_state's id as its header id.
 	b, err := os.ReadFile(st.SessionFile)
 	if err != nil {
-		t.Fatalf("session file after the goal turn: %v", err)
+		t.Fatalf("session file after the completion turn: %v", err)
 	}
 	header, _, _ := strings.Cut(string(b), "\n")
 	if !strings.HasPrefix(header, `{"type":"session",`) || !strings.Contains(header, `"id":"`+st.SessionID+`"`) {
@@ -239,10 +228,12 @@ read l; echo '{"type":"response","id":"pm-2","command":"prompt","success":true}'
 ` + stderrFlood + "; exit 3"
 		for range 20 {
 			_, err := RunSession(ctx, SessionSpec{Options: shProcess(script), Opening: "open",
-				GoalTools: []string{"goal"}, ReadyTimeout: 10 * time.Second, ExitGrace: time.Second})
+				CompletionTools: []string{"meerkat_return_facts"}, ReadyTimeout: 10 * time.Second, ExitGrace: time.Second})
 			var f *SessionFailure
-			if !errors.As(err, &f) || !strings.Contains(f.Reason, "tail-marker") {
-				t.Fatalf("RunSession err = %.200q…, want the stderr tail ending in tail-marker", err)
+			if !errors.As(err, &f) ||
+				!strings.HasPrefix(f.Reason, "omp exited before a completion tool [meerkat_return_facts] succeeded: ") ||
+				!strings.Contains(f.Reason, "tail-marker") {
+				t.Fatalf("RunSession err = %.200q…, want completion tool exit failure ending in tail-marker", err)
 			}
 		}
 	})

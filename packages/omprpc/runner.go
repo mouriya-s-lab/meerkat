@@ -51,7 +51,7 @@ func (r Runner) Run(ctx context.Context, s agentrpc.SessionSpec) (agentrpc.Sessi
 		Options:            Options{Bin: r.Bin, Args: r.Args(s), Dir: s.Cwd, Env: append(env, s.Env...)},
 		Opening:            s.Opening,
 		Continue:           s.Continue,
-		GoalTools:          s.GoalTools,
+		CompletionTools:    s.CompletionTools,
 		MaxContinuePrompts: s.MaxContinuePrompts,
 		ReadyTimeout:       r.ReadyTimeout,
 		ExitGrace:          r.ExitGrace,

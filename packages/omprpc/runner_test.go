@@ -21,31 +21,31 @@ func TestRunnerRunsAFreshSessionAndAForkThroughOmp(t *testing.T) {
 	dir := t.TempDir()
 	spec := agentrpc.SessionSpec{
 		Model: "p/m", SessionDir: dir, Opening: "open", Continue: "go on",
-		GoalTools: []string{"meerkat_return_facts"}, MaxContinuePrompts: 2,
-		Meta: json.RawMessage(`{"kind":"base","base":"b1"}`),
-		Env:  []string{"FAKE_OMP_PLAN=goal", "FAKE_OMP_GOAL=meerkat_return_facts"},
+		CompletionTools: []string{"meerkat_return_facts"}, MaxContinuePrompts: 2,
+		Meta: json.RawMessage(`{"kind":"prewarm","prewarm":"p1"}`),
+		Env:  []string{"FAKE_OMP_PLAN=complete", "FAKE_OMP_COMPLETION=meerkat_return_facts"},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var ready []string
 	spec.OnReady = func(id, file string) { ready = append(ready, id, file) }
-	base, err := r.Run(ctx, spec)
+	prewarm, err := r.Run(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if base.ToolName != "meerkat_return_facts" || len(ready) != 2 || ready[0] != base.SessionID || ready[1] != base.SessionFile {
-		t.Fatalf("result %+v ready %v", base, ready)
+	if prewarm.ToolName != "meerkat_return_facts" || len(ready) != 2 || ready[0] != prewarm.SessionID || ready[1] != prewarm.SessionFile {
+		t.Fatalf("result %+v ready %v", prewarm, ready)
 	}
-	info, err := agentrpc.ReadSession(base.SessionFile)
+	info, err := agentrpc.ReadSession(prewarm.SessionFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(info.Meta) != `{"kind":"base","base":"b1"}` {
+	if string(info.Meta) != `{"kind":"prewarm","prewarm":"p1"}` {
 		t.Fatalf("meerkat-meta from MEERKAT_META = %s", info.Meta)
 	}
 
-	spec.ForkFrom = base.SessionFile
-	spec.Meta = json.RawMessage(`{"kind":"proxy","base":"b1"}`)
+	spec.ForkFrom = prewarm.SessionFile
+	spec.Meta = json.RawMessage(`{"kind":"lookup","prewarm":"p1"}`)
 	spec.OnReady = nil
 	fork, err := r.Run(ctx, spec)
 	if err != nil {
@@ -55,12 +55,12 @@ func TestRunnerRunsAFreshSessionAndAForkThroughOmp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forked.ParentSession != base.SessionID {
-		t.Fatalf("fork parentSession = %q, want %q", forked.ParentSession, base.SessionID)
+	if forked.ParentSession != prewarm.SessionID {
+		t.Fatalf("fork parentSession = %q, want %q", forked.ParentSession, prewarm.SessionID)
 	}
 
 	spec.ForkFrom = ""
-	spec.Env = []string{"FAKE_OMP_PLAN=text", "FAKE_OMP_GOAL=meerkat_return_facts"}
+	spec.Env = []string{"FAKE_OMP_PLAN=text", "FAKE_OMP_COMPLETION=meerkat_return_facts"}
 	spec.MaxContinuePrompts = 0
 	_, err = r.Run(ctx, spec)
 	var f *agentrpc.SessionFailure
