@@ -319,12 +319,13 @@ func runFakeLoopbackLogin(out *fakeOut, id string, pastes <-chan string) {
 			http.Error(w, "state mismatch", http.StatusInternalServerError)
 			return
 		}
+		_, _ = w.Write([]byte("ok"))
+		_ = http.NewResponseController(w).Flush()
 		if reason := query.Get("error"); reason != "" {
 			results <- fakeLoginResult{fail: "OAuth error: " + reason}
 		} else {
 			results <- fakeLoginResult{code: query.Get("code")}
 		}
-		_, _ = w.Write([]byte("ok"))
 	})
 	go func() { _ = http.Serve(ln, mux) }()
 	fakeWriteRecord("login-port", strconv.Itoa(port))
