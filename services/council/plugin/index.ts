@@ -1,21 +1,3 @@
-/**
- * meerkat-council omp plugin.
- *
- * The council program starts every seat session with:
- * - MEERKAT_KIND: "draft" | "vote" | "revise" | "arbitrate"
- * - MEERKAT_GOAL_TOOLS: comma-separated tools of this kind whose successful call completes the session
- * - MEERKAT_CONTINUE: the continue text injected while no goal tool has succeeded
- * - MEERKAT_META: JSON recorded as the `meerkat-meta` custom entry of the session
- * - MEERKAT_CONTEXT: path of a JSON file with the seat, its rights and proxy-read mapping, the
- *   agenda repository, the repositories by category, the human issues, the draft, the escalation, the
- *   row categories (tally.yaml) and the rows an arbitrate session rules on
- * - MEERKAT_GUARDIANS_URL: base URL of meerkat-guardians, which serves proxy reads
- * - GH_TOKEN: read access to the agenda repository
- *
- * The plugin reads GitHub but never writes it: a goal tool only validates its arguments; the
- * program takes them from the RPC event stream and writes the markers. An invalid call throws,
- * so the tool result is an error, the goal does not count and the session continues.
- */
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { checkDeliver, emptyDeliverFields, type DeliverCheck } from "./validate.ts";
@@ -32,10 +14,10 @@ interface Context {
 	rights: string[];
 	agendaRepo: string;
 	repos: Record<Content, string[]>;
-	proxy: { seat: string; default: string; others: string[] | null; content: Content[] | null; note: string } | null;
-	humanIssues: { ref: string; decided: boolean }[];
+	repoAccess: { seat: string; default: string; others: string[] | null; content: Content[] | null; note: string } | null;
+	userIssues: { ref: string; decided: boolean }[];
 	draft: { version: number; rows: Row[] } | null;
-	escalation: { issue: string; ask: number } | null;
+	escalation: { issue: string; question: number } | null;
 	categories: string[];
 	disputed: string[];
 }
@@ -97,23 +79,23 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 	if (kind !== "draft" && kind !== "vote" && kind !== "revise" && kind !== "arbitrate") {
 		throw new Error(`meerkat-council plugin: MEERKAT_KIND ${kind} is not draft, vote, revise or arbitrate`);
 	}
-	const goalTools = new Set(requiredEnv("MEERKAT_GOAL_TOOLS").split(","));
+	const completionTools = new Set(requiredEnv("MEERKAT_COMPLETION_TOOLS").split(","));
 	const continueText = requiredEnv("MEERKAT_CONTINUE");
 	const meta: unknown = JSON.parse(requiredEnv("MEERKAT_META"));
-	const guardiansURL = requiredEnv("MEERKAT_GUARDIANS_URL").replace(/\/+$/, "");
+	const qaURL = requiredEnv("MEERKAT_QA_URL").replace(/\/+$/, "");
 	const ctx = JSON.parse(readFileSync(requiredEnv("MEERKAT_CONTEXT"), "utf8")) as Context;
 	const z = pi.zod;
-	let goalReached = false;
+	let completed = false;
 
 	const recorded = (name: string) => {
-		if (goalTools.has(name)) goalReached = true;
+		if (completionTools.has(name)) completed = true;
 		return { content: [{ type: "text" as const, text: "recorded" }] };
 	};
 
-	const proxy = { default: ctx.proxy?.default ?? "", others: ctx.proxy?.others ?? [], content: ctx.proxy?.content ?? [] };
-	const proxyModels = [proxy.default, ...proxy.others].filter(m => m !== "");
-	const proxyRepos = proxy.content.flatMap(c => ctx.repos[c] ?? []);
-	const humanRefs = ctx.humanIssues.map(h => h.ref);
+	const repoAccess = { default: ctx.repoAccess?.default ?? "", others: ctx.repoAccess?.others ?? [], content: ctx.repoAccess?.content ?? [] };
+	const accessModels = [repoAccess.default, ...repoAccess.others].filter(m => m !== "");
+	const accessRepos = repoAccess.content.flatMap(c => ctx.repos[c] ?? []);
+	const userRefs = ctx.userIssues.map(u => u.ref);
 
 	pi.on("session_start", () => {
 		pi.appendEntry("meerkat-meta", meta);
@@ -138,43 +120,44 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 	});
 
 	pi.registerTool({
-		name: "meerkat_proxy_read",
-		label: "Proxy read",
+		name: "meerkat_lookup_repo",
+		label: "Lookup repository",
 		description:
-			`Ask the intent guardians to read a code, design or omp repository for you and return facts with sources. ` +
-			`Repositories you may have read: ${proxyRepos.join(", ") || "none"}. Models: ${proxyModels.join(", ") || "none"} (default ${proxy.default || "none"}).`,
+			`Ask repository QA to look up a code, design or omp repository for you and return facts with sources. ` +
+			`Repositories you may query: ${accessRepos.join(", ") || "none"}. Models: ${accessModels.join(", ") || "none"} (default ${repoAccess.default || "none"}).`,
 		parameters: z.object({
-			repo: z.string().describe(`Repository owner/name, one of: ${proxyRepos.join(", ") || "none"}`),
+			repo: z.string().describe(`Repository owner/name, one of: ${accessRepos.join(", ") || "none"}`),
 			question: z.string().describe("What to find out in that repository"),
-			model: z.string().optional().describe(`Proxy model; default ${proxy.default || "none"}`),
+			model: z.string().optional().describe(`Lookup model; default ${repoAccess.default || "none"}`),
+			agent: z.string().optional().describe("Optional QA agent id; omit to use the repository's default route"),
 		}),
 		loadMode: "essential",
 		approval: "read",
 		async execute(_id, params, signal) {
-			const model = params.model ?? proxy.default;
-			if (!proxyModels.includes(model)) {
+			const model = params.model ?? repoAccess.default;
+			if (!accessModels.includes(model)) {
 				throw new Error(
-					`model ${model || "(none)"} is not in the proxy-read mapping of seat ${ctx.seat} (proxy-readers.yaml: default ${proxy.default || "none"}, others [${proxy.others.join(", ")}])`,
+					`model ${model || "(none)"} is not in the repo-access mapping of seat ${ctx.seat} (repo-access.yaml: default ${repoAccess.default || "none"}, others [${repoAccess.others.join(", ")}])`,
 				);
 			}
-			const repo = proxyRepos.find(r => sameRef(r, params.repo));
+			const repo = accessRepos.find(r => sameRef(r, params.repo));
 			if (repo === undefined) {
 				throw new Error(
-					`repo ${params.repo} is not readable by seat ${ctx.seat}: proxy-readers.yaml content [${proxy.content.join(", ")}] covers [${proxyRepos.join(", ")}]`,
+					`repo ${params.repo} is not readable by seat ${ctx.seat}: repo-access.yaml content [${repoAccess.content.join(", ")}] covers [${accessRepos.join(", ")}]`,
 				);
 			}
-			// A proxy read is a whole guardian session and may outlast Bun's default fetch timeout;
-			// the call ends with the guardians' answer or with the tool's abort signal.
+			const payload: Record<string, string> = { seat: ctx.seat, model, repo, question: params.question, agenda: ctx.ref };
+			if (params.agent !== undefined && params.agent !== "") payload.agent = params.agent;
 			const init: RequestInit & { timeout: false } = {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ seat: ctx.seat, model, repo, question: params.question, agenda: ctx.ref }),
+				body: JSON.stringify(payload),
 				signal,
 				timeout: false,
 			};
-			const res = await fetch(`${guardiansURL}/v1/proxy-reads`, init);
+			const res = await fetch(`${qaURL}/v1/lookups`, init);
 			const text = await res.text();
-			if (res.status !== 200) throw new Error(`meerkat-guardians ${res.status}: ${text}`);
+			if (res.status !== 200) throw new Error(`meerkat-qa ${res.status}: ${text}`);
 			const body = JSON.parse(text) as { session: string; facts: string };
 			return { content: [{ type: "text" as const, text: body.facts }] };
 		},
@@ -183,8 +166,6 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 	const categories = ctx.categories.join(", ");
 	if (kind === "draft" || kind === "revise") {
 		const deliver = z.object({ repo: z.string(), title: z.string(), body: z.string() });
-		// One wording for the rule, shared by the schema description (which omp's validation error
-		// quotes as "withdrawn must be <description>") and the execute-time check.
 		const draftWithdrawn = "null: only a revise session may withdraw the agenda";
 		const row = z.object({
 			id: z.string().describe("Row id <agenda>-<two-digit sequence>, e.g. D3-01"),
@@ -202,15 +183,15 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 		pi.registerTool({
 			name: "meerkat_draft",
 			label: "Submit draft",
-			description: "Submit this panel's decision table; a successful call ends your task. The program assigns the version.",
+			description: "Submit this review's decision table; a successful call ends your task. The program assigns the version.",
 			parameters: z.object({
 				rows: z.array(row),
-				supersedes: z.array(z.string()).describe("Old agenda issue refs a human issue changes; [] for agenda issues"),
-				settle: z
+				supersedes: z.array(z.string()).describe("Old proposal issue refs a user issue supersedes; [] for proposal issues"),
+				resolve: z
 					.object({ kind: z.enum(["reply", "replace"]), text: z.string() })
 					.nullable()
 					.optional()
-					.describe("How the escalated ask is settled; null when the issue was not raised from an ask"),
+					.describe("How the escalated question is resolved; null when the issue was not raised from a question"),
 				withdrawn: z
 					.string()
 					.nullable()
@@ -220,8 +201,7 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 			loadMode: "essential",
 			approval: "read",
 			async execute(_id, params) {
-				// An omitted settle or withdrawn is null, as an omitted deliver is no delivery.
-				const settle = params.settle ?? null;
+				const resolve = params.resolve ?? null;
 				const withdrawn = params.withdrawn ?? null;
 				if (kind === "draft" && withdrawn !== null) throw new Error(`withdrawn must be ${draftWithdrawn}`);
 				if (withdrawn !== null && withdrawn.trim() === "") throw new Error("withdrawn is an empty reason; give the reason or null");
@@ -240,8 +220,8 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 						if (notAllowed !== null) throw new Error(notAllowed);
 					}
 				}
-				if (ctx.escalation && settle === null) {
-					throw new Error(`settle required: ${ctx.escalation.issue} ask ${ctx.escalation.ask}`);
+				if (ctx.escalation && resolve === null) {
+					throw new Error(`resolve required: ${ctx.escalation.issue} question ${ctx.escalation.question}`);
 				}
 				return recorded("meerkat_draft");
 			},
@@ -251,7 +231,7 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 			row: z.string().describe("Row id of the draft"),
 			choice: z.enum(["approve", "oppose", "veto"]),
 			counterexample: z.string().nullable().describe("Reproducible counterexample; required for oppose"),
-			citation: z.string().nullable().describe("Human issue ref the veto cites; required for veto"),
+			citation: z.string().nullable().describe("User issue ref the veto cites; required for veto"),
 			classification: z.string().nullable().describe("Your view of the row's category, or null"),
 		});
 		pi.registerTool({
@@ -275,8 +255,8 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 					}
 					if (r.choice === "veto") {
 						if (!ctx.rights.includes("veto")) throw new Error(`rows[${i}] (${r.row}): seat ${ctx.seat} has no veto right`);
-						if (!r.citation || !humanRefs.some(h => sameRef(h, r.citation ?? ""))) {
-							throw new Error(`rows[${i}] (${r.row}): veto must cite a human issue: [${humanRefs.join(", ")}]`);
+						if (!r.citation || !userRefs.some(u => sameRef(u, r.citation ?? ""))) {
+							throw new Error(`rows[${i}] (${r.row}): veto must cite a user issue: [${userRefs.join(", ")}]`);
 						}
 					}
 				}
@@ -312,7 +292,7 @@ export default function meerkatCouncil(pi: ExtensionAPI): void {
 	}
 
 	pi.on("session_stop", () => {
-		if (goalReached) return undefined;
+		if (completed) return undefined;
 		return { continue: true, additionalContext: continueText };
 	});
 }
