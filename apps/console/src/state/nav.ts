@@ -1,7 +1,7 @@
 import { batch, signal } from "nsh";
 import type { Page } from "../i18n/common";
 
-export type ProgramId = "council" | "guardians";
+export type ProgramId = "council" | "qa";
 
 export type OpenSession = { program: ProgramId; id: string };
 

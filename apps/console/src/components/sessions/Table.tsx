@@ -61,14 +61,14 @@ export function SessionTable(props: { view: SessionsView; query: string; search:
     <Each of={states}>{s => <Toggle id={`sessions-state-${s() ?? "all"}`} active={sessionFilter().state === s()}
       label={`${s() ? sessionState(s()!) : t.all()} ${props.view.counts[s() ?? "all"]}`}
       press={() => sessionFilter.update(f => ({ ...f, state: s() }))} />}</Each>
-    <Toggle id="sessions-program" label={`${t.program()}: ${sessionFilter().program ? program(sessionFilter().program!) : t.all()}`}
+    <Toggle id="sessions-program" label={`${t.service()}: ${sessionFilter().program ? program(sessionFilter().program!) : t.all()}`}
       active={sessionFilter().program !== null} press={() => sessionFilter.update(f => ({ ...f, program: next(props.view.programs, f.program) }))} />
     <Toggle id="sessions-kind" label={`${t.kind()}: ${sessionFilter().kind ? sessionKind(sessionFilter().kind!) : t.all()}`}
       active={sessionFilter().kind !== null} press={() => sessionFilter.update(f => ({ ...f, kind: next(props.view.kinds, f.kind) }))} />
     <Input testID="sessions-search" placeholder={t.search()} class="h-(--control) min-w-32 flex-1 rounded-(--radius-control) border border-input px-2" value={props.query} onChange={e => props.search(e.value)} />
   </View><View class="border-y border-border px-3 py-2"><Histogram data={props.view.histogram} height={44} /></View>
     <SourceBar state={sourceState("councilSessions")} rows={0} onRetry={() => void fetchSource("councilSessions")} />
-    <SourceBar state={sourceState("guardiansSessions")} rows={0} onRetry={() => void fetchSource("guardiansSessions")} />
+    <SourceBar state={sourceState("qaSessions")} rows={0} onRetry={() => void fetchSource("qaSessions")} />
     <View class="min-h-(--row) flex-row items-center gap-2 bg-secondary px-3"><View class="w-4" /><Small class="w-16">{t.started()}</Small><Small class="flex-1">{t.session()}</Small><Small class="w-24">{t.model()}</Small><Small class="w-14 text-right">{t.duration()}</Small><Small class="w-16 text-right">{telemetry.cacheHit()}</Small></View>
     <Scroll class="flex-1"><If when={!props.view.rows.length}><Empty>{t.empty()}</Empty></If>
       <Each of={props.view.rows} key={r => `${r.program}:${r.id}`}>{r => <Row row={r()} />}</Each>

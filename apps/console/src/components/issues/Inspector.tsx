@@ -2,7 +2,7 @@ import { openUrl, Scroll, Text, View } from "nsh";
 import type { IssueInspector, IssuesView } from "meerkat-native";
 import { noticeText, queue } from "../../i18n/auth";
 import { issues, stateName } from "../../i18n/issues";
-import { now, retryNotices, retryPanel } from "../../state/console";
+import { now, retryNotices, retryReview } from "../../state/console";
 import { shell } from "../../i18n/common";
 import { names } from "../../i18n";
 import { openDetail, selectedIssue } from "../../state/nav";
@@ -46,7 +46,7 @@ export function Inspector(props: { view: IssuesView; info: IssueInspector }) {
           <Heading>{n().title}</Heading>
           <Small>
             {[
-              issues.kind(n().human),
+              issues.kind(n().user),
               n().proposer && issues.proposer(n().proposer!),
               n().updatedMs === null ? null : shell.updated(n().updatedMs!, now()),
             ].filter(Boolean).join(" · ")}
@@ -57,18 +57,18 @@ export function Inspector(props: { view: IssuesView; info: IssueInspector }) {
           <Action label={issues.detail()} active onPress={() => openDetail(n().key)} />
           <Action label={issues.github()} onPress={() => void openUrl(n().url)} />
           <If when={failed()}>
-            <Action id={`retry-panel-${n().key}`} label={queue.retry()} onPress={() => void retryPanel(n().key)} />
+            <Action id={`retry-review-${n().key}`} label={queue.retry()} onPress={() => void retryReview(n().key)} />
           </If>
         </View>
         <If when={notice()}>
           {(r) => <Small>{noticeText(r(), "retry")}</Small>}
         </If>
-        <If when={n().panel}>
-          {(p) => (
+        <If when={n().review}>
+          {(r) => (
             <View class="gap-1">
-              <Heading>{issues.summary(p())}</Heading>
-              <Small>{`${issues.voted()} · ${names(p().votes)}`}</Small>
-              <Small>{`${issues.pending()} · ${names(p().pending)}`}</Small>
+              <Heading>{issues.summary(r())}</Heading>
+              <Small>{`${issues.voted()} · ${names(r().votes)}`}</Small>
+              <Small>{`${issues.pending()} · ${names(r().pending)}`}</Small>
             </View>
           )}
         </If>

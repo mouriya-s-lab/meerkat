@@ -3,7 +3,7 @@ import type {
   AgendaEvent,
   AgendaField,
   AgendaOutcome,
-  AgendaPanelEvent,
+  AgendaReviewEvent,
   AgendaSession,
   AgendaStance,
   AgendaStep,
@@ -11,7 +11,7 @@ import type {
 import { sessionKind } from "./common";
 import { say } from "./index";
 
-export const panelEvent = (e: AgendaPanelEvent) =>
+export const reviewEvent = (e: AgendaReviewEvent) =>
   ({
     started: say("开始", "Started"),
     resumed: say("恢复", "Resumed"),
@@ -26,7 +26,7 @@ export const detail = {
   row: () => say("决策行", "Decision row"),
   body: () => say("正文", "Body"),
   noDraft: () => say("还没有草案", "No draft yet"),
-  sessions: () => say("审议会话", "Council sessions"),
+  sessions: () => say("评审会话", "Council sessions"),
   noSessions: () =>
     say("议会最近的会话里没有这个议题的会话", "The council's recent sessions include none for this issue"),
   classification: () => say("分类意见", "Classification"),
@@ -48,7 +48,7 @@ export const detail = {
   invalid: () => say("无法读取的标记", "Unreadable markers"),
   relates: () => say("关系", "Relations"),
   impl: () => say("实现", "Implementations"),
-  supersedes: () => say("变更", "Supersedes"),
+  supersedes: () => say("取代", "Supersedes"),
   round: (n: number) => say(`第 ${n} 轮`, `Round ${n}`),
   step: (s: AgendaStep) => {
     switch (s.kind) {
@@ -65,9 +65,9 @@ export const detail = {
   event: (e: AgendaEvent) => {
     switch (e.kind) {
       case "superseded":
-        return say(`被变更于 ${e.by}`, `Superseded by ${e.by}`);
-      case "panel":
-        return [panelEvent(e.event), e.prereq, e.error].filter(Boolean).join(" · ");
+        return say(`被 ${e.by} 取代`, `Superseded by ${e.by}`);
+      case "review":
+        return [reviewEvent(e.event), e.prereq, e.error].filter(Boolean).join(" · ");
     }
     return e satisfies never;
   },

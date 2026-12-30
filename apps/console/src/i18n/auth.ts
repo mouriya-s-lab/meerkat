@@ -9,7 +9,7 @@ export const auth = {
     programs.length > 1
       ? say(`${names(programs.map(program))} 共用一个凭据库`, `${names(programs.map(program))} share one credential store`)
       : say(`${program(programs[0])}的凭据库`, `${program(programs[0])} credential store`),
-  none: () => say("议会与守护都没有开放认证接口", "Neither the council nor the guardians serve authentication"),
+  none: () => say("议会与问答都没有开放认证接口", "Neither Council nor QA serves authentication"),
   broken: () => say("凭据库无法读取", "Credential store unreadable"),
   brokenHint: () => say("重新登录可以覆盖损坏的凭据。", "Signing in again replaces the damaged credentials."),
   agy: () => "Antigravity (agy)",
@@ -37,12 +37,12 @@ export const auth = {
   },
   confirmAgyLogout: () => say("退出 Antigravity？", "Log out of Antigravity?"),
   agyLogoutDetail: (email: string | null, programs: readonly ProgramId[]) =>
-    say(`账号：${email ?? "—"}\n程序：${names(programs.map(program))}\n\n共用此凭据库的程序都会失去 agy 登录。`,
-      `Account: ${email ?? "—"}\nPrograms: ${names(programs.map(program))}\n\nEvery program sharing this credential store loses its agy sign-in.`),
+    say(`账号：${email ?? "—"}\n服务：${names(programs.map(program))}\n\n共用此凭据库的服务都会失去 agy 登录。`,
+      `Account: ${email ?? "—"}\nServices: ${names(programs.map(program))}\n\nEvery service sharing this credential store loses its agy sign-in.`),
   confirmOmpLogout: (provider: string) => say(`退出 ${provider} 账号？`, `Log out of this ${provider} account?`),
   ompLogoutDetail: (label: string, programs: readonly ProgramId[]) =>
-    say(`账号：${label}\n程序：${names(programs.map(program))}\n\n该凭据会从共用的凭据库中删除。`,
-      `Account: ${label}\nPrograms: ${names(programs.map(program))}\n\nThe credential is removed from the shared store.`),
+    say(`账号：${label}\n服务：${names(programs.map(program))}\n\n该凭据会从共用的凭据库中删除。`,
+      `Account: ${label}\nServices: ${names(programs.map(program))}\n\nThe credential is removed from the shared store.`),
   cancel: () => say("取消", "Cancel"),
   loggingOut: () => say("正在退出…", "Logging out…"),
   loggedOut: () => say("已退出登录", "Logged out"),
@@ -72,7 +72,7 @@ export const auth = {
   copy: () => say("复制代码", "Copy code"),
   riskTitle: () => say("需要确认风险", "Risk acknowledgement required"),
   acknowledge: () => say("我了解风险，继续", "I understand, continue"),
-  waiting: () => say("等待登录程序的下一步…", "Waiting for the next step from the sign-in…"),
+  waiting: () => say("等待登录服务的下一步…", "Waiting for the next step from the sign-in…"),
   done: () => say("完成", "Done"),
   cancelFlow: () => say("取消登录", "Cancel sign-in"),
   state: (state: FlowState) => {
@@ -100,20 +100,20 @@ export function catcherText(catcher: CatcherView): string | null {
 
 export function authFailure(f: AuthFailure): string {
   switch (f.kind) {
-    case "unauthorized": return say("守护进程拒绝了操作员令牌（HTTP 401）。macOS 上请设置 MEERKAT_AUTH_TOKEN；网页版由 Caddy 注入。", "The daemon refused the operator token (HTTP 401). On macOS set MEERKAT_AUTH_TOKEN; on the web Caddy injects it.");
+    case "unauthorized": return say("服务拒绝了操作员令牌（HTTP 401）。macOS 上请设置 MEERKAT_AUTH_TOKEN；网页版由 Caddy 注入。", "The service refused the operator token (HTTP 401). On macOS set MEERKAT_AUTH_TOKEN; on the web Caddy injects it.");
     case "stateMismatch": return say("回调 URL 的 state 与本次登录不符", "The callback URL's state does not match this sign-in");
     case "invalid": return say(`请求无效：${f.message}`, `Invalid request: ${f.message}`);
-    case "notMounted": return say("该程序没有开放 /v1/auth", "This program does not serve /v1/auth");
+    case "notMounted": return say("该服务没有开放 /v1/auth", "This service does not serve /v1/auth");
     case "disabled": return say(`该运行时未启用：${f.message}`, `This runtime is not enabled: ${f.message}`);
-    case "unknownFlow": return say("守护进程已不认识这次登录（可能已过期）", "The daemon no longer knows this sign-in; it may have expired");
+    case "unknownFlow": return say("服务已不认识这次登录（可能已过期）", "The service no longer knows this sign-in; it may have expired");
     case "flowActive": return say(`已有进行中的登录：${f.message}`, `A sign-in is already in progress: ${f.message}`);
     case "authBusy": return say("凭据库正被另一个认证操作占用，请稍后重试", "Another authentication operation holds the credential store; try again shortly");
     case "notPending": return say(`这次登录已结束：${f.message}`, `This sign-in has ended: ${f.message}`);
     case "conflict": return say(`冲突：${f.message}`, `Conflict: ${f.message}`);
     case "providerNotStored": return say(`该供应商不接受存储的 API 密钥：${f.message}`, `This provider does not take a stored API key: ${f.message}`);
-    case "upstream": return say(`登录程序出错：${f.message}`, `The sign-in failed: ${f.message}`);
-    case "timeout": return say(`等待登录程序超时：${f.message}`, `The sign-in did not answer in time: ${f.message}`);
-    case "unavailable": return say(`守护进程暂不可用（HTTP ${f.status}）：${f.message}`, `The daemon is unavailable (HTTP ${f.status}): ${f.message}`);
+    case "upstream": return say(`登录服务出错：${f.message}`, `The sign-in failed: ${f.message}`);
+    case "timeout": return say(`等待登录服务超时：${f.message}`, `The sign-in did not answer in time: ${f.message}`);
+    case "unavailable": return say(`服务暂不可用（HTTP ${f.status}）：${f.message}`, `The service is unavailable (HTTP ${f.status}): ${f.message}`);
     case "transport": return failure(f.error);
     case "badInput": return f.message;
     case "notReady": return say("控制台尚未就绪", "The console is not ready");
@@ -125,13 +125,13 @@ export type QueueAction = "rebuild" | "retry";
 
 export const queue = {
   rebuild: () => say("重建队列", "Rebuild Queue"),
-  retry: () => say("重试审议", "Retry Panel"),
-  sending: (action: QueueAction) => action === "rebuild" ? say("正在请求重建队列…", "Requesting a queue rebuild…") : say("正在请求重新审议…", "Requesting a panel retry…"),
+  retry: () => say("重试评审", "Retry review"),
+  sending: (action: QueueAction) => action === "rebuild" ? say("正在请求重建队列…", "Requesting a queue rebuild…") : say("正在请求重试评审…", "Requesting a review retry…"),
 };
 
 export function queueResult(outcome: QueueActionView, action: QueueAction): string {
   switch (outcome.kind) {
-    case "accepted": return action === "rebuild" ? say("议会已接受重建队列", "The council accepted the queue rebuild") : say("议会已接受重新审议", "The council accepted the panel retry");
+    case "accepted": return action === "rebuild" ? say("议会已接受重建队列", "The council accepted the queue rebuild") : say("议会已接受重试评审", "The council accepted the review retry");
     case "unauthorized": return authFailure({ kind: "unauthorized" });
     case "conflict": return say(`议会拒绝：${outcome.message}`, `The council refused: ${outcome.message}`);
     case "unknownIssue": return say(`议会队列中没有这个议题：${outcome.message}`, `The council queue has no such issue: ${outcome.message}`);
@@ -146,7 +146,7 @@ export function queueResult(outcome: QueueActionView, action: QueueAction): stri
 export function noticeText(notice: QueueNotice, action: QueueAction): string {
   switch (notice.kind) {
     case "sending": return queue.sending(action);
-    case "settled": return queueResult(notice.outcome, action);
+    case "done": return queueResult(notice.outcome, action);
   }
   return notice satisfies never;
 }
@@ -164,6 +164,6 @@ export function cacheDetail(usage: UsageView): string {
 
 export const telemetry = {
   cacheHit: () => say("缓存命中", "Cache hit"),
-  forkDegraded: () => say("分叉降级", "Fork degraded"),
-  forkDegradedDetail: () => say("最近一次分叉没能续接基座对话，退回到摘要。重新预热可恢复。", "The newest fork could not continue the base conversation and fell back to a summary; a rewarm restores it."),
+  summaryFallback: () => say("摘要回退", "Summary fallback"),
+  summaryFallbackDetail: () => say("最近一次分叉没能续接预热会话对话，退回到摘要。重新预热可恢复。", "The newest fork could not continue the prewarm conversation and fell back to a summary; a rewarm restores it."),
 };

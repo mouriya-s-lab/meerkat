@@ -71,7 +71,7 @@ function show(flow: FlowView, catcher: CatcherView, programs: ProgramId[], mine:
   }
 }
 
-function settle(outcome: FlowOutcome, programs: ProgramId[], mine: number): boolean {
+function applyOutcome(outcome: FlowOutcome, programs: ProgramId[], mine: number): boolean {
   if (mine !== generation) return false;
   if (outcome.kind === "failed") {
     problem.set(authFailure(outcome.failure));
@@ -90,7 +90,7 @@ async function poll(flow: FlowView, programs: ProgramId[], mine: number): Promis
       problem.set(authFailure(outcome.failure));
       return;
     }
-    if (!settle(outcome, programs, mine) && outcome.kind === "flow") return;
+    if (!applyOutcome(outcome, programs, mine) && outcome.kind === "flow") return;
   }
 }
 
@@ -130,7 +130,7 @@ async function start(program: ProgramId, runtime: AuthRuntime, provider: string,
     problem.set(authFailure(outcome.failure));
     return;
   }
-  if (settle(outcome, programs, mine)) void poll(outcome.flow, programs, mine);
+  if (applyOutcome(outcome, programs, mine)) void poll(outcome.flow, programs, mine);
 }
 
 async function resume(flow: FlowView, programs: ProgramId[]): Promise<void> {
@@ -138,7 +138,7 @@ async function resume(flow: FlowView, programs: ProgramId[]): Promise<void> {
   sheet.set({ kind: "flow", flow, catcher: { kind: "manual" }, programs });
   opened = flow.id;
   const outcome = await meerkat.authFlow(flow.program, flow.id);
-  if (settle(outcome, programs, mine) && outcome.kind === "flow") void poll(outcome.flow, programs, mine);
+  if (applyOutcome(outcome, programs, mine) && outcome.kind === "flow") void poll(outcome.flow, programs, mine);
 }
 
 async function deliver(send: () => Promise<FlowOutcome>, programs: ProgramId[]): Promise<void> {
@@ -147,7 +147,7 @@ async function deliver(send: () => Promise<FlowOutcome>, programs: ProgramId[]):
   problem.set(null);
   const outcome = await send();
   working.set(false);
-  if (settle(outcome, programs, mine)) entry.set("");
+  if (applyOutcome(outcome, programs, mine)) entry.set("");
 }
 
 function close(): void {
@@ -421,7 +421,7 @@ function SheetBody(props: { sheet: Sheet }) {
 
 export function AuthPanel(props: { stores: StoreView[] }) {
   return <Panel title={auth.title()}>
-    <Source id="councilAuth" /><Source id="guardiansAuth" /><Hairline />
+    <Source id="councilAuth" /><Source id="qaAuth" /><Hairline />
     <If when={!props.stores.length}><Empty>{auth.none()}</Empty></If>
     <Each of={props.stores} key={s => s.key}>{s => <StoreCard store={s()} />}</Each>
     <Dialog open={!!sheet()} animation="none" onOpenChange={e => { if (!e.open) close(); }} accessibilityLabel={auth.connectTitle()}

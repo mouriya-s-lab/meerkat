@@ -1,7 +1,7 @@
 import { computed, effect, horizontalSizeClass, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { type AgendaDetailView, type AgendaStep, Detail } from "meerkat-native";
-import { detail, panelEvent } from "../../i18n/detail";
+import { detail, reviewEvent } from "../../i18n/detail";
 import { queueState, sessionState, shell } from "../../i18n/common";
 import { issues } from "../../i18n/issues";
 import { groupName } from "../../i18n/implementations";
@@ -140,7 +140,7 @@ function Sidebar(props: { view: AgendaDetailView }) {
         else={
           <View class="gap-1">
             <Small>{detail.undecided()}</Small>
-            <If when={h().stopped}>{(e) => <Text>{panelEvent(e())}</Text>}</If>
+            <If when={h().stopped}>{(e) => <Text>{reviewEvent(e())}</Text>}</If>
             <If when={props.view.summary}>
               {(t) => (
                 <View selectable>
