@@ -1,0 +1,8 @@
+agents:
+  - id: product-opus
+    description: 产品问答角色：读代码与设计文档，回答议会与实现 Agent 关于仓库现状的问题
+    prompt: omp/prompts/product-opus.md
+    tools: [read, grep, glob]
+launchLink:
+  base: http://127.0.0.1:47591
+  frontend: { kind: tern }

@@ -1,0 +1,39 @@
+{
+  "kind": "question",
+  "completionTools": ["meerkat_reply", "meerkat_replace", "meerkat_escalate"],
+  "continue": "Resolve the implementation agent's question with meerkat_reply, meerkat_replace or meerkat_escalate.",
+  "meta": {
+    "kind": "question",
+    "prewarm": "main",
+    "model": "test/model",
+    "ref": "acme/code#3",
+    "question": 3211450987
+  },
+  "github": {
+    "agendaRepo": "acme/agenda",
+    "project": { "owner": "acme", "number": 7 },
+    "fields": {
+      "status": {
+        "name": "Status",
+        "options": { "todo": "Todo", "inProgress": "In Progress", "done": "Done", "superseded": "Superseded" }
+      },
+      "kind": {
+        "name": "Kind",
+        "options": { "user": "User", "proposal": "Proposal", "implementation": "Implementation" }
+      },
+      "agenda": { "name": "Agenda" },
+      "proposer": {
+        "name": "Proposer",
+        "options": { "user": "User", "qa": "QA", "coordination": "Coordination" }
+      }
+    },
+    "code": [
+      { "repo": "acme/code", "cwd": "/work/my code (v2)/ü" },
+      { "repo": "acme/docs", "cwd": "/work/docs" }
+    ]
+  },
+  "link": {
+    "base": "https://dispatch.example/launch/",
+    "frontend": { "kind": "terminal" }
+  }
+}

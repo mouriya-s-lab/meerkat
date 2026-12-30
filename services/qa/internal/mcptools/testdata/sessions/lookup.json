@@ -1,0 +1,16 @@
+{
+  "kind": "lookup",
+  "completionTools": ["meerkat_return_facts"],
+  "continue": "Call meerkat_return_facts with the facts answering the question.",
+  "meta": {
+    "kind": "lookup",
+    "prewarm": "main",
+    "model": "test/model",
+    "ref": "acme/code#3",
+    "seat": "seat-a"
+  },
+  "link": {
+    "base": "https://dispatch.example/launch/",
+    "frontend": { "kind": "terminal" }
+  }
+}
