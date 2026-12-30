@@ -16,7 +16,7 @@ for (const lang of ["en", "zh"] as const) {
     const list = app.layout("id:impl-list")!;
     if (row.y + row.height > list.y + list.height) await app.scroll("id:impl-list", row.y - list.y - list.height / 2);
     await app.press("label:notes list --open");
-    const reply = lang === "zh" ? "守护答复" : "Guardians reply";
+    const reply = lang === "zh" ? "问答答复" : "QA reply";
     await app.waitFor(`text:${reply}`);
     const texts = app.texts();
     const question = texts.findIndex(t => t.startsWith("实现 `notes list --open` 时，输出里每条便签的编号"));
@@ -38,6 +38,6 @@ for (const lang of ["en", "zh"] as const) {
     await app.waitUntil(() => app.texts().some(t => t.includes("HTTP 404 code-20 missing")));
     expect(app.shows("label:D2 fixture：notes export 导出格式待定（先问再做）")).toBe(true);
     await app.press("label:G2 fixture：询问提为议题 B3");
-    await app.waitFor(`text:${lang === "zh" ? "工人提问" : "Worker asks"}`);
+    await app.waitFor(`text:${lang === "zh" ? "Agent 提问" : "Agent asks"}`);
   });
 }

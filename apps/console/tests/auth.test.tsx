@@ -1,5 +1,5 @@
 import { expect, test, type App } from "nsh/test";
-import { COUNCIL, GUARDIANS, openConsole, RECORDED, type Routes } from "./harness";
+import { COUNCIL, openConsole, QA, RECORDED, type Routes } from "./harness";
 
 const providers = [
   { id: "anthropic", name: "Anthropic", available: true, authenticated: true },
@@ -19,7 +19,7 @@ function status(agy: unknown) {
 function statusRoutes(agy: () => unknown): Routes {
   return {
     [`GET ${COUNCIL}/v1/auth/status`]: () => ({ body: status(null) }),
-    [`GET ${GUARDIANS}/v1/auth/status`]: () => ({ body: status(agy()) }),
+    [`GET ${QA}/v1/auth/status`]: () => ({ body: status(agy()) }),
   };
 }
 
@@ -37,12 +37,12 @@ for (const lang of ["zh", "en"] as const) {
   const zh = lang === "zh";
   const port = zh ? 47731 : 47741;
 
-  test(`daemons sharing a store show one card; agy logout survives a live-session conflict (${lang})`, async () => {
+  test(`services sharing a store show one card; agy logout survives a live-session conflict (${lang})`, async () => {
     let signedIn = true;
     let logouts = 0;
     const app = await openConsole({ entry: "../App.tsx", lang, now: RECORDED, routes: {
       ...statusRoutes(() => ({ loggedIn: signedIn, email: signedIn ? "op@example.com" : "" })),
-      [`POST ${GUARDIANS}/v1/auth/agy/logout`]: () => {
+      [`POST ${QA}/v1/auth/agy/logout`]: () => {
         logouts += 1;
         if (logouts === 1) return { status: 409, body: { error: "conflict", message: "live agy sessions are using the credentials" } };
         signedIn = false;
@@ -51,26 +51,26 @@ for (const lang of ["zh", "en"] as const) {
     } });
     await runtime(app);
     expect(app.count("id:auth-store:store-1")).toBe(1);
-    for (const text of [zh ? "议会、守护 共用一个凭据库" : "Council, Guardians share one credential store", "Antigravity (agy)", "op@example.com",
+    for (const text of [zh ? "议会、问答 共用一个凭据库" : "Council, QA share one credential store", "Antigravity (agy)", "op@example.com",
       "Anthropic", "ops@example.com", "API key #7", "OAuth", zh ? "API 密钥" : "API key", zh ? "当前" : "Active"]) {
       expect(app.shows(`text:${text}`)).toBe(true);
     }
     expect(app.shows("text:OpenAI")).toBe(false);
 
     app.onDialog(() => zh ? "取消" : "Cancel");
-    await app.press("id:agy-logout-guardians");
+    await app.press("id:agy-logout-qa");
     expect(app.dialogs()[0]?.title).toBe(zh ? "退出 Antigravity？" : "Log out of Antigravity?");
     expect(logouts).toBe(0);
 
     app.onDialog(() => zh ? "退出登录" : "Log out");
-    await app.press("id:agy-logout-guardians");
+    await app.press("id:agy-logout-qa");
     await app.waitFor(zh ? "text:无法退出：live agy sessions are using the credentials。等这些会话或登录结束后再试。"
       : "text:Cannot log out: live agy sessions are using the credentials. Try again once they end.");
-    expect(app.shows("id:agy-signin-guardians")).toBe(false);
+    expect(app.shows("id:agy-signin-qa")).toBe(false);
 
-    await app.press("id:agy-logout-guardians");
+    await app.press("id:agy-logout-qa");
     await app.waitFor(`text:${zh ? "已退出登录" : "Logged out"}`);
-    await app.waitFor("id:agy-signin-guardians");
+    await app.waitFor("id:agy-signin-qa");
     expect(logouts).toBe(2);
 
     await app.press("id:nav-overview");
@@ -125,20 +125,20 @@ for (const lang of ["zh", "en"] as const) {
     let cancelled = false;
     const app = await openConsole({ entry: "../App.tsx", lang, now: RECORDED, routes: {
       ...statusRoutes(() => ({ loggedIn: false, email: "" })),
-      [`POST ${GUARDIANS}/v1/auth/flows`]: { status: 201, body: flow("pending") },
-      [`GET ${GUARDIANS}/v1/auth/flows/a1`]: () => ({ body: flow(cancelled ? "cancelled" : "pending") }),
-      [`DELETE ${GUARDIANS}/v1/auth/flows/a1`]: () => {
+      [`POST ${QA}/v1/auth/flows`]: { status: 201, body: flow("pending") },
+      [`GET ${QA}/v1/auth/flows/a1`]: () => ({ body: flow(cancelled ? "cancelled" : "pending") }),
+      [`DELETE ${QA}/v1/auth/flows/a1`]: () => {
         cancelled = true;
         return { body: flow("cancelled") };
       },
     } });
     await runtime(app);
-    await app.press("id:agy-signin-guardians");
+    await app.press("id:agy-signin-qa");
     await app.waitFor("id:auth-catcher-listening");
     expect(app.shows(`text:${zh ? `正在本机 127.0.0.1:${port} 等待浏览器回调，登录后会自动完成。` : `Waiting on 127.0.0.1:${port} for the browser; the sign-in completes on its own.`}`)).toBe(true);
     expect(app.shows("id:auth-paste")).toBe(false);
     expect(app.openedUrls()).toContain(authUrl);
-    expect(posted(app, `${GUARDIANS}/v1/auth/flows`)).toEqual([{ runtime: "agy", provider: "google" }]);
+    expect(posted(app, `${QA}/v1/auth/flows`)).toEqual([{ runtime: "agy", provider: "google" }]);
     await app.press("id:auth-cancel");
     await app.waitFor("id:auth-sheet", { state: "gone" });
     expect(cancelled).toBe(true);
@@ -152,15 +152,15 @@ for (const lang of ["zh", "en"] as const) {
       authUrl: `https://auth.openai.com/oauth/authorize?redirect_uri=${encodeURIComponent(`http://localhost:${busy}/auth/callback`)}&state=s2` });
     const app = await openConsole({ entry: "../App.tsx", lang, now: RECORDED, routes: {
       ...statusRoutes(() => ({ loggedIn: false, email: "" })),
-      [`POST ${GUARDIANS}/v1/auth/flows`]: { status: 201, body: holder },
-      [`DELETE ${GUARDIANS}/v1/auth/flows/a2`]: { body: { ...holder, state: "cancelled" } },
-      [`GET ${GUARDIANS}/v1/auth/flows/a2`]: { body: holder },
+      [`POST ${QA}/v1/auth/flows`]: { status: 201, body: holder },
+      [`DELETE ${QA}/v1/auth/flows/a2`]: { body: { ...holder, state: "cancelled" } },
+      [`GET ${QA}/v1/auth/flows/a2`]: { body: holder },
       [`POST ${COUNCIL}/v1/auth/flows`]: { status: 201, body: loopback("pending") },
       [`GET ${COUNCIL}/v1/auth/flows/f2`]: { body: loopback("pending") },
       [`DELETE ${COUNCIL}/v1/auth/flows/f2`]: { body: loopback("cancelled") },
     } });
     await runtime(app);
-    await app.press("id:agy-signin-guardians");
+    await app.press("id:agy-signin-qa");
     await app.waitFor("id:auth-catcher-listening");
     await app.back();
     await app.press("id:omp-connect-council");
@@ -172,7 +172,7 @@ for (const lang of ["zh", "en"] as const) {
     await app.press("id:auth-cancel");
     await app.waitFor("id:auth-sheet", { state: "gone" });
     expect(app.requests().some(r => r.method === "DELETE" && r.url === `${COUNCIL}/v1/auth/flows/f2`)).toBe(true);
-    await app.press("id:agy-signin-guardians");
+    await app.press("id:agy-signin-qa");
     await app.waitFor("id:auth-cancel");
     await app.press("id:auth-cancel");
     await app.waitFor("id:auth-sheet", { state: "gone" });
