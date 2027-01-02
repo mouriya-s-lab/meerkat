@@ -8,60 +8,12 @@
 	header_down -Access-Control-Allow-Credentials
 }
 
-(operatorToken) {
-	route {
-		request_header -Authorization
-		@operatorToken expression `{env.MEERKAT_AUTH_TOKEN} != ""`
-		request_header @operatorToken Authorization "Bearer {env.MEERKAT_AUTH_TOKEN}"
-	}
-}
-
 http://{$LISTEN} {
 	route {
-		@unsafeProxy expression `(path('/gh/*', '/council/*', '/qa/*', '/dispatch/*') || {path}.matches(r'(?i)^/(?:gh|council|qa|dispatch)/')) && ({path}.contains('..') || {path}.contains('//') || {path}.contains('\\'))`
-		respond @unsafeProxy 403
-
 		@escapedConfig expression `{path}.matches(r'(?i)^/config/') && !path('/config/*')`
 		respond @escapedConfig 404
 
-		@encodedProgram expression `path('/council/*', '/qa/*', '/dispatch/*') && {http.request.uri}.matches(r'(?i)^[^?]*%2f')`
-		respond @encodedProgram 403
-
 		handle_path /gh/* {
-			request_body {
-				max_size 64KB
-			}
-			@ghEncoded header Content-Encoding *
-			respond @ghEncoded 403
-
-			@ghBadSize {
-				method POST PUT
-				not expression `{http.request.header.Content-Length}.matches(r'^[0-9]+$') && int({http.request.header.Content-Length}) <= 64000`
-			}
-			respond @ghBadSize 403
-
-			@ghDenied {
-				not {
-					method GET HEAD
-					expression `{http.request.uri}.matches(r'^/(?:rate_limit|repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:branches/(?:[A-Za-z0-9_.~-]|%2[Ff])+|git/trees/[0-9a-f]{40,40}\?recursive=1|git/blobs/[0-9a-f]{40,40}|issues/[0-9]+/comments(?:\?[A-Za-z0-9_=&]*)?))$')`
-				}
-				not {
-					method POST
-					expression `{http.request.uri}.matches(r'^/graphql$')`
-				}
-				not {
-					method PUT
-					expression `"{$CONFIG_REPO}" != "" && {http.request.uri}.startsWith("/repos/{$CONFIG_REPO}/contents/") && {http.request.uri}.matches(r'^/repos/[^/]+/[^/]+/contents/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:ya?ml|json|md)$')`
-				}
-			}
-			respond @ghDenied 403
-			@ghMutation {
-				method POST
-				path /graphql
-				expression `{http.request.body}.matches(r"(?i)mutation|\\u")`
-			}
-			respond @ghMutation 403
-
 			reverse_proxy https://api.github.com {
 				header_up Host api.github.com
 				header_up Authorization "Bearer {env.GH_TOKEN}"
@@ -85,57 +37,18 @@ http://{$LISTEN} {
 		}
 
 		handle_path /council/* {
-			@councilDenied {
-				not {
-					method GET HEAD
-					path_regexp ^/v1/(?:health|sessions|queue|config|sessions/[^/]+/log|auth/status|auth/flows/[^/]+)$
-				}
-				not {
-					method POST
-					path_regexp ^/v1/(?:config/check|queue/rebuild|queue/[0-9]+/retry|auth/flows|auth/flows/[^/]+/(?:callback|input)|auth/omp/(?:api-key|logout)|auth/agy/logout)$
-				}
-				not {
-					method DELETE
-					path_regexp ^/v1/auth/flows/[^/]+$
-				}
-			}
-			respond @councilDenied 403
-			import operatorToken
 			reverse_proxy {$COUNCIL_URL} {
 				import noUpstreamCORS
 			}
 		}
 
 		handle_path /qa/* {
-			@qaDenied {
-				not {
-					method GET HEAD
-					path_regexp ^/v1/(?:health|sessions|prewarms|config|sessions/[^/]+/log|auth/status|auth/flows/[^/]+)$
-				}
-				not {
-					method POST
-					path_regexp ^/v1/(?:config/check|prewarms/[^/]+/rewarm|auth/flows|auth/flows/[^/]+/(?:callback|input)|auth/omp/(?:api-key|logout)|auth/agy/logout)$
-				}
-				not {
-					method DELETE
-					path_regexp ^/v1/auth/flows/[^/]+$
-				}
-			}
-			respond @qaDenied 403
-			import operatorToken
 			reverse_proxy {$QA_URL} {
 				import noUpstreamCORS
 			}
 		}
 
 		handle_path /dispatch/* {
-			@dispatchDenied {
-				not {
-					method POST
-					path_regexp ^/meerkat-config/check$
-				}
-			}
-			respond @dispatchDenied 403
 			reverse_proxy {$DISPATCH_URL} {
 				import noUpstreamCORS
 			}

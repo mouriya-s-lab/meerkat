@@ -141,18 +141,15 @@ type ompLogoutRequest struct {
 }
 
 func (b *Bridge) Register(mux *http.ServeMux) {
-	mutating := func(h http.HandlerFunc) http.Handler {
-		return RequireOperator(b.operatorToken, h)
-	}
 	mux.HandleFunc("GET /v1/auth/status", b.handleStatus)
-	mux.Handle("POST /v1/auth/flows", mutating(b.handleStartFlow))
+	mux.HandleFunc("POST /v1/auth/flows", b.handleStartFlow)
 	mux.HandleFunc("GET /v1/auth/flows/{id}", b.handleGetFlow)
-	mux.Handle("POST /v1/auth/flows/{id}/callback", mutating(b.handleCallback))
-	mux.Handle("POST /v1/auth/flows/{id}/input", mutating(b.handleInput))
-	mux.Handle("DELETE /v1/auth/flows/{id}", mutating(b.handleCancel))
-	mux.Handle("POST /v1/auth/omp/api-key", mutating(b.handleAPIKey))
-	mux.Handle("POST /v1/auth/omp/logout", mutating(b.handleOMPLogout))
-	mux.Handle("POST /v1/auth/agy/logout", mutating(b.handleAgyLogout))
+	mux.HandleFunc("POST /v1/auth/flows/{id}/callback", b.handleCallback)
+	mux.HandleFunc("POST /v1/auth/flows/{id}/input", b.handleInput)
+	mux.HandleFunc("DELETE /v1/auth/flows/{id}", b.handleCancel)
+	mux.HandleFunc("POST /v1/auth/omp/api-key", b.handleAPIKey)
+	mux.HandleFunc("POST /v1/auth/omp/logout", b.handleOMPLogout)
+	mux.HandleFunc("POST /v1/auth/agy/logout", b.handleAgyLogout)
 }
 
 func runtimeDisabled(rt Runtime) *apiError {

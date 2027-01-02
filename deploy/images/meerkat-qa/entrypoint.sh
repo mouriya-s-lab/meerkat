@@ -23,7 +23,6 @@ load_secret() {
 }
 
 load_secret GH_TOKEN /run/secrets/meerkat_gh_token
-load_secret MEERKAT_AUTH_TOKEN /run/secrets/meerkat_auth_token
 if [ -z "${GH_TOKEN:-}" ]; then
 	echo "meerkat-qa: set GH_TOKEN, GH_TOKEN_FILE or the secret /run/secrets/meerkat_gh_token" >&2
 	exit 2

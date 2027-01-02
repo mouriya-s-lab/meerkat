@@ -100,7 +100,6 @@ export function catcherText(catcher: CatcherView): string | null {
 
 export function authFailure(f: AuthFailure): string {
   switch (f.kind) {
-    case "unauthorized": return say("服务拒绝了操作员令牌（HTTP 401）。macOS 上请设置 MEERKAT_AUTH_TOKEN；网页版由 Caddy 注入。", "The service refused the operator token (HTTP 401). On macOS set MEERKAT_AUTH_TOKEN; on the web Caddy injects it.");
     case "stateMismatch": return say("回调 URL 的 state 与本次登录不符", "The callback URL's state does not match this sign-in");
     case "invalid": return say(`请求无效：${f.message}`, `Invalid request: ${f.message}`);
     case "notMounted": return say("该服务没有开放 /v1/auth", "This service does not serve /v1/auth");
@@ -132,7 +131,6 @@ export const queue = {
 export function queueResult(outcome: QueueActionView, action: QueueAction): string {
   switch (outcome.kind) {
     case "accepted": return action === "rebuild" ? say("议会已接受重建队列", "The council accepted the queue rebuild") : say("议会已接受重试评审", "The council accepted the review retry");
-    case "unauthorized": return authFailure({ kind: "unauthorized" });
     case "conflict": return say(`议会拒绝：${outcome.message}`, `The council refused: ${outcome.message}`);
     case "unknownIssue": return say(`议会队列中没有这个议题：${outcome.message}`, `The council queue has no such issue: ${outcome.message}`);
     case "rejected": return say(`请求失败（HTTP ${outcome.status}）：${outcome.message}`, `Request failed (HTTP ${outcome.status}): ${outcome.message}`);

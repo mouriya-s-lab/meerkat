@@ -31,8 +31,7 @@ type Server struct {
 }
 
 type Auth struct {
-	Bridge        *authbridge.Bridge
-	OperatorToken string
+	Bridge *authbridge.Bridge
 }
 
 func New(cfg *config.Config, reg *sessions.Registry, p *prewarms.Manager, l *lookups.Runner, q *questions.Runner, startedAt time.Time, auth Auth) *Server {
@@ -43,7 +42,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/prewarms", s.listPrewarms)
-	mux.Handle("POST /v1/prewarms/{id}/rewarm", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.rewarm)))
+	mux.HandleFunc("POST /v1/prewarms/{id}/rewarm", s.rewarm)
 	mux.HandleFunc("POST /v1/lookups", s.lookup)
 	mux.HandleFunc("POST /v1/questions", s.submitQuestion)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)

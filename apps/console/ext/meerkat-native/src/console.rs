@@ -305,10 +305,9 @@ pub struct Clients {
 impl Clients {
     fn of(config: &AppConfig, target: &Target) -> Self {
         let github = Rc::new(GitHub::new(config.endpoints.github_api.clone(), target.credential));
-        let token = crate::env::operator_token();
         Self {
-            council: Rc::new(ProgramClient::new(Program::Council, config.endpoints.council.clone(), token.clone())),
-            qa: Rc::new(ProgramClient::new(Program::Qa, config.endpoints.qa.clone(), token)),
+            council: Rc::new(ProgramClient::new(Program::Council, config.endpoints.council.clone())),
+            qa: Rc::new(ProgramClient::new(Program::Qa, config.endpoints.qa.clone())),
             config_repo: Rc::new(ConfigRepoClient::new(
                 github.clone(),
                 config.config_repo.clone(),

@@ -292,7 +292,6 @@ const SESSION_WINDOW: u32 = 200;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum QueueActionView {
     Accepted,
-    Unauthorized,
     Conflict { message: String },
     UnknownIssue { message: String },
     Rejected { status: u16, message: String },
@@ -307,7 +306,6 @@ crate::js_out!(QueueActionView, UsageView);
 pub struct ProgramClient {
     pub program: Program,
     pub base: BaseUrl,
-    token: Option<String>,
 }
 
 pub fn error_body(body: &[u8]) -> (String, String) {
@@ -328,7 +326,6 @@ pub fn queue_outcome(status: u16, body: &[u8]) -> QueueActionView {
     let (_, message) = error_body(body);
     match status {
         202 => QueueActionView::Accepted,
-        401 => QueueActionView::Unauthorized,
         404 => QueueActionView::UnknownIssue { message },
         409 => QueueActionView::Conflict { message },
         _ => QueueActionView::Rejected { status, message },
@@ -350,26 +347,15 @@ impl Method {
             Method::Delete => "DELETE",
         }
     }
-
-    fn mutating(self) -> bool {
-        match self {
-            Method::Get => false,
-            Method::Post | Method::Delete => true,
-        }
-    }
 }
 
 impl ProgramClient {
-    pub fn new(program: Program, base: BaseUrl, token: Option<String>) -> Self {
-        Self { program, base, token }
+    pub fn new(program: Program, base: BaseUrl) -> Self {
+        Self { program, base }
     }
 
     pub fn request(&self, method: Method, path: &str) -> HttpRequest {
-        let request = HttpRequest::new(method.name(), self.base.join(path));
-        match self.token.as_deref().filter(|_| method.mutating()) {
-            Some(token) => request.header("Authorization", format!("Bearer {token}")),
-            None => request,
-        }
+        HttpRequest::new(method.name(), self.base.join(path))
     }
 
     pub fn json_request<B: Serialize>(&self, method: Method, path: &str, body: &B) -> HttpRequest {

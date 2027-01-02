@@ -219,7 +219,6 @@ pub enum Availability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AuthFailure {
-    Unauthorized,
     StateMismatch,
     Invalid { message: String },
     NotMounted,
@@ -243,7 +242,6 @@ crate::js_out!(AuthFailure, FlowStep, FlowState, Delivery, AccountKind);
 pub fn failure_of(status: u16, body: &[u8]) -> AuthFailure {
     let (code, message) = error_body(body);
     match (status, code.as_str()) {
-        (401, _) => AuthFailure::Unauthorized,
         (400, "state_mismatch") => AuthFailure::StateMismatch,
         (400, _) => AuthFailure::Invalid { message },
         (404, "runtime_disabled") => AuthFailure::Disabled { message },
@@ -429,11 +427,10 @@ mod tests {
     use super::*;
     use crate::{config::BaseUrl, programs::Program};
 
-    fn client(token: Option<&str>) -> ProgramClient {
+    fn client() -> ProgramClient {
         ProgramClient::new(
             Program::Council,
             BaseUrl::try_from("http://council.test/".to_owned()).unwrap(),
-            token.map(str::to_owned),
         )
     }
 
@@ -444,14 +441,6 @@ mod tests {
         response
     }
 
-    fn authorization(request: &nsh_core::prelude::HttpRequest) -> Option<&str> {
-        request
-            .headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-            .map(|(_, value)| value.as_str())
-    }
-
     fn body(request: &nsh_core::prelude::HttpRequest) -> serde_json::Value {
         match &request.body {
             nsh_core::platform::HttpBody::Bytes(bytes) => serde_json::from_slice(bytes).unwrap(),
@@ -460,32 +449,27 @@ mod tests {
     }
 
     #[test]
-    fn every_route_matches_the_bridge_and_only_mutations_carry_the_token() {
-        let with = client(Some("op-token"));
+    fn every_route_matches_the_bridge() {
+        let c = client();
         let routes = [
-            (requests::status(&with), "GET", "http://council.test/v1/auth/status"),
-            (requests::start(&with, AuthRuntime::Omp, "anthropic"), "POST", "http://council.test/v1/auth/flows"),
-            (requests::flow(&with, "f1"), "GET", "http://council.test/v1/auth/flows/f1"),
-            (requests::callback(&with, "f1", "http://localhost:1/cb?code=c&state=s"), "POST", "http://council.test/v1/auth/flows/f1/callback"),
-            (requests::input(&with, "f1", "yes"), "POST", "http://council.test/v1/auth/flows/f1/input"),
-            (requests::cancel(&with, "f1"), "DELETE", "http://council.test/v1/auth/flows/f1"),
-            (requests::api_key(&with, "openai", "sk-1"), "POST", "http://council.test/v1/auth/omp/api-key"),
-            (requests::omp_logout(&with, "anthropic", 7), "POST", "http://council.test/v1/auth/omp/logout"),
-            (requests::agy_logout(&with), "POST", "http://council.test/v1/auth/agy/logout"),
+            (requests::status(&c), "GET", "http://council.test/v1/auth/status"),
+            (requests::start(&c, AuthRuntime::Omp, "anthropic"), "POST", "http://council.test/v1/auth/flows"),
+            (requests::flow(&c, "f1"), "GET", "http://council.test/v1/auth/flows/f1"),
+            (requests::callback(&c, "f1", "http://localhost:1/cb?code=c&state=s"), "POST", "http://council.test/v1/auth/flows/f1/callback"),
+            (requests::input(&c, "f1", "yes"), "POST", "http://council.test/v1/auth/flows/f1/input"),
+            (requests::cancel(&c, "f1"), "DELETE", "http://council.test/v1/auth/flows/f1"),
+            (requests::api_key(&c, "openai", "sk-1"), "POST", "http://council.test/v1/auth/omp/api-key"),
+            (requests::omp_logout(&c, "anthropic", 7), "POST", "http://council.test/v1/auth/omp/logout"),
+            (requests::agy_logout(&c), "POST", "http://council.test/v1/auth/agy/logout"),
         ];
         for (request, method, url) in &routes {
             assert_eq!((request.method.as_str(), request.url.as_str()), (*method, *url));
-            let expected = (*method != "GET").then_some("Bearer op-token");
-            assert_eq!(authorization(request), expected, "{method} {url}");
         }
         assert_eq!(body(&routes[1].0), serde_json::json!({"runtime": "omp", "provider": "anthropic"}));
         assert_eq!(body(&routes[3].0), serde_json::json!({"callbackUrl": "http://localhost:1/cb?code=c&state=s"}));
         assert_eq!(body(&routes[4].0), serde_json::json!({"value": "yes"}));
         assert_eq!(body(&routes[6].0), serde_json::json!({"provider": "openai", "apiKey": "sk-1"}));
         assert_eq!(body(&routes[7].0), serde_json::json!({"provider": "anthropic", "credentialId": 7}));
-        let without = client(None);
-        assert_eq!(authorization(&requests::agy_logout(&without)), None);
-        assert_eq!(authorization(&requests::cancel(&without, "f1")), None);
     }
 
     #[test]
@@ -542,7 +526,6 @@ mod tests {
     #[test]
     fn error_codes_map_to_failures() {
         let e = |status, code: &str| failure_of(status, format!(r#"{{"error":"{code}","message":"m"}}"#).as_bytes());
-        assert_eq!(e(401, "unauthorized"), AuthFailure::Unauthorized);
         assert_eq!(e(400, "state_mismatch"), AuthFailure::StateMismatch);
         assert_eq!(e(400, "invalid_request"), AuthFailure::Invalid { message: "m".into() });
         assert_eq!(e(404, "runtime_disabled"), AuthFailure::Disabled { message: "m".into() });

@@ -273,7 +273,6 @@ type harnessOpts struct {
 	dir         string
 	noOMP       bool
 	noAgy       bool
-	token       string
 	hasActive   func(Runtime) bool
 	onAgyLogout func()
 }
@@ -285,7 +284,6 @@ type harness struct {
 	srv    *httptest.Server
 	omp    *fakeOMP
 	agy    *fakeAgy
-	token  string
 }
 
 func newHarness(t *testing.T, opts harnessOpts) *harness {
@@ -293,7 +291,7 @@ func newHarness(t *testing.T, opts harnessOpts) *harness {
 	if opts.dir == "" {
 		opts.dir = t.TempDir()
 	}
-	h := &harness{t: t, dir: opts.dir, token: opts.token}
+	h := &harness{t: t, dir: opts.dir}
 	var omp ompDriver
 	var agy agyDriver
 	if !opts.noOMP {
@@ -308,7 +306,6 @@ func newHarness(t *testing.T, opts harnessOpts) *harness {
 		AuthDir:           opts.dir,
 		HasActiveSessions: opts.hasActive,
 		OnAgyLogout:       opts.onAgyLogout,
-		OperatorToken:     opts.token,
 	}, omp, agy)
 	if err != nil {
 		t.Fatalf("newBridge: %v", err)
@@ -336,7 +333,7 @@ func (r response) str(key string) string {
 	return v
 }
 
-func (h *harness) request(method, path, body string, authorize bool) response {
+func (h *harness) request(method, path, body string) response {
 	h.t.Helper()
 	req, err := http.NewRequest(method, h.srv.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -344,9 +341,6 @@ func (h *harness) request(method, path, body string, authorize bool) response {
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
-	}
-	if authorize && h.token != "" {
-		req.Header.Set("Authorization", "Bearer "+h.token)
 	}
 	return h.send(req)
 }
@@ -383,7 +377,7 @@ func (h *harness) call(method, path string, body any) response {
 		}
 		payload = string(raw)
 	}
-	return h.request(method, path, payload, true)
+	return h.request(method, path, payload)
 }
 
 func (h *harness) startFlow(runtime, provider string) response {

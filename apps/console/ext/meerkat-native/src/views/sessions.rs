@@ -242,8 +242,8 @@ mod tests {
                 ep.clone(),
             )),
             github,
-            council: Rc::new(ProgramClient::new(Program::Council, ep.council.clone(), None)),
-            qa: Rc::new(ProgramClient::new(Program::Qa, ep.qa.clone(), None)),
+            council: Rc::new(ProgramClient::new(Program::Council, ep.council.clone())),
+            qa: Rc::new(ProgramClient::new(Program::Qa, ep.qa.clone())),
         };
         let mut store = Store::default();
         store.council.sessions.value = Some(Loaded {

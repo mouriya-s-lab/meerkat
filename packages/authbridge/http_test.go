@@ -4,141 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
-
-const operatorToken = "op-token-123"
-
-func TestRequireOperator(t *testing.T) {
-	var reached atomic.Int32
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reached.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	gated := RequireOperator(operatorToken, next)
-	do := func(h http.Handler, method, authorization string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "/v1/auth/flows", nil)
-		if authorization != "" {
-			req.Header.Set("Authorization", authorization)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
-
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
-		if rec := do(gated, method, ""); rec.Code != http.StatusNoContent {
-			t.Fatalf("%s without a token = %d, want pass-through", method, rec.Code)
-		}
-	}
-	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPut, http.MethodPatch} {
-		before := reached.Load()
-		for name, header := range map[string]string{
-			"no header":     "",
-			"wrong token":   "Bearer nope",
-			"prefix":        "Bearer " + operatorToken[:5],
-			"suffix":        "Bearer " + operatorToken + "x",
-			"other scheme":  "Basic " + operatorToken,
-			"bare token":    operatorToken,
-			"empty bearer":  "Bearer ",
-			"bearer no tok": "Bearer",
-		} {
-			rec := do(gated, method, header)
-			if rec.Code != http.StatusUnauthorized {
-				t.Fatalf("%s with %s = %d, want 401", method, name, rec.Code)
-			}
-			if rec.Header().Get("WWW-Authenticate") != "Bearer" {
-				t.Fatalf("%s with %s lacks WWW-Authenticate: Bearer", method, name)
-			}
-			if body := rec.Body.String(); !strings.Contains(body, `"error":"unauthorized"`) || !strings.Contains(body, `"message"`) {
-				t.Fatalf("%s with %s body = %q", method, name, body)
-			}
-		}
-		if reached.Load() != before {
-			t.Fatalf("%s reached the handler without a valid token", method)
-		}
-		if rec := do(gated, method, "Bearer "+operatorToken); rec.Code != http.StatusNoContent {
-			t.Fatalf("%s with the right token = %d", method, rec.Code)
-		}
-	}
-
-	open := RequireOperator("", next)
-	if rec := do(open, http.MethodPost, ""); rec.Code != http.StatusNoContent {
-		t.Fatalf("empty token must pass everything through, got %d", rec.Code)
-	}
-}
-
-func TestOperatorGateCoversEveryMutatingRoute(t *testing.T) {
-	h := newHarness(t, harnessOpts{token: operatorToken})
-	h.omp.setPrompts(devicePrompt())
-	id := h.mustStart("omp", "anthropic").str("id")
-
-	mutating := []struct{ method, path, body string }{
-		{http.MethodPost, "/v1/auth/flows", `{"runtime":"omp","provider":"x"}`},
-		{http.MethodPost, "/v1/auth/flows/" + id + "/callback", `{"callbackUrl":"https://x/?code=1&state=2"}`},
-		{http.MethodPost, "/v1/auth/flows/" + id + "/input", `{"value":"x"}`},
-		{http.MethodDelete, "/v1/auth/flows/" + id, ``},
-		{http.MethodPost, "/v1/auth/omp/api-key", `{"provider":"openai","apiKey":"k"}`},
-		{http.MethodPost, "/v1/auth/omp/logout", `{"provider":"openai","credentialId":1}`},
-		{http.MethodPost, "/v1/auth/agy/logout", ``},
-	}
-	for _, route := range mutating {
-		for name, auth := range map[string]string{"missing": "", "wrong": "Bearer wrong"} {
-			req, err := http.NewRequest(route.method, h.srv.URL+route.path, strings.NewReader(route.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if auth != "" {
-				req.Header.Set("Authorization", auth)
-			}
-			resp := h.send(req)
-			if resp.status != http.StatusUnauthorized || resp.str("error") != "unauthorized" {
-				t.Fatalf("%s %s with a %s token = %d %s", route.method, route.path, name, resp.status, resp.raw)
-			}
-		}
-	}
-	if h.omp.loginCount() != 1 || len(h.omp.importList()) != 0 || len(h.omp.logoutList()) != 0 || h.agy.logoutCount() != 0 {
-		t.Fatal("an unauthorized request reached a driver")
-	}
-	if got := h.getFlow(id); got.str("state") != "pending" {
-		t.Fatalf("an unauthorized DELETE cancelled the flow: %s", got.raw)
-	}
-
-	anon := func(path string) response {
-		req, err := http.NewRequest(http.MethodGet, h.srv.URL+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return h.send(req)
-	}
-	if got := anon("/v1/auth/status"); got.status != http.StatusOK {
-		t.Fatalf("anonymous GET status = %d %s", got.status, got.raw)
-	}
-	if got := anon("/v1/auth/flows/" + id); got.status != http.StatusOK {
-		t.Fatalf("anonymous GET flow = %d %s", got.status, got.raw)
-	}
-	if got := h.cancelFlow(id); got.status != http.StatusOK {
-		t.Fatalf("authorized DELETE = %d %s", got.status, got.raw)
-	}
-	if got := h.importKey("openai", "k"); got.status != http.StatusNoContent {
-		t.Fatalf("authorized api-key = %d %s", got.status, got.raw)
-	}
-}
-
-func TestEmptyOperatorTokenLeavesRoutesOpen(t *testing.T) {
-	h := newHarness(t, harnessOpts{})
-	req, err := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/auth/omp/api-key", strings.NewReader(`{"provider":"openai","apiKey":"k"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := h.send(req); got.status != http.StatusNoContent {
-		t.Fatalf("api-key without a token on an open bridge = %d %s", got.status, got.raw)
-	}
-}
 
 func TestAPIKeyImportNeverLeaksTheKey(t *testing.T) {
 	logs := captureLogs(t)
@@ -206,7 +76,7 @@ func TestAPIKeyImportValidation(t *testing.T) {
 		"unknown field":    `{"provider":"openai","apiKey":"k","extra":1}`,
 		"array":            `[]`,
 	} {
-		resp := h.request(http.MethodPost, "/v1/auth/omp/api-key", body, true)
+		resp := h.request(http.MethodPost, "/v1/auth/omp/api-key", body)
 		if resp.status != http.StatusBadRequest || resp.str("error") != "invalid_request" {
 			t.Fatalf("%s = %d %s", name, resp.status, resp.raw)
 		}
@@ -219,7 +89,7 @@ func TestAPIKeyImportValidation(t *testing.T) {
 func TestBodyLimitAndStrictDecoding(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	huge := `{"provider":"openai","apiKey":"` + strings.Repeat("k", 70<<10) + `"}`
-	resp := h.request(http.MethodPost, "/v1/auth/omp/api-key", huge, true)
+	resp := h.request(http.MethodPost, "/v1/auth/omp/api-key", huge)
 	if resp.status != http.StatusBadRequest || resp.str("error") != "invalid_request" {
 		t.Fatalf("oversized body = %d %.200s", resp.status, resp.raw)
 	}
@@ -227,15 +97,15 @@ func TestBodyLimitAndStrictDecoding(t *testing.T) {
 		t.Fatalf("error echoes the body: %.200s", resp.raw)
 	}
 	atLimit := `{"provider":"openai","apiKey":"` + strings.Repeat("k", 60<<10) + `"}`
-	if got := h.request(http.MethodPost, "/v1/auth/omp/api-key", atLimit, true); got.status != http.StatusNoContent {
+	if got := h.request(http.MethodPost, "/v1/auth/omp/api-key", atLimit); got.status != http.StatusNoContent {
 		t.Fatalf("a 60 KiB body = %d %.200s", got.status, got.raw)
 	}
 	padded := `{"runtime":"omp","provider":"x"}` + strings.Repeat(" ", 70<<10) + `{}`
-	if got := h.request(http.MethodPost, "/v1/auth/flows", padded, true); got.status != http.StatusBadRequest {
+	if got := h.request(http.MethodPost, "/v1/auth/flows", padded); got.status != http.StatusBadRequest {
 		t.Fatalf("trailing junk past the limit = %d %.200s", got.status, got.raw)
 	}
 	for _, path := range []string{"/v1/auth/flows", "/v1/auth/omp/logout"} {
-		resp := h.request(http.MethodPost, path, `{"runtime":"omp","provider":"x","bogus":true}`, true)
+		resp := h.request(http.MethodPost, path, `{"runtime":"omp","provider":"x","bogus":true}`)
 		if resp.status != http.StatusBadRequest {
 			t.Fatalf("%s with an unknown field = %d %s", path, resp.status, resp.raw)
 		}
@@ -246,7 +116,7 @@ func TestErrorBodyShape(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	for name, resp := range map[string]response{
 		"unknown flow":    h.getFlow("0123456789abcdef0123456789abcdef"),
-		"invalid request": h.request(http.MethodPost, "/v1/auth/flows", `{`, true),
+		"invalid request": h.request(http.MethodPost, "/v1/auth/flows", `{`),
 	} {
 		if len(resp.json) != 2 || resp.str("error") == "" || resp.str("message") == "" {
 			t.Fatalf("%s error body = %s, want exactly {error, message}", name, resp.raw)
@@ -280,7 +150,7 @@ func TestDisabledRuntimesAnswer404(t *testing.T) {
 		{http.MethodPost, "/v1/auth/omp/logout", `{"provider":"openai","credentialId":1}`},
 		{http.MethodPost, "/v1/auth/agy/logout", ``},
 	} {
-		resp := h.request(tc.method, tc.path, tc.body, true)
+		resp := h.request(tc.method, tc.path, tc.body)
 		if resp.status != http.StatusNotFound || resp.str("error") != "runtime_disabled" {
 			t.Fatalf("%s %s = %d %s", tc.method, tc.path, resp.status, resp.raw)
 		}
@@ -325,7 +195,7 @@ func TestLogoutConflictsWithPendingFlowsAndLiveSessions(t *testing.T) {
 	omp := func() response {
 		return h.call(http.MethodPost, "/v1/auth/omp/logout", map[string]any{"provider": "anthropic", "credentialId": 4})
 	}
-	agy := func() response { return h.request(http.MethodPost, "/v1/auth/agy/logout", ``, true) }
+	agy := func() response { return h.request(http.MethodPost, "/v1/auth/agy/logout", ``) }
 
 	h.omp.setPrompts(devicePrompt())
 	flow := h.mustStart("omp", "openai")
@@ -373,7 +243,7 @@ func TestLogoutConflictsWithPendingFlowsAndLiveSessions(t *testing.T) {
 	if agyLogouts.Load() != calls+1 {
 		t.Fatalf("OnAgyLogout called %d times for one logout", agyLogouts.Load()-calls)
 	}
-	if got := h.request(http.MethodPost, "/v1/auth/agy/logout", `{}`, true); got.status != http.StatusNoContent {
+	if got := h.request(http.MethodPost, "/v1/auth/agy/logout", `{}`); got.status != http.StatusNoContent {
 		t.Fatalf("agy logout with {} = %d %s", got.status, got.raw)
 	}
 }
@@ -398,7 +268,7 @@ func TestLogoutFailuresAreReportedAndAgyCallbackStillRuns(t *testing.T) {
 		t.Fatalf("omp logout failure = %d %s", got.status, got.raw)
 	}
 	h.agy.logoutErr = errors.New("remove token: permission denied")
-	if got := h.request(http.MethodPost, "/v1/auth/agy/logout", ``, true); got.status != http.StatusBadGateway || got.str("error") != "logout_failed" {
+	if got := h.request(http.MethodPost, "/v1/auth/agy/logout", ``); got.status != http.StatusBadGateway || got.str("error") != "logout_failed" {
 		t.Fatalf("agy logout failure = %d %s", got.status, got.raw)
 	}
 	if agyLogouts.Load() != 1 {
@@ -418,7 +288,7 @@ func TestOMPLogoutRequestValidation(t *testing.T) {
 		"empty body":     ``,
 		"zero is a real": `{"provider":"anthropic","credentialId":0}`,
 	} {
-		resp := h.request(http.MethodPost, "/v1/auth/omp/logout", body, true)
+		resp := h.request(http.MethodPost, "/v1/auth/omp/logout", body)
 		want := http.StatusBadRequest
 		if name == "zero is a real" {
 			want = http.StatusNoContent
@@ -435,7 +305,7 @@ func TestOMPLogoutRequestValidation(t *testing.T) {
 func TestAgyLogoutRejectsBodiesThatAreNotObjects(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	for _, body := range []string{`{"x":1}`, `[]`, `"x"`, `{}{}`} {
-		if got := h.request(http.MethodPost, "/v1/auth/agy/logout", body, true); got.status != http.StatusBadRequest {
+		if got := h.request(http.MethodPost, "/v1/auth/agy/logout", body); got.status != http.StatusBadRequest {
 			t.Fatalf("body %q = %d %s", body, got.status, got.raw)
 		}
 	}
