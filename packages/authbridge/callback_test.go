@@ -150,7 +150,7 @@ func TestCallbackRejectsMalformedQueries(t *testing.T) {
 		t.Fatalf("rejected callbacks reached the listener: %v", got)
 	}
 
-	raw := h.request(http.MethodPost, "/v1/auth/flows/"+id+"/callback", `{"callbackUrl":"https://x.example/?code=1&state=S1","extra":true}`, true)
+	raw := h.request(http.MethodPost, "/v1/auth/flows/"+id+"/callback", `{"callbackUrl":"https://x.example/?code=1&state=S1","extra":true}`)
 	if raw.status != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d %s", raw.status, raw.raw)
 	}

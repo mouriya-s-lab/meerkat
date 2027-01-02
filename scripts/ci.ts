@@ -619,10 +619,8 @@ const runContainerSmoke = async (): Promise<number> => {
     const secrets = join(work, "secrets");
     mkdirSync(secrets);
     const ghToken = randomBytes(16).toString("hex");
-    const operatorToken = randomBytes(16).toString("hex");
     const webhookSecret = randomBytes(16).toString("hex");
     writeFileSync(join(secrets, "gh_token"), `${ghToken}\n`);
-    writeFileSync(join(secrets, "auth_token"), `${operatorToken}\n`);
     writeFileSync(join(secrets, "webhook_secret"), `${webhookSecret}\n`);
     const stubDir = join(work, "stub");
     mkdirSync(stubDir);
@@ -655,8 +653,6 @@ const runContainerSmoke = async (): Promise<number> => {
     const swarmSecrets = [
       "-v",
       `${join(secrets, "gh_token")}:/run/secrets/meerkat_gh_token:ro`,
-      "-v",
-      `${join(secrets, "auth_token")}:/run/secrets/meerkat_auth_token:ro`,
     ];
 
     const qa = smoke.start("qa", [
@@ -667,8 +663,6 @@ const runContainerSmoke = async (): Promise<number> => {
       ...fileSecrets,
       "-e",
       "GH_TOKEN_FILE=/smoke/secrets/gh_token",
-      "-e",
-      "MEERKAT_AUTH_TOKEN_FILE=/smoke/secrets/auth_token",
       "-v",
       `${smoke.volume}:/var/lib/meerkat-auth`,
       "-p",
@@ -720,20 +714,14 @@ const runContainerSmoke = async (): Promise<number> => {
     const daemonURL = smoke.port(daemon, 7421);
     const appURL = smoke.port(app, 7420);
     const webURL = smoke.port(web, 8088);
-    const operator = { Authorization: `Bearer ${operatorToken}` };
 
     await smoke.ready(qa, `${qaURL}/v1/health`);
     expectStatus("qa GET /v1/health", await request(`${qaURL}/v1/health`), 200);
     const qaAuth = expectStatus("qa GET /v1/auth/status", await request(`${qaURL}/v1/auth/status`), 200);
     expectTrue("qa auth status lists omp providers", isRecord(JSON.parse(qaAuth.body).omp));
     expectStatus(
-      "qa POST /v1/prewarms/smoke/rewarm without the operator token",
+      "qa POST /v1/prewarms/smoke/rewarm",
       await request(`${qaURL}/v1/prewarms/smoke/rewarm`, { method: "POST" }),
-      401,
-    );
-    expectStatus(
-      "qa POST /v1/prewarms/smoke/rewarm with the operator token from MEERKAT_AUTH_TOKEN_FILE",
-      await request(`${qaURL}/v1/prewarms/smoke/rewarm`, { method: "POST", headers: operator }),
       404,
     );
 
@@ -742,13 +730,8 @@ const runContainerSmoke = async (): Promise<number> => {
     const daemonAuth = expectStatus("council daemon GET /v1/auth/status", await request(`${daemonURL}/v1/auth/status`), 200);
     expectTrue("council auth status lists omp providers", isRecord(JSON.parse(daemonAuth.body).omp));
     expectStatus(
-      "council daemon POST /v1/queue/rebuild without the operator token",
+      "council daemon POST /v1/queue/rebuild",
       await request(`${daemonURL}/v1/queue/rebuild`, { method: "POST" }),
-      401,
-    );
-    expectStatus(
-      "council daemon POST /v1/queue/rebuild with the operator token from /run/secrets",
-      await request(`${daemonURL}/v1/queue/rebuild`, { method: "POST", headers: operator }),
       202,
     );
 
@@ -816,15 +799,10 @@ const runContainerSmoke = async (): Promise<number> => {
     );
     expectStatus("web GET /config/.git/HEAD", await request(`${webURL}/config/.git/HEAD`), 404);
     expectStatus("web GET /config/council/runtime.yaml", await request(`${webURL}/config/council/runtime.yaml`), 404);
-    expectStatus(
-      "web POST /council/v1/events",
-      await request(`${webURL}/council/v1/events`, { method: "POST", body: "{}" }),
-      403,
-    );
     expectStatus("web GET /council/v1/health", await request(`${webURL}/council/v1/health`), 200);
     expectStatus("web GET /qa/v1/health", await request(`${webURL}/qa/v1/health`), 200);
     expectStatus(
-      "web POST /council/v1/queue/rebuild injects MEERKAT_AUTH_TOKEN from /run/secrets",
+      "web POST /council/v1/queue/rebuild",
       await request(`${webURL}/council/v1/queue/rebuild`, { method: "POST" }),
       202,
     );

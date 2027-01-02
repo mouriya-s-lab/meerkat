@@ -84,7 +84,6 @@ func run(root string) error {
 		HasActiveSessions: func(rt authbridge.Runtime) bool {
 			return s.reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
 		},
-		OperatorToken: os.Getenv("MEERKAT_AUTH_TOKEN"),
 	}
 	if a := cfg.Runtime.Agy; a != nil {
 		auth.Agy = &authbridge.AgyConfig{Bin: a.Bin, DataDir: a.DataDir}
@@ -95,7 +94,7 @@ func run(root string) error {
 	}
 	defer bridge.Close()
 	srv := &http.Server{
-		Handler:           api.New(cfg, s.reg, s.prewarms, s.lookups, s.questions, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken}).Handler(),
+		Handler:           api.New(cfg, s.reg, s.prewarms, s.lookups, s.questions, startedAt, api.Auth{Bridge: bridge}).Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}

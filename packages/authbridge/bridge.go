@@ -27,7 +27,6 @@ type Config struct {
 	Agy               *AgyConfig
 	HasActiveSessions func(Runtime) bool
 	OnAgyLogout       func()
-	OperatorToken     string
 }
 
 type timing struct {
@@ -63,7 +62,6 @@ func defaultTiming() timing {
 }
 
 type Bridge struct {
-	operatorToken     string
 	hasActiveSessions func(Runtime) bool
 	onAgyLogout       func()
 	omp               ompDriver
@@ -151,7 +149,6 @@ func newBridge(cfg Config, omp ompDriver, agy agyDriver) (*Bridge, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Bridge{
-		operatorToken:     cfg.OperatorToken,
 		hasActiveSessions: hasActive,
 		onAgyLogout:       onAgyLogout,
 		omp:               omp,

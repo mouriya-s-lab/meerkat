@@ -16,7 +16,6 @@ import (
 )
 
 type realOpts struct {
-	token       string
 	hasActive   func(Runtime) bool
 	onAgyLogout func()
 }
@@ -50,7 +49,6 @@ func newRealHarness(t *testing.T, opts realOpts) *realHarness {
 		Agy:               &AgyConfig{Bin: exe, DataDir: dataDir},
 		HasActiveSessions: opts.hasActive,
 		OnAgyLogout:       opts.onAgyLogout,
-		OperatorToken:     opts.token,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -63,7 +61,7 @@ func newRealHarness(t *testing.T, opts realOpts) *realHarness {
 		bridge.Close()
 	})
 	return &realHarness{
-		harness: &harness{t: t, dir: authDir, bridge: bridge, srv: srv, token: opts.token},
+		harness: &harness{t: t, dir: authDir, bridge: bridge, srv: srv},
 		rec:     rec,
 		profile: profile,
 		dataDir: dataDir,

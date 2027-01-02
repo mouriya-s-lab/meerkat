@@ -65,8 +65,6 @@ flowchart LR
 
 议会与仓库问答通过 `/v1/auth` 提供 `omp` 供应商与 `agy` 账号的远程登录、登出与 API 密钥存储。控制台在运行状况页按凭据库展示登录状态并发起登录与登出；在议题页、概览与命令面板中可请求**重建队列**与**重试评审**。
 
-后台服务的操作员令牌由环境变量 `MEERKAT_AUTH_TOKEN` 配置：macOS 控制台从自身环境读取，Web 端由反向代理注入。
-
 ---
 
 ## 仓库布局
@@ -134,7 +132,6 @@ go test ./packages/agentrpc/... ./packages/omprpc/... ./packages/acprpc/... ./pa
 | 变量 | 默认 secret | 使用者 |
 |---|---|---|
 | `GH_TOKEN` | `/run/secrets/meerkat_gh_token` | 议会 `daemon`、仓库问答、web（必需；须能读写议题与代码仓库和议题 Project，`gh` 的 token 用 `gh auth refresh -s project` 加上 Project 权限） |
-| `MEERKAT_AUTH_TOKEN` | `/run/secrets/meerkat_auth_token` | 议会 `daemon`、仓库问答、web（操作员令牌，可选） |
 | `COUNCIL_WEBHOOK_SECRET` | `/run/secrets/meerkat_council_webhook_secret` | 议会 `app`；写入 `council/runtime.yaml` 的 `app.webhookSecretFile` 所指路径 |
 
 议会 `daemon` 与仓库问答把 `omp` 与 `agy` 的登录状态放在 `MEERKAT_AUTH_DIR`（默认 `/var/lib/meerkat-auth`）下的 `omp/` 与 `agy/`；把它挂成两者共用的持久卷，重建容器后登录仍在。登录、登出与 API 密钥在控制台的运行状况页完成。`runtime.yaml` 启用 `agy` 时，`agy.dataDir` 设为 `/var/lib/meerkat-auth/agy`。
@@ -145,7 +142,6 @@ go test ./packages/agentrpc/... ./packages/omprpc/... ./packages/acprpc/... ./pa
 git clone https://github.com/<owner>/<config-repo> deploy/meerkat-config
 mkdir -p deploy/secrets
 gh auth token > deploy/secrets/gh_token
-openssl rand -hex 32 > deploy/secrets/auth_token
 openssl rand -hex 32 > deploy/secrets/council_webhook_secret
 MEERKAT_CONFIG_REPO=<owner>/<config-repo> docker compose -f deploy/compose.yaml up -d
 ```

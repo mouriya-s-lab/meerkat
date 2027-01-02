@@ -347,7 +347,7 @@ func TestStartFlowRequestValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := h.request(http.MethodPost, "/v1/auth/flows", tc.body, true)
+			resp := h.request(http.MethodPost, "/v1/auth/flows", tc.body)
 			if resp.status != tc.want || resp.str("error") != tc.code {
 				t.Fatalf("= %d %s, want %d %s", resp.status, resp.raw, tc.want, tc.code)
 			}
@@ -386,7 +386,7 @@ func TestCloseAbortsAFlowStartWaitingForTheLock(t *testing.T) {
 
 	done := make(chan response, 1)
 	go func() {
-		done <- b.request(http.MethodPost, "/v1/auth/flows", `{"runtime":"omp","provider":"openai"}`, true)
+		done <- b.request(http.MethodPost, "/v1/auth/flows", `{"runtime":"omp","provider":"openai"}`)
 	}()
 	eventually(t, 3*time.Second, "B's flow to be registered", func() bool {
 		b.bridge.flows.mu.Lock()

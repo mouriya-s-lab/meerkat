@@ -45,8 +45,7 @@ type Server struct {
 }
 
 type Auth struct {
-	Bridge        *authbridge.Bridge
-	OperatorToken string
+	Bridge *authbridge.Bridge
 }
 
 func New(d Daemon, reg *sessions.Registry, goals config.Goals, loaded config.Loaded, agendaRepo, sessionsDir string, startedAt time.Time, auth Auth) *Server {
@@ -57,8 +56,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("GET /v1/queue", s.queue)
-	mux.Handle("POST /v1/queue/rebuild", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.rebuildQueue)))
-	mux.Handle("POST /v1/queue/{number}/retry", authbridge.RequireOperator(s.auth.OperatorToken, http.HandlerFunc(s.retryIssue)))
+	mux.HandleFunc("POST /v1/queue/rebuild", s.rebuildQueue)
+	mux.HandleFunc("POST /v1/queue/{number}/retry", s.retryIssue)
 	mux.HandleFunc("POST /v1/events", s.event)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)
 	mux.HandleFunc("GET /v1/sessions/{id}/log", s.sessionLog)

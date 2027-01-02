@@ -47,7 +47,7 @@ for (const lang of ["zh", "en"] as const) {
     const app = await openConsole({ entry: "../App.tsx", lang, now: RECORDED, routes: {
       [`GET ${COUNCIL}/v1/queue`]: { body: queue },
       [`POST ${COUNCIL}/v1/queue/rebuild`]: () => ++rebuilds === 1
-        ? { status: 401, body: { error: "unauthorized", message: "missing or invalid operator token" } }
+        ? { status: 503, body: { error: "unavailable", message: "queue locked" } }
         : { status: 202, body: { rebuild: "accepted" } },
       [`POST ${COUNCIL}/v1/queue/86/retry`]: () => ++retries === 1
         ? { status: 409, body: { error: "conflict", message: "a review is already running for this issue" } }
@@ -69,8 +69,7 @@ for (const lang of ["zh", "en"] as const) {
     await app.waitFor("id:rebuild-queue");
     expect(app.accessibility("id:rebuild-queue")?.name).toBe(zh ? "重建队列" : "Rebuild Queue");
     await app.press("id:rebuild-queue");
-    await app.waitFor(`text:${zh ? "服务拒绝了操作员令牌（HTTP 401）。macOS 上请设置 MEERKAT_AUTH_TOKEN；网页版由 Caddy 注入。"
-      : "The service refused the operator token (HTTP 401). On macOS set MEERKAT_AUTH_TOKEN; on the web Caddy injects it."}`);
+    await app.waitFor(`text:${zh ? "请求失败（HTTP 503）：queue locked" : "Request failed (HTTP 503): queue locked"}`);
     const beforeRebuild = queueLoads();
     await app.keyboard.press("mod+k");
     await app.waitFor("id:palette");

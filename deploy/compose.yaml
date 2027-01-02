@@ -9,7 +9,6 @@ services:
       - "7410:7410"
     secrets:
       - meerkat_gh_token
-      - meerkat_auth_token
     volumes:
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/qa:/config/qa:ro
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
@@ -32,7 +31,6 @@ services:
           - daemon
     secrets:
       - meerkat_gh_token
-      - meerkat_auth_token
     volumes:
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/council:/config/council:ro
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
@@ -68,7 +66,6 @@ services:
       DISPATCH_URL: ${MEERKAT_DISPATCH_URL:-http://host.docker.internal:47593}
     secrets:
       - meerkat_gh_token
-      - meerkat_auth_token
     volumes:
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/meerkat:/config/meerkat:ro
       - ${MEERKAT_CONFIG_DIR:-./meerkat-config}/shared:/config/shared:ro
@@ -76,8 +73,6 @@ services:
 secrets:
   meerkat_gh_token:
     file: ${MEERKAT_SECRETS_DIR:-./secrets}/gh_token
-  meerkat_auth_token:
-    file: ${MEERKAT_SECRETS_DIR:-./secrets}/auth_token
   meerkat_council_webhook_secret:
     file: ${MEERKAT_SECRETS_DIR:-./secrets}/council_webhook_secret
 

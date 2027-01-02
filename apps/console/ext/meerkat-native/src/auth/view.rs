@@ -47,7 +47,6 @@ crate::js_out!(FlowOutcome, DoneOutcome, CatchOutcome);
 impl AuthFailure {
     pub fn summary(&self) -> String {
         match self {
-            AuthFailure::Unauthorized => "the daemon refused the operator token (HTTP 401)".to_owned(),
             AuthFailure::StateMismatch => "the callback does not carry the expected state".to_owned(),
             AuthFailure::NotMounted => "this daemon does not serve /v1/auth".to_owned(),
             AuthFailure::UnknownFlow => "the daemon no longer knows this login".to_owned(),

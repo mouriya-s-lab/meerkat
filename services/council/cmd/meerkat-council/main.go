@@ -119,7 +119,6 @@ func runDaemon(ctx context.Context, root string) error {
 		HasActiveSessions: func(rt authbridge.Runtime) bool {
 			return reg.Running(func(model string) bool { return acprpc.IsAgyModel(model) == (rt == authbridge.RuntimeAgy) })
 		},
-		OperatorToken: os.Getenv("MEERKAT_AUTH_TOKEN"),
 	}
 	if a := cfg.Runtime.Agy; a != nil {
 		auth.Agy = &authbridge.AgyConfig{Bin: a.Bin, DataDir: a.DataDir}
@@ -144,7 +143,7 @@ func runDaemon(ctx context.Context, root string) error {
 		cancel()
 		<-ran
 	}()
-	srv := api.New(d, reg, cfg.Goals, cfg.Loaded, cfg.Repos.Agenda.Repo, cfg.Runtime.SessionsDir, startedAt, api.Auth{Bridge: bridge, OperatorToken: auth.OperatorToken})
+	srv := api.New(d, reg, cfg.Goals, cfg.Loaded, cfg.Repos.Agenda.Repo, cfg.Runtime.SessionsDir, startedAt, api.Auth{Bridge: bridge})
 	slog.Info("daemon listening", "addr", cfg.Runtime.Daemon.Listen, "project", project.ID, "issues", len(d.Queue()))
 	return serve(ctx, cfg.Runtime.Daemon.Listen, srv.Handler())
 }

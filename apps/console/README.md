@@ -45,7 +45,7 @@ nsh test
 
 ### macOS 原生端
 
-需安装 Xcode Command Line Tools 与 Homebrew `llvm`。控制台不保存 GitHub 凭据：每次请求 GitHub 时向本机 `gh` 取当前账号的 token（`gh auth token`），`gh` 切换账号后下一次请求即生效。议会与仓库问答设置了操作员令牌时，以环境变量 `MEERKAT_AUTH_TOKEN` 启动控制台。
+需安装 Xcode Command Line Tools 与 Homebrew `llvm`。控制台不保存 GitHub 凭据：每次请求 GitHub 时向本机 `gh` 取当前账号的 token（`gh auth token`），`gh` 切换账号后下一次请求即生效。
 
 打包独立 `Meerkat.app` 并安装到 `~/Applications`。从 Finder 打开的应用拿不到 shell 的环境，脚本把配置目录与 `gh` 所在目录写进应用的 `LSEnvironment`：
 
@@ -55,7 +55,7 @@ deploy/install-macos.sh <meerkat-config checkout>
 
 ### Web 端
 
-编译静态站点需 Rust 的 `wasm32-unknown-unknown` target、Homebrew `llvm`，以及与 `ext/meerkat-native/Cargo.lock` 中 `wasm-bindgen` 同版本的 `wasm-bindgen` CLI（`cargo install wasm-bindgen-cli --version <version> --locked`）。之后通过本目录的 `deploy/Caddyfile` 启动同源反向代理（由代理注入 `GH_TOKEN`、提供 `/config/*` 只读挂载，并将写操作严格限制为目标配置仓库的单文件提交）。议会与仓库问答设置了操作员令牌时，在 Caddy 的环境中同样设置 `MEERKAT_AUTH_TOKEN`，由代理注入：
+编译静态站点需 Rust 的 `wasm32-unknown-unknown` target、Homebrew `llvm`，以及与 `ext/meerkat-native/Cargo.lock` 中 `wasm-bindgen` 同版本的 `wasm-bindgen` CLI（`cargo install wasm-bindgen-cli --version <version> --locked`）。之后通过本目录的 `deploy/Caddyfile` 启动同源反向代理（由代理注入 `GH_TOKEN`、提供 `/config/*` 只读挂载）：
 
 ```sh
 PATH=/opt/homebrew/opt/llvm/bin:$PATH nsh package --target web -o /tmp/meerkat-web
